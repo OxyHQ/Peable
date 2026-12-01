@@ -105,7 +105,7 @@ test(`${frontend}: only the bare product root receives the generic social image`
     const html = await response.text();
     if (path === '/') {
       expect(html).toContain(
-        'property="og:image" content="https://peable.to/og-image-editorial.jpg?v=2"',
+        'property="og:image" content="https://peable.to/og-image-editorial.jpg?v=6e47c88bc0"',
       );
     } else {
       expect(html).toBe(shell);
