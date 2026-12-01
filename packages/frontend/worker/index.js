@@ -14,12 +14,32 @@
  */
 const HASHED_PREFIX = '/_expo/static/';
 const IMMUTABLE = 'public, max-age=31536000, immutable';
+const LANDING_PREVIEW = `
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Peable" />
+    <meta property="og:url" content="https://peable.to/" />
+    <meta property="og:image" content="https://peable.to/og-image-editorial.jpg" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="A customer pays at a market stall framed by the green Peable logo." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="https://peable.to/og-image-editorial.jpg" />
+    <meta name="twitter:image:alt" content="A customer pays at a market stall framed by the green Peable logo." />`;
 
 export default {
   async fetch(request, env) {
     const response = await env.ASSETS.fetch(request);
-    if (!new URL(request.url).pathname.startsWith(HASHED_PREFIX)) return response;
-    if ((response.headers.get('content-type') ?? '').startsWith('text/html')) {
+    const url = new URL(request.url);
+    const isHtml = (response.headers.get('content-type') ?? '').startsWith('text/html');
+    // Sharing the product root and opening an account or payment link are separate surfaces.
+    if (request.method === 'GET' && url.pathname === '/' && !url.search && response.ok && isHtml) {
+      return new globalThis.HTMLRewriter()
+        .on('head', { element: (head) => head.append(LANDING_PREVIEW, { html: true }) })
+        .transform(response);
+    }
+    if (!url.pathname.startsWith(HASHED_PREFIX)) return response;
+    if (isHtml) {
       return new Response('Not found', {
         status: 404,
         headers: { 'cache-control': 'no-store', 'content-type': 'text/plain' },

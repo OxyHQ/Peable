@@ -93,3 +93,22 @@ test(`${frontend}: the shell and unhashed files keep the asset server's policy`,
     expect(result).toBe(response);
   }
 });
+
+test(`${frontend}: only the bare product root receives the generic social image`, async () => {
+  const worker = (await import(frontend)).default;
+  const shell = '<html><head><title>Peable</title></head><body></body></html>';
+  for (const path of ['/', '/?token=sample', '/wallet', '/pay/example']) {
+    const response = await worker.fetch(
+      new Request(`https://peable.to${path}`),
+      assets(new Response(shell, { headers: { 'Content-Type': 'text/html' } })),
+    );
+    const html = await response.text();
+    if (path === '/') {
+      expect(html).toContain(
+        'property="og:image" content="https://peable.to/og-image-editorial.jpg"',
+      );
+    } else {
+      expect(html).toBe(shell);
+    }
+  }
+});
