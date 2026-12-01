@@ -15,7 +15,8 @@
 const HASHED_PREFIX = '/_expo/static/';
 const IMMUTABLE = 'public, max-age=31536000, immutable';
 const SOCIAL_IMAGE = 'https://peable.to/og-image-editorial.jpg?v=2';
-const SOCIAL_IMAGE_ALT = 'Two hands hold a card and a card reader over the lime-green Peable logo.';
+const SOCIAL_IMAGE_ALT =
+  'A shopper passes a payment card to a cashier across a pale green counter shaped like the Peable mark.';
 const LANDING_PREVIEW = `
     <meta property="og:type" content="website" />
     <meta property="og:title" content="Peable" />
