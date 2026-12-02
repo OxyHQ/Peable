@@ -675,6 +675,25 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)("Orbit's money model (ADR 0015)", () =>
       expect(created.json.application_fee_amount).toBeNull();
     });
 
+    test('a live third-party charge with no seller is a platform charge', async () => {
+      as('app_live_third_own', 'production');
+      await seedMerchant({
+        oxyAppId: 'app_live_third_own',
+        environment: 'production',
+        network: 'mainnet',
+      });
+      calls.length = 0;
+      const created = await call('POST', '/v1/payment_intents', {
+        amount: '5000',
+        rail: 'card',
+        currency: 'EUR',
+      });
+      expect(created.status).toBe(201);
+      expect(created.json.livemode).toBe(true);
+      expect(created.json.transfer_data).toBeNull();
+      expect(calls.some((entry) => entry.name === 'live:createPayment')).toBe(true);
+    });
+
     test('a live first-party marketplace cannot charge or route funds to a seller', async () => {
       as('app_live_market', 'production', true);
       const merchant = await seedMerchant({

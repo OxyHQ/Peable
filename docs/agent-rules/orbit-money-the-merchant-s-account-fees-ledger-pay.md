@@ -18,7 +18,9 @@ could represent one — a design that adds one supersedes ADR 0015 first.
   (first-party and no seller account) → platform charge, no fee; own onboarded
   account → destination charge `on_behalf_of` it with the fee schedule's fee;
   own account still onboarding → 409, never a silent platform charge; no own
-  account → platform charge, and a live one takes the gate. First-party is
+  account and no seller → platform charge of the merchant's own sale, not the
+  gate; no own account with a seller → platform charge, and a live one takes
+  the gate. First-party is
   `merchants.first_party`, mirrored from the credential's VERIFIED
   `authority: 'first_party'` by `resolveMerchant` — never branding or tier.
   It exempts only that own sale. A first-party marketplace (a seller account

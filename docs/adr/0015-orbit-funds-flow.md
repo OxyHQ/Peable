@@ -111,7 +111,7 @@ and stored on the intent: `transfer_destination_id`, `on_behalf_of_id`,
 | first-party marketplace (has a seller account; Mercaria) or any marketplace with no own account | platform charge and separate transfers, but a LIVE one is refused unless the release gate is open and a seller is onboarded (transfers active, payouts enabled). Otherwise 403 `live_payments_gated`, or 409 `account_not_ready` when the gate is open and no seller is onboarded |
 | has an own account with `charges_enabled` | destination charge `on_behalf_of` it, `application_fee_amount` from its fee schedule. A LIVE one takes the gate with no `firstParty` exemption |
 | has an own account still onboarding | refused, 409 `account_not_ready` — never silently a platform charge |
-| no own account, not an own sale | platform charge only when not live, or when the release gate is open. A LIVE one is 403 `live_payments_gated` |
+| no own account and no seller | platform charge of the merchant's own sale, in test and in live mode. Not the release gate |
 | names `transfer_data` / `on_behalf_of` / `application_fee_amount` | destination charge to its seller (`ca_…`, card half required). A LIVE one takes the gate with no `firstParty` exemption |
 
 The provider create is replayed from the row (`providerRoutingFor`), so a resumed

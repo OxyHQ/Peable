@@ -106,19 +106,16 @@ const NO_FIRST_PARTY_EXEMPTION: LiveMoneyAllowance = { exemptFirstParty: false }
 
 /**
  * A live platform charge that will settle to sellers. Test mode is not gated.
- * With the release gate open, a merchant that already has sellers still needs
- * one onboarded Connect account to settle to.
+ * With the release gate open, the merchant still needs one onboarded Connect
+ * account to settle to. A platform charge with no seller on the books is the
+ * merchant's own charge and does not come here.
  *
  * @throws {ThirdPartyLiveGateError} the release gate is closed.
  * @throws {ChargeRoutingError} the gate is open and no seller is onboarded.
  */
-async function assertMarketplacePlatformCharge(
-  merchant: MerchantRow,
-  sellsForSellers: boolean,
-): Promise<void> {
+async function assertMarketplacePlatformCharge(merchant: MerchantRow): Promise<void> {
   if (!merchant.livemode) return;
   assertLiveMoneyAllowed(merchant, 'a platform charge', NO_FIRST_PARTY_EXEMPTION);
-  if (!sellsForSellers) return;
   const seller = await findPayableSeller(getDb(), merchant.id);
   if (seller) return;
   throw new ChargeRoutingError(
@@ -268,12 +265,13 @@ export async function decideChargeRouting(
   if (merchant.firstParty && !sellsForSellers) return null;
 
   const own = await findMerchantAccount(getDb(), merchant.id);
-  // A marketplace (or a merchant not yet on the account model): the platform
-  // charge it always was — ADR 0009's open merchant-of-record decision. In
-  // live mode that charge lands seller or third-party funds on the platform
-  // balance, so it takes the gate with no first-party exemption.
+  // No account of its own: the platform charge it always was (ADR 0009's open
+  // merchant-of-record decision). With no seller on the books that charge is
+  // the merchant's own, in test and in live mode. A seller on the books means
+  // the charge will settle to someone else, so live mode takes the gate.
   if (!own) {
-    await assertMarketplacePlatformCharge(merchant, sellsForSellers);
+    if (!sellsForSellers) return null;
+    await assertMarketplacePlatformCharge(merchant);
     return null;
   }
   if (!hasCardHalf(own) || !own.chargesEnabled) {
