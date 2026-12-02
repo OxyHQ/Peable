@@ -156,8 +156,7 @@ const OXY_USER_ID_MAX = 128;
 /**
  * `POST /v1/connected_accounts`: open (or return) the account for one seller.
  *
- * Two halves, at least one: the CARD half (`country` + `business_type`, both or
- * neither) and the FAIRCOIN half (`faircoin`). There is no key: the seller's
+ * Two halves, at least one: the CARD half (identified by `country`) and the FAIRCOIN half (`faircoin`). There is no key: the seller's
  * FairCoin goes to their own account's Peable wallet, confirmed only from the
  * SELLER's own session (ADR 0012 D3, ADR 0021 D5).
  */
@@ -180,7 +179,9 @@ export const createConnectedAccountParams = z
     business_type: z
       .enum(ACCOUNT_BUSINESS_TYPES)
       .optional()
-      .describe('The card half: with `country`.'),
+      .describe(
+        'Optional when opening a card account. Prefill it when the business type is known.',
+      ),
     email: z
       .email()
       .max(320)
@@ -226,11 +227,12 @@ export const createConnectedAccountParams = z
       ),
   })
   .strict()
-  .refine((body) => (body.country === undefined) === (body.business_type === undefined), {
-    message: 'a card account needs both country and business_type, or neither',
+  .refine((body) => body.country !== undefined || body.business_type === undefined, {
+    message: 'business_type requires a card account country',
+    path: ['business_type'],
   })
   .refine((body) => body.country !== undefined || body.faircoin !== undefined, {
-    message: 'open at least one rail: country and business_type for cards, faircoin for FairCoin',
+    message: 'open at least one rail: country for cards, faircoin for FairCoin',
   });
 export type CreateConnectedAccountParams = z.input<typeof createConnectedAccountParams>;
 

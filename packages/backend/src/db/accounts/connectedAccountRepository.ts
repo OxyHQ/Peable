@@ -389,32 +389,6 @@ export async function merchantHasSeller(
 }
 
 /**
- * A seller that can receive a card settlement: a card half, transfers
- * active, payouts enabled. The onboarded Connect account a live marketplace
- * charge is allowed to settle to (ADR 0015).
- */
-export async function findPayableSeller(
-  db: DatabaseOrTransaction,
-  merchantId: string,
-): Promise<CardConnectedAccountRow | null> {
-  const [row] = await db
-    .select(ACCOUNT_COLUMNS)
-    .from(connectedAccounts)
-    .where(
-      and(
-        eq(connectedAccounts.merchantId, merchantId),
-        IS_SELLER,
-        isNotNull(connectedAccounts.providerAccountId),
-        eq(connectedAccounts.payoutsEnabled, true),
-        eq(connectedAccounts.transfersCapability, 'active'),
-      ),
-    )
-    .limit(1);
-  const account = row ? toRow(row) : null;
-  return account && hasCardHalf(account) ? account : null;
-}
-
-/**
  * Record the merchant's own account, just opened at the provider.
  *
  * @returns the row, or `null` when the merchant already has one — a concurrent

@@ -2,6 +2,14 @@
 
 # Checkout Sessions, Payment Links, branding and emails (Orbit Phase 3)
 
+A card Checkout Session represents one merchant of record. For marketplace
+orders the platform specifies the seller or groups its lines into one
+session per seller. Confirming creates a direct charge on that seller's
+account. A mixed-seller order can use the multi-recipient FairCoin path when
+the platform offers FairCoin only. Hosted and SDK card fields use the
+`provider_account` context issued to the payer alongside the public key.
+
+
 A Checkout Session is an ORDER (`services/checkout/`): priced lines
 (`checkout_session_line_items`, each keeping a snapshot of the price it was
 priced with), at most one discount, Peable Tax and the fields to collect. Its

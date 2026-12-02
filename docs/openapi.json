@@ -7516,7 +7516,7 @@
                       "individual",
                       "company"
                     ],
-                    "description": "The card half: with `country`."
+                    "description": "Optional when opening a card account. Prefill it when the business type is known."
                   },
                   "email": {
                     "type": "string",
@@ -20219,7 +20219,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 255,
-                    "description": "FairCoin only: pay this seller (`ca_…`)."
+                    "description": "The seller paid by this intent. Required for a marketplace card payment."
                   },
                   "metadata": {
                     "type": "object",
@@ -20382,7 +20382,7 @@
                   },
                   "application_fee_amount": {
                     "type": "string",
-                    "description": "Card only, a platform acting for a connected account: Orbit's fee for this payment. Needs `transfer_data` (or `on_behalf_of`); refused beside `transfer_data.amount`."
+                    "description": "Legacy destination-charge parameter. Peable computes the fee for new direct card charges."
                   },
                   "transfer_data": {
                     "type": "object",
@@ -20401,13 +20401,13 @@
                       "destination"
                     ],
                     "additionalProperties": false,
-                    "description": "Card only: a destination charge to one of the platform's connected accounts."
+                    "description": "Legacy destination-charge parameter. Use connected_account for new direct card charges."
                   },
                   "on_behalf_of": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 255,
-                    "description": "Card only: make this connected account (`ca_…`) the merchant of record."
+                    "description": "Legacy destination-charge parameter. For direct card charges the charged account is the merchant of record."
                   }
                 },
                 "required": [
@@ -63942,6 +63942,10 @@
           "branding": {
             "$ref": "#/components/schemas/CheckoutBranding"
           },
+          "provider_account": {
+            "type": "string",
+            "description": "Public account context for initializing card fields for a direct charge."
+          },
           "publishable_key": {
             "description": "The card provider's PUBLIC key for this session's mode, so the payment fields can mount before the payment exists. `null` on FairCoin.",
             "type": [
@@ -64105,6 +64109,10 @@
           "object": {
             "type": "string",
             "const": "client_action"
+          },
+          "provider_account": {
+            "type": "string",
+            "description": "The public account context needed to initialize payment fields for a direct charge."
           },
           "kind": {
             "type": "string",
@@ -68638,7 +68646,7 @@
                   }
                 ],
                 "x-peable-expandable": "connected_account",
-                "description": "The seller this payment is made ON BEHALF OF (`ca_…`, ADR 0012 D5), or the ConnectedAccount with `expand[]=connected_account`; `null` for a payment to the merchant itself."
+                "description": "The seller paid by this payment (`ca_…`), or the ConnectedAccount with `expand[]=connected_account`; `null` for a payment to the merchant itself."
               },
               {
                 "type": "null"
@@ -68836,6 +68844,10 @@
       "PaymentIntentClientAction": {
         "type": "object",
         "properties": {
+          "provider_account": {
+            "type": "string",
+            "description": "The public account context needed to initialize payment fields for a direct charge."
+          },
           "kind": {
             "type": "string",
             "enum": [

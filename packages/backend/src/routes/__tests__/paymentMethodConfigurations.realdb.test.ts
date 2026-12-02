@@ -172,11 +172,11 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('payment method breadth', () => {
       (req as OxyAuthRequest).serviceApp = {
         appId: as.oxyAppId,
         appName: 't',
-        scopes: ['payments:read', 'payments:write'],
         credentialId: 'c',
         ownerAccountId: as.ownerAccountId ?? 'owner',
         environment: 'development',
-        tier: 'external',
+        tier: 'internal',
+        authority: 'first_party',
       };
       next();
     };

@@ -261,6 +261,37 @@ describe('StripePaymentProvider', () => {
     ]);
   });
 
+  test('creates and reads a direct charge on its seller account with the application fee', async () => {
+    const stripe = new StripePaymentProvider({ mode: 'test' });
+    const seller = stripe.forAccount('acct_seller1');
+    await seller.createPayment({
+      intentId: 'pi_direct',
+      amount: { amount: '2500', currency: 'EUR' },
+      applicationFeeAmount: '50',
+      idempotencyKey: 'pay:pi_direct',
+      metadata: {},
+    });
+    await seller.getStatus('pi_direct');
+    await seller.refund({
+      intentId: 'pi_direct',
+      refundId: 're_direct',
+      providerObjectId: 'pi_direct',
+      amount: { amount: '500', currency: 'EUR' },
+      idempotencyKey: 'refund:direct',
+      metadata: {},
+    });
+    expect(calls.map((call) => [call.fn, call.mode])).toEqual([
+      ['createStripePaymentIntent', { mode: 'test', account: 'acct_seller1' }],
+      ['retrieveStripePaymentIntent', { mode: 'test', account: 'acct_seller1' }],
+      ['createStripeRefund', { mode: 'test', account: 'acct_seller1' }],
+    ]);
+    const [params] = argsOf('createStripePaymentIntent') as [Record<string, unknown>];
+    expect(params.application_fee_amount).toBe(50);
+    expect(params.transfer_data).toBeUndefined();
+    expect(params.on_behalf_of).toBeUndefined();
+    expect(params.transfer_group).toBeUndefined();
+  });
+
   test("creates a payment with the gateway's intent id in metadata and transfer_group", async () => {
     const provider = new StripePaymentProvider({ mode: 'test' });
     const result = await provider.createPayment({

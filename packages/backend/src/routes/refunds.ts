@@ -109,6 +109,18 @@ export function createRefundsRouter(deps: { requireMerchant: RequestHandler }): 
         return;
       }
 
+      if (body.reverse_transfer && intent.chargeAccountId) {
+        sendError(
+          res,
+          400,
+          'invalid_request_error',
+          'This direct charge has no transfer to reverse.',
+          'parameter_invalid',
+          'reverse_transfer',
+        );
+        return;
+      }
+
       try {
         const { refund, created } = await createRefund({
           merchantId: merchant.id,

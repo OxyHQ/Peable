@@ -201,6 +201,9 @@ async function resolveSourceCharge(
  * @throws {ThirdPartyLiveGateError} live, behind the gate.
  */
 export async function createTransfer(input: CreateTransferInput): Promise<CreateTransferResult> {
+  if (input.intent.chargeAccountId || input.intent.platformOwnSale) {
+    throw new TransfersUnavailableError('This payment does not fund seller transfers.');
+  }
   if (input.intent.status !== 'succeeded') {
     throw new PaymentNotSettledError(input.intent.status);
   }

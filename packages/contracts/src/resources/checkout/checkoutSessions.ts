@@ -276,6 +276,10 @@ export const checkoutSessionPublicSchema = defineComponent(
         .describe("A payment link's hosted confirmation, shown once `complete`."),
       merchant: merchantDisplaySchema,
       branding: checkoutBrandingSchema,
+      provider_account: z
+        .string()
+        .optional()
+        .describe('Public account context for initializing card fields for a direct charge.'),
       publishable_key: z
         .string()
         .nullable()

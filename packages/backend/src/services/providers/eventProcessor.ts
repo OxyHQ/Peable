@@ -230,10 +230,19 @@ const TRANSFER_REVERSAL_EVENTS: ReadonlySet<string> = new Set([
 async function refuseCrossMode(
   db: ReturnType<typeof getDb>,
   event: ProviderEventRow,
-  row: { readonly livemode: boolean },
+  row: { readonly livemode: boolean; readonly chargeProviderAccountId?: string | null },
 ): Promise<ProcessOutcome | null> {
-  if (row.livemode === event.livemode) return null;
-  const message = `a ${providerModeOf(event.livemode)} event names a ${providerModeOf(row.livemode)} object`;
+  let message: string;
+  if (row.livemode !== event.livemode) {
+    message = `a ${providerModeOf(event.livemode)} event names a ${providerModeOf(row.livemode)} object`;
+  } else if (
+    row.chargeProviderAccountId &&
+    row.chargeProviderAccountId !== event.providerAccountId
+  ) {
+    message = 'the event account does not match the direct charge account';
+  } else {
+    return null;
+  }
   await markProviderEventFailed(db, event.id, message);
   return { kind: 'failed', error: message };
 }

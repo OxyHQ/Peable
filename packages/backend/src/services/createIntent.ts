@@ -182,11 +182,7 @@ export interface FaircoinSplitEntry {
 export interface CreateIntentInput {
   paymentLinkId?: string;
   merchant: MerchantRow;
-  /**
-   * Pay this seller rather than the merchant (ADR 0012 D5) — its PUBLIC `ca_…`.
-   * The address derives from the seller's own key; the merchant still owns the
-   * intent. FairCoin only.
-   */
+  /** The seller's public account. Pay its wallet or charge its card account. */
   connectedAccount?: string;
   amount: string;
   /** Defaults to `faircoin` — the rail this gateway shipped with (ADR 0001 D1). */
@@ -615,8 +611,8 @@ async function attachProviderPayment(
       ? { statementDescriptorSuffix: intent.statementDescriptorSuffix }
       : {}),
     ...offered,
-    // The destination charge the ROW recorded (ADR 0015 §2) — a resumed create
-    // sends the same charge under the same idempotency key.
+    // The row supplies the recorded fee and any historical destination details
+    // when an interrupted create is resumed.
     ...(await providerRoutingFor(intent)),
     ...extras,
   });
@@ -667,10 +663,15 @@ async function clientActionFor(
   if (!intent.provider) return undefined;
   // The stored payment's own mode, never the caller's: the key that created the
   // object is the only one that can read it.
-  const provider = selectStoredProvider(intent.provider, intent.livemode);
+  const provider = selectStoredProvider(
+    intent.provider,
+    intent.livemode,
+    intent.chargeProviderAccountId,
+  );
   if (!provider) return undefined;
 
   if (!intent.providerObjectId) {
+    if (!intent.platformOwnSale && !intent.chargeAccountId) return undefined;
     return attachProviderPayment(getDb(), intent, provider);
   }
 
@@ -700,12 +701,12 @@ function replayConflict(
     currency: CurrencyCode;
     /** The seller's INTERNAL id, or `null` for a payment to the merchant. */
     connectedAccountId: string | null;
-    /** Where a destination charge's funds go (INTERNAL id), or `null`. */
-    transferDestinationId: string | null;
+    /** The account that owns a new direct charge. */
+    chargeAccountId: string | null;
   },
 ): string | null {
-  if ((existing.transferDestinationId ?? null) !== requested.transferDestinationId) {
-    return 'this Idempotency-Key already names a payment with a different destination';
+  if ((existing.chargeAccountId ?? null) !== requested.chargeAccountId) {
+    return 'this Idempotency-Key already names a payment on a different charge account';
   }
   // WHO is paid is part of the operation (ADR 0012 D5). Answering a replay that
   // names another seller with the stored intent would hand the platform an
@@ -816,7 +817,7 @@ export async function createIntent(input: CreateIntentInput): Promise<CreateInte
   const account =
     split.length === 1
       ? (split[0]?.account ?? undefined)
-      : input.connectedAccount !== undefined
+      : input.rail !== 'card' && input.connectedAccount !== undefined
         ? await resolveConnectedAccountForPayment(merchant, input.connectedAccount)
         : undefined;
   const { rail, currency, network } = resolveRail(merchant, input, account);
@@ -844,13 +845,6 @@ export async function createIntent(input: CreateIntentInput): Promise<CreateInte
       }
     }
   }
-  // What a card payment offers, decided ONCE, before anything is reserved or
-  // written: named types, or the configuration's methods in this currency.
-  const methods =
-    rail === 'card'
-      ? await resolveCardMethodsOrRefuse(merchant, currency, input, paymentMethod !== null)
-      : null;
-
   // A FairCoin payment is payable — and its unpaid address counts against the
   // recipient's daily bound (ADR 0021 D9) — for at most a day: the contract
   // caps `expires_in_seconds`, and so does every internal caller.
@@ -865,7 +859,13 @@ export async function createIntent(input: CreateIntentInput): Promise<CreateInte
     );
   }
 
-  // The destination charge (ADR 0015 §2), decided once and stored on the row.
+  const platformCardProvider =
+    rail === 'card' ? selectCardProvider(merchant.environment) : undefined;
+  if (rail === 'card' && !platformCardProvider) {
+    throw new RailUnavailableError(cardRailUnavailable(merchant.environment));
+  }
+
+  // The charge owner is decided once and stored on the payment.
   if (rail !== 'card') {
     for (const [field, param] of [
       ['applicationFeeAmount', 'application_fee_amount'],
@@ -884,13 +884,36 @@ export async function createIntent(input: CreateIntentInput): Promise<CreateInte
     rail === 'card'
       ? await decideChargeRouting(merchant, {
           amount,
-          currency,
+          ...(input.connectedAccount !== undefined
+            ? { connectedAccount: input.connectedAccount }
+            : {}),
           ...(input.applicationFeeAmount !== undefined
             ? { applicationFeeAmount: input.applicationFeeAmount }
             : {}),
           ...(input.transferData !== undefined ? { transferData: input.transferData } : {}),
           ...(input.onBehalfOf !== undefined ? { onBehalfOf: input.onBehalfOf } : {}),
         })
+      : null;
+
+  if (routing) {
+    for (const [param, used] of [
+      ['payment_method', paymentMethod !== null],
+      ['setup_future_usage', input.setupFutureUsage !== undefined],
+      ['off_session', input.offSession === true],
+      ['payment_method_configuration', input.paymentMethodConfiguration !== undefined],
+      ['payment_method_types', cardPresent],
+      ['capture_method', input.captureMethod === 'manual'],
+    ] as const) {
+      if (used)
+        throw new IntentParameterError(`${param} is unavailable for direct card charges`, param);
+    }
+  }
+
+  // Merchant-level payment method configurations belong to the platform's
+  // Stripe account. A direct charge uses the connected account's configuration.
+  const methods =
+    rail === 'card' && (!routing || input.paymentMethodTypes !== undefined)
+      ? await resolveCardMethodsOrRefuse(merchant, currency, input, paymentMethod !== null)
       : null;
 
   // Which provider will move this money, SELECTED by the credential's
@@ -900,7 +923,13 @@ export async function createIntent(input: CreateIntentInput): Promise<CreateInte
   // refuses a card intent without one — a mode that is off must fail here,
   // where nothing has been written, rather than after a row exists that no
   // adapter can ever act on.
-  const cardProvider = rail === 'card' ? selectCardProvider(merchant.environment) : undefined;
+  const cardProvider = routing
+    ? selectStoredProvider(
+        routing.account.provider,
+        routing.account.livemode,
+        routing.account.providerAccountId,
+      )
+    : platformCardProvider;
   if (rail === 'card' && !cardProvider) {
     throw new RailUnavailableError(cardRailUnavailable(merchant.environment));
   }
@@ -920,7 +949,7 @@ export async function createIntent(input: CreateIntentInput): Promise<CreateInte
         rail,
         currency,
         connectedAccountId,
-        transferDestinationId: routing?.transferDestinationId ?? null,
+        chargeAccountId: routing?.account.id ?? null,
       });
       if (conflict) throw new IdempotencyConflictError(conflict);
       return { intent: existing, reused: true, clientAction: await clientActionFor(existing) };
@@ -1013,10 +1042,9 @@ export async function createIntent(input: CreateIntentInput): Promise<CreateInte
         paymentLinkId: input.paymentLinkId,
         merchantId: merchant.id,
         connectedAccountId,
-        transferDestinationId: routing?.transferDestinationId ?? null,
-        transferAmount: routing?.transferAmount ?? null,
-        onBehalfOfId: routing?.onBehalfOfId ?? null,
+        chargeAccountId: routing?.account.id ?? null,
         applicationFeeAmount: routing?.applicationFeeAmount ?? null,
+        platformOwnSale: rail === 'card' && routing === null,
         rail,
         amount,
         currency,
@@ -1114,7 +1142,7 @@ export async function createIntent(input: CreateIntentInput): Promise<CreateInte
         rail,
         currency,
         connectedAccountId,
-        transferDestinationId: routing?.transferDestinationId ?? null,
+        chargeAccountId: routing?.account.id ?? null,
       });
       if (conflict) throw new IdempotencyConflictError(conflict);
       return { intent: winner, reused: true, clientAction: await clientActionFor(winner) };

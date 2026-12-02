@@ -65,6 +65,7 @@ export interface PeableClientAction {
   readonly kind: 'client_secret' | 'redirect';
   readonly value: string;
   readonly publishable_key?: string;
+  readonly provider_account?: string;
 }
 
 export interface PeableCheckoutClient {

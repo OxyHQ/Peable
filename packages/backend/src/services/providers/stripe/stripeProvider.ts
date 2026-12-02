@@ -80,6 +80,7 @@ import {
   retrieveStripeTerminalReader,
   updateStripeTerminalLocation,
   updateStripeTerminalReader,
+  type StripeTarget,
 } from './client';
 import {
   toLiveTerminalReader,
@@ -433,6 +434,16 @@ export interface StripePaymentProviderOptions {
   readonly paymentMethodConfiguration?: string;
   /** An explicit integration capability; absent keeps account-configured dynamic methods. */
   readonly allowedPaymentMethodTypes?: readonly Stripe.PaymentIntentCreateParams.AllowedPaymentMethodType[];
+  /**
+   * The connected account a DIRECT charge lives on (`acct_…`). Set only through
+   * `forAccount`: the payment's own calls (create, confirm, capture, cancel,
+   * status, refunds, disputes and their files, charge, payment-method and
+   * settlement reads) are then sent with `Stripe-Account`. Account management,
+   * money mirrors, transfers, application fees, customers, setup intents,
+   * identity and terminal keep the platform target: their objects are the
+   * platform's, or they name the account they read explicitly.
+   */
+  readonly account?: string;
 }
 
 export class StripePaymentProvider
@@ -453,11 +464,26 @@ export class StripePaymentProvider
 {
   readonly id = 'stripe' as const;
   readonly mode: ProviderMode;
+  /** The connected account this adapter's payment calls are scoped to; absent on the platform's. */
+  readonly account?: string;
+  /** Where a payment-object call goes: the platform, or the direct charge's account. */
+  private readonly target: StripeTarget;
   private readonly paymentMethodConfiguration?: string;
   private readonly allowedPaymentMethodTypes?: readonly Stripe.PaymentIntentCreateParams.AllowedPaymentMethodType[];
 
   constructor(options: StripePaymentProviderOptions) {
     this.mode = options.mode;
+    if (options.account !== undefined && !/^acct_[A-Za-z0-9]+$/.test(options.account))
+      throw new Error('Invalid connected account');
+    // A platform payment method configuration (`pmc_…`) does not exist on a
+    // connected account; a direct charge uses that account's own methods.
+    if (options.account !== undefined && options.paymentMethodConfiguration)
+      throw new Error('A connected-account adapter takes no platform payment method configuration');
+    this.account = options.account;
+    this.target =
+      options.account === undefined
+        ? options.mode
+        : { mode: options.mode, account: options.account };
     if (options.allowedPaymentMethodTypes && options.paymentMethodConfiguration)
       throw new Error('Choose either a payment method allowlist or a configuration');
     if (
@@ -470,6 +496,22 @@ export class StripePaymentProvider
       if (!options.allowedPaymentMethodTypes.length) throw new Error('Empty payment method policy');
       this.allowedPaymentMethodTypes = Object.freeze([...options.allowedPaymentMethodTypes]);
     }
+  }
+
+  /**
+   * This adapter, with its payment calls scoped to one connected account — the
+   * one a direct charge is created on. Keeps the payment-method allowlist; drops
+   * the platform's payment method configuration, which that account does not
+   * hold.
+   */
+  forAccount(account: string): StripePaymentProvider {
+    return new StripePaymentProvider({
+      mode: this.mode,
+      account,
+      ...(this.allowedPaymentMethodTypes
+        ? { allowedPaymentMethodTypes: this.allowedPaymentMethodTypes }
+        : {}),
+    });
   }
 
   async createPayment(request: CreatePaymentRequest): Promise<ProviderPaymentResult> {
@@ -506,10 +548,9 @@ export class StripePaymentProvider
       metadata: { ...request.metadata, peable_intent_id: request.intentId },
       // Ties every movement of one checkout together at Stripe, so a support
       // conversation can find the charge and its transfers from one id.
-      transfer_group: request.intentId,
+      ...(this.account ? {} : { transfer_group: request.intentId }),
       ...(request.onBehalfOf !== undefined ? { on_behalf_of: request.onBehalfOf } : {}),
-      // A destination charge (ADR 0015 §2): the funds go to the merchant's own
-      // account and Orbit's fee stays with the platform.
+      // Destination fields belong to existing payments created before direct charges.
       ...(request.transferDestination !== undefined
         ? {
             transfer_data: {
@@ -542,13 +583,13 @@ export class StripePaymentProvider
           }
         : {}),
     };
-    const intent = await createStripePaymentIntent(this.mode, params, request.idempotencyKey);
+    const intent = await createStripePaymentIntent(this.target, params, request.idempotencyKey);
     return this.toResult(intent);
   }
 
   async confirm(request: ConfirmPaymentRequest): Promise<ProviderPaymentResult> {
     const intent = await confirmStripePaymentIntent(
-      this.mode,
+      this.target,
       request.providerObjectId,
       {
         payment_method: request.paymentMethodObjectId,
@@ -572,10 +613,10 @@ export class StripePaymentProvider
    * not a no-op.
    */
   async capture(request: CapturePaymentRequest): Promise<ProviderPaymentResult> {
-    const current = await retrieveStripePaymentIntent(this.mode, request.providerObjectId);
+    const current = await retrieveStripePaymentIntent(this.target, request.providerObjectId);
     if (current.status !== 'requires_capture') return this.toResult(current);
     const captured = await captureStripePaymentIntent(
-      this.mode,
+      this.target,
       request.providerObjectId,
       request.amountToCapture !== undefined
         ? { amount_to_capture: toStripeAmount(request.amountToCapture, 'capture') }
@@ -587,7 +628,7 @@ export class StripePaymentProvider
 
   async cancel(request: CancelPaymentRequest): Promise<ProviderPaymentResult> {
     const canceled = await cancelStripePaymentIntent(
-      this.mode,
+      this.target,
       request.providerObjectId,
       request.cancellationReason !== undefined
         ? { cancellation_reason: request.cancellationReason }
@@ -599,7 +640,7 @@ export class StripePaymentProvider
 
   async refund(request: RefundRequest): Promise<ProviderRefundResult> {
     const refund = await createStripeRefund(
-      this.mode,
+      this.target,
       {
         payment_intent: request.providerObjectId,
         amount: toStripeAmount(request.amount.amount, 'refund'),
@@ -618,7 +659,7 @@ export class StripePaymentProvider
     readonly idempotencyKey: string;
   }): Promise<ProviderRefundResult> {
     return toRefundResult(
-      await cancelStripeRefund(this.mode, request.providerObjectId, request.idempotencyKey),
+      await cancelStripeRefund(this.target, request.providerObjectId, request.idempotencyKey),
     );
   }
 
@@ -644,7 +685,7 @@ export class StripePaymentProvider
   async getChargeBalanceTransactions(
     chargeObjectId: string,
   ): Promise<ProviderBalanceTransaction[]> {
-    const charge = await retrieveStripeChargeWithLedger(this.mode, chargeObjectId);
+    const charge = await retrieveStripeChargeWithLedger(this.target, chargeObjectId);
     const out: ProviderBalanceTransaction[] = [];
     if (typeof charge.balance_transaction === 'object' && charge.balance_transaction !== null) {
       out.push(toProviderBalanceTransaction(charge.balance_transaction));
@@ -727,7 +768,7 @@ export class StripePaymentProvider
   }
 
   async getStatus(providerObjectId: string): Promise<ProviderPaymentResult> {
-    return this.toResult(await retrieveStripePaymentIntent(this.mode, providerObjectId));
+    return this.toResult(await retrieveStripePaymentIntent(this.target, providerObjectId));
   }
 
   /**
@@ -863,7 +904,7 @@ export class StripePaymentProvider
     request: UpdateDisputeEvidenceRequest,
   ): Promise<ProviderDisputeSnapshot> {
     const dispute = await updateStripeDispute(
-      this.mode,
+      this.target,
       request.providerObjectId,
       { evidence: toStripeEvidence(request.evidence), submit: request.submit },
       request.idempotencyKey,
@@ -872,7 +913,7 @@ export class StripePaymentProvider
   }
 
   async getDispute(providerObjectId: string): Promise<ProviderDisputeSnapshot> {
-    return toDisputeSnapshot(await retrieveStripeDispute(this.mode, providerObjectId));
+    return toDisputeSnapshot(await retrieveStripeDispute(this.target, providerObjectId));
   }
 
   async closeDispute(request: {
@@ -880,7 +921,7 @@ export class StripePaymentProvider
     readonly idempotencyKey: string;
   }): Promise<ProviderDisputeSnapshot> {
     return toDisputeSnapshot(
-      await closeStripeDispute(this.mode, request.providerObjectId, request.idempotencyKey),
+      await closeStripeDispute(this.target, request.providerObjectId, request.idempotencyKey),
     );
   }
 
@@ -888,7 +929,7 @@ export class StripePaymentProvider
     request: UploadDisputeEvidenceFileRequest,
   ): Promise<{ readonly providerFileId: string }> {
     const file = await createStripeDisputeFile(
-      this.mode,
+      this.target,
       { data: request.bytes, name: request.filename, type: request.mime },
       request.idempotencyKey,
     );
@@ -968,7 +1009,7 @@ export class StripePaymentProvider
    * cannot explain, and zero is a number somebody will subtract.
    */
   async getSettlement(chargeObjectId: string): Promise<ProviderSettlement> {
-    const charge = await retrieveStripeChargeWithBalance(this.mode, chargeObjectId);
+    const charge = await retrieveStripeChargeWithBalance(this.target, chargeObjectId);
     // Either an unexpanded id — which cannot happen, this asked for the
     // expansion — or no transaction at all, which is an uncaptured or
     // not-yet-settled charge. Neither is "the fee was nothing".
@@ -985,7 +1026,7 @@ export class StripePaymentProvider
    * never happened.
    */
   async getRefundSettlement(refundObjectId: string): Promise<ProviderSettlement> {
-    const refund = await retrieveStripeRefundWithBalance(this.mode, refundObjectId);
+    const refund = await retrieveStripeRefundWithBalance(this.target, refundObjectId);
     if (refund.status === 'failed' || refund.status === 'canceled') return UNKNOWN_SETTLEMENT;
     return toSettlement(expandedBalance(refund.balance_transaction));
   }
@@ -998,7 +1039,7 @@ export class StripePaymentProvider
    * this figure.
    */
   async getDisputeSettlement(disputeObjectId: string): Promise<ProviderSettlement> {
-    const dispute = await retrieveStripeDisputeWithBalances(this.mode, disputeObjectId);
+    const dispute = await retrieveStripeDisputeWithBalances(this.target, disputeObjectId);
     const withdrawal = dispute.balance_transactions.find((balance) => balance.amount < 0);
     return toSettlement(withdrawal ?? null);
   }
@@ -1340,7 +1381,7 @@ export class StripePaymentProvider
 
   /** The card's safe fields and the billing details — never the number. */
   async getPaymentMethod(providerObjectId: string): Promise<ProviderPaymentMethodSnapshot> {
-    const method = await retrieveStripePaymentMethod(this.mode, providerObjectId);
+    const method = await retrieveStripePaymentMethod(this.target, providerObjectId);
     const card = method.card;
     const billing = method.billing_details;
     const customer =
@@ -1381,7 +1422,7 @@ export class StripePaymentProvider
    * provider's prose or brand, which never reach Orbit's wire (ADR 0001 D3).
    */
   async getChargeSnapshot(chargeObjectId: string): Promise<ProviderChargeSnapshot> {
-    const charge = await retrieveStripeCharge(this.mode, chargeObjectId);
+    const charge = await retrieveStripeCharge(this.target, chargeObjectId);
     const outcome = charge.outcome;
     const card = charge.payment_method_details?.card;
     return {
@@ -1423,7 +1464,10 @@ export class StripePaymentProvider
         dashboard: 'none',
         ...(request.email ? { contact_email: request.email } : {}),
         ...(profile?.name ? { display_name: profile.name } : {}),
-        identity: { country: request.country, entity_type: request.businessType },
+        identity: {
+          country: request.country,
+          ...(request.businessType ? { entity_type: request.businessType } : {}),
+        },
         defaults: {
           responsibilities: { losses_collector: 'stripe', fees_collector: 'stripe' },
           ...(profile
@@ -1532,6 +1576,11 @@ export class StripePaymentProvider
 
     return {
       providerAccountId: account.id,
+      directChargesConfigured:
+        account.controller?.stripe_dashboard?.type === 'none' &&
+        account.controller.requirement_collection === 'stripe' &&
+        account.controller.losses?.payments === 'stripe' &&
+        account.controller.fees?.payer === 'account',
       payoutsEnabled: account.payouts_enabled === true,
       chargesEnabled: account.charges_enabled === true,
       transfersCapability: toCapabilityStatus(transfers) ?? 'inactive',

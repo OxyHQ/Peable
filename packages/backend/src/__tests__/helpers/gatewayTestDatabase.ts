@@ -16,7 +16,11 @@ import {
   type WebhookEventObjectType,
   type WebhookEventType,
 } from '@peable.to/shared-types';
-import { insertMerchant, type MerchantRow } from '../../db/merchants/merchantRepository';
+import {
+  insertMerchant,
+  syncMerchantAuthority,
+  type MerchantRow,
+} from '../../db/merchants/merchantRepository';
 import {
   insertCheckoutSession,
   type CheckoutSessionRow,
@@ -222,6 +226,7 @@ export async function resetGatewayTables(): Promise<void> {
 
 /** Values a seed accepts, matching the `Model.create(...)` object it replaces. */
 export interface SeedMerchantValues {
+  readonly firstParty?: boolean;
   readonly publicId?: string;
   readonly oxyAppId?: string;
   readonly environment?: OxyServiceEnvironment;
@@ -277,7 +282,7 @@ export async function seedMerchant(values: SeedMerchantValues = {}): Promise<Mer
   if (values.webhookUrl !== undefined) {
     await seedWebhookEndpoint(row, { url: values.webhookUrl, secret: values.webhookSecret });
   }
-  return row;
+  return syncMerchantAuthority(gatewayDb(), row, { firstParty: values.firstParty });
 }
 
 export interface SeedIntentValues {

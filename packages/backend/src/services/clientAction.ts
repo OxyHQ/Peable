@@ -80,7 +80,11 @@ export async function resolveClientAction(intent: PaymentIntentRow): Promise<Cli
   // The payment's own mode (ADR 0017): its key reads it, and its publishable
   // key is the one the payer's card fields must mount with.
   const mode = providerModeOf(intent.livemode);
-  const provider = selectStoredProvider(intent.provider, intent.livemode);
+  const provider = selectStoredProvider(
+    intent.provider,
+    intent.livemode,
+    intent.chargeProviderAccountId,
+  );
   if (!provider) {
     return {
       kind: 'unavailable',
@@ -133,6 +137,9 @@ export async function resolveClientAction(intent: PaymentIntentRow): Promise<Cli
     action: {
       kind: result.clientAction.kind,
       value: result.clientAction.value,
+      ...(intent.chargeProviderAccountId
+        ? { provider_account: intent.chargeProviderAccountId }
+        : {}),
       ...(publishableKey === undefined ? {} : { publishable_key: publishableKey }),
     },
   };

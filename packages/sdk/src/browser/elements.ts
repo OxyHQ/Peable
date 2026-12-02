@@ -38,6 +38,8 @@ export interface CreatePeableElementsOptions {
    * credential.
    */
   publishableKey?: string;
+  /** Public Stripe account context for direct charges, when initializing from a client secret. */
+  providerAccount?: string;
   /** The PROVIDER's client secret, when you already hold it. */
   clientSecret?: string;
   /** Mount for an existing Peable payment (`pi_…` + its `client_secret`). */
@@ -298,6 +300,7 @@ function defaultDependencies(gatewayUrl: string | undefined): ElementsDependenci
 interface ProviderContext {
   sdk: ProviderSdk;
   elements: ProviderElements;
+  providerAccount?: string;
   /** Whether the elements were created before the payment (`submit()` + `clientSecret` at confirm). */
   deferred: boolean;
 }
@@ -327,6 +330,7 @@ export function createPeableElementsWith(
     const factory = await deps.loadProvider();
     let publishableKey = options.publishableKey;
     let clientSecret = options.clientSecret;
+    let providerAccount = options.providerAccount;
     if (!clientSecret && (options.paymentIntent || options.setupIntent)) {
       const action = options.paymentIntent
         ? await deps.payer.getClientAction(
@@ -342,15 +346,24 @@ export function createPeableElementsWith(
       }
       clientSecret = action.value;
       publishableKey ??= action.publishable_key;
+      providerAccount ??= action.provider_account;
     }
     if (!publishableKey) throw new Error('the card provider has no publishable key here');
-    const sdk = factory(publishableKey);
+    const sdk = factory(
+      publishableKey,
+      providerAccount ? { stripeAccount: providerAccount } : undefined,
+    );
     const shared = {
       appearance: toProviderAppearance(appearance),
       ...(options.locale ? { locale: options.locale } : {}),
     };
     if (clientSecret) {
-      return { sdk, elements: sdk.elements({ ...shared, clientSecret }), deferred: false };
+      return {
+        sdk,
+        elements: sdk.elements({ ...shared, clientSecret }),
+        providerAccount,
+        deferred: false,
+      };
     }
     const mode = options.mode ?? 'payment';
     const currency = options.currency;
@@ -364,7 +377,7 @@ export function createPeableElementsWith(
         ? { amount: providerAmount(options.amount ?? '0', currency) }
         : { setupFutureUsage: 'off_session' }),
     });
-    return { sdk, elements, deferred: true };
+    return { sdk, elements, providerAccount, deferred: true };
   }
 
   let context: Promise<ProviderContext> | null = null;
@@ -454,14 +467,18 @@ export function createPeableElementsWith(
     kind: 'payment' | 'setup',
     id: string,
     secret: string,
+    providerAccount?: string,
   ): Promise<string | PeableConfirmError> {
     try {
       const action =
         kind === 'payment'
           ? await deps.payer.getClientAction(id, secret)
           : await deps.payer.getSetupClientAction(id, secret);
-      if (action.kind !== 'client_secret') {
-        return { type: 'unavailable', message: 'This payment cannot be completed here.' };
+      if (action.kind !== 'client_secret' || action.provider_account !== providerAccount) {
+        return {
+          type: 'unavailable',
+          message: 'This payment cannot be completed with these card fields.',
+        };
       }
       return action.value;
     } catch (error) {
@@ -492,7 +509,7 @@ export function createPeableElementsWith(
     },
 
     async confirmPayment(params) {
-      const { sdk, elements, deferred } = await provider();
+      const { sdk, elements, deferred, providerAccount } = await provider();
       if (deferred && elements.submit) {
         const submitted = await elements.submit();
         if (submitted.error) {
@@ -507,7 +524,7 @@ export function createPeableElementsWith(
       const { id, client_secret: secret } = params.paymentIntent;
       // Read BEFORE confirming, so an earlier attempt's decline is not this one's answer.
       const baseline = await deps.payer.getPaymentIntent(id, secret).catch(() => null);
-      const providerSecret = await credential('payment', id, secret);
+      const providerSecret = await credential('payment', id, secret, providerAccount);
       if (typeof providerSecret !== 'string') return { error: providerSecret };
       const result = await sdk.confirmPayment({
         elements,

@@ -153,7 +153,11 @@ export async function saveIntentPaymentMethod(intent: PaymentIntentRow): Promise
   ) {
     return;
   }
-  const provider = selectStoredProvider(intent.provider, intent.livemode);
+  const provider = selectStoredProvider(
+    intent.provider,
+    intent.livemode,
+    intent.chargeProviderAccountId,
+  );
   if (!provider || !isSetupHoldingProvider(provider)) return;
   try {
     const payment = await provider.getStatus(intent.providerObjectId);

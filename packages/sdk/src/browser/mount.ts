@@ -306,7 +306,10 @@ async function startCardPayment(
     throw new PeableAPIError('this payment cannot be completed in this widget');
   }
   const handle = mountCardElements({
-    sdk: factory(action.publishable_key),
+    sdk: factory(
+      action.publishable_key,
+      action.provider_account ? { stripeAccount: action.provider_account } : undefined,
+    ),
     clientSecret: action.value,
     paymentTarget: surface.fields,
     walletTarget: surface.wallets,

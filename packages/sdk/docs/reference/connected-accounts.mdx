@@ -39,7 +39,7 @@ Opens the account for one seller (201), or answers the one this `external_ref` a
 | --- | --- | --- |
 | `external_ref` **required** | string | Your own id for the seller. Opening the same `external_ref` again answers that account (200). 1–255 characters. |
 | `country` | string | The card half: ISO 3166-1 alpha-2 (case-insensitive). With `business_type`. Exactly 2 characters. |
-| `business_type` | string | The card half: with `country`. One of `individual`, `company`. |
+| `business_type` | string | Optional when opening a card account. Prefill it when the business type is known. One of `individual`, `company`. |
 | `email` | string (email) | The card half: the seller's contact email, prefilled into onboarding (from their Oxy profile, for example) so they are not asked again. At most 320 characters. |
 | `business_profile` | object | The card half: what onboarding is prefilled with. The seller can change it there. |
 | `business_profile[name]` | string | 1–200 characters. |

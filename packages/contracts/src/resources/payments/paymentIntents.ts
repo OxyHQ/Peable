@@ -222,6 +222,12 @@ export const paymentIntentTransferDataSchema = defineComponent(
 export type PaymentIntentTransferData = z.output<typeof paymentIntentTransferDataSchema>;
 
 const clientActionFields = {
+  provider_account: z
+    .string()
+    .optional()
+    .describe(
+      'The public account context needed to initialize payment fields for a direct charge.',
+    ),
   kind: z
     .enum(CLIENT_ACTION_KINDS)
     .describe('`client_secret`: confirm with the provider; `redirect`: send the payer to `value`.'),
@@ -322,7 +328,7 @@ export const paymentIntentSchema = defineObject(
       merchant_id: z.string().describe("The merchant's public `merch_…`."),
       connected_account: expandable(
         'connected_account',
-        'The seller this payment is made ON BEHALF OF (`ca_…`, ADR 0012 D5), or the ConnectedAccount with `expand[]=connected_account`; `null` for a payment to the merchant itself.',
+        'The seller paid by this payment (`ca_…`), or the ConnectedAccount with `expand[]=connected_account`; `null` for a payment to the merchant itself.',
       ).nullable(),
       application_fee_amount: amount
         .nullable()
@@ -466,7 +472,9 @@ const returnUrl = z.string().url().max(2048);
 export const createPaymentIntentParams = z
   .object({
     ...railParams,
-    ...connectedAccountParam,
+    connected_account: idParam
+      .optional()
+      .describe('The seller paid by this intent. Required for a marketplace card payment.'),
     metadata: metadataCreateParam.optional(),
     expires_in_seconds: z
       .number()
@@ -526,7 +534,7 @@ export const createPaymentIntentParams = z
     application_fee_amount: amountParam('application_fee_amount')
       .optional()
       .describe(
-        "Card only, a platform acting for a connected account: Orbit's fee for this payment. Needs `transfer_data` (or `on_behalf_of`); refused beside `transfer_data.amount`.",
+        'Legacy destination-charge parameter. Peable computes the fee for new direct card charges.',
       ),
     transfer_data: z
       .object({
@@ -535,10 +543,14 @@ export const createPaymentIntentParams = z
       })
       .strict()
       .optional()
-      .describe("Card only: a destination charge to one of the platform's connected accounts."),
+      .describe(
+        'Legacy destination-charge parameter. Use connected_account for new direct card charges.',
+      ),
     on_behalf_of: idParam
       .optional()
-      .describe('Card only: make this connected account (`ca_…`) the merchant of record.'),
+      .describe(
+        'Legacy destination-charge parameter. For direct card charges the charged account is the merchant of record.',
+      ),
   })
   .strict();
 export type CreatePaymentIntentParams = z.input<typeof createPaymentIntentParams>;

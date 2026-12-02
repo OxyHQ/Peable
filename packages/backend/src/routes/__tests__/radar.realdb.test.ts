@@ -275,11 +275,11 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('risk rules and reviews (ADR 0022)', ()
       (req as OxyAuthRequest).serviceApp = {
         appId: merchant.oxyAppId,
         appName: 't',
-        scopes: ['payments:read', 'payments:write'],
         credentialId: 'c',
         ownerAccountId: merchant.ownerAccountId ?? 'owner',
         environment: 'development',
-        tier: 'external',
+        tier: 'internal',
+        authority: 'first_party',
       };
       next();
     };

@@ -150,7 +150,10 @@ export function toPaymentIntentDTO(row: PaymentIntentRow): PaymentIntent {
         : null,
     merchant_id: row.merchantPublicId,
     // The PUBLIC `ca_…`. Never the internal `connectedAccountId`.
-    connected_account: row.connectedAccountPublicId ?? null,
+    connected_account:
+      row.connectedAccountPublicId ??
+      (row.chargeAccountIsSeller ? row.chargeAccountPublicId : null) ??
+      null,
     // A destination charge (ADR 0015 §2): PUBLIC `ca_…`s, read with the row.
     application_fee_amount: row.applicationFeeAmount ?? null,
     transfer_data: row.transferDestinationPublicId

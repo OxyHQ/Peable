@@ -208,6 +208,7 @@ describe('the base-unit amount pattern', () => {
     // `SIGNED_BASE_UNIT_STRING_PATTERN` instead.)
     // ADR 0021 D6: a FairCoin output's `amount` (`payment_intent_outputs`).
     // Quotes (ADR 0018 §5): a quote's four totals and its lines' four amounts.
-    expect(occurrences).toBe(54);
+    // The direct charge amendment reinstates the two destination amount checks.
+    expect(occurrences).toBe(56);
   });
 });

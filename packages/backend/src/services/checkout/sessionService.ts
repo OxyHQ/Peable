@@ -29,6 +29,16 @@ import type {
 } from '@peable.to/shared-types';
 import { config } from '../../config';
 import {
+  findAccountById,
+  findAccountByPublicId,
+  findMerchantAccount,
+} from '../../db/accounts/connectedAccountRepository';
+import {
+  ChargeRoutingError,
+  decideChargeRouting,
+  ThirdPartyLiveGateError,
+} from '../money/chargeRouting';
+import {
   findCouponById,
   findCouponForMerchant,
   lockCouponById,
@@ -227,6 +237,12 @@ function remainingSeconds(expiresAt: Date | null, now: Date): number {
 }
 
 function translateRail(error: unknown, param: string): never {
+  if (error instanceof ChargeRoutingError) {
+    throw new CheckoutError(error.status, error.code, error.message, error.param);
+  }
+  if (error instanceof ThirdPartyLiveGateError) {
+    throw new CheckoutError(403, 'live_payments_gated', error.message, 'payment_method_type');
+  }
   if (error instanceof NetworkMismatchError || error instanceof RailMismatchError) {
     throw invalid('parameter_invalid', error.message, param);
   }
@@ -249,10 +265,9 @@ interface SessionPlan {
  * `rail` is the rail that settles the currency — `faircoin` for FAIR, `card`
  * for fiat — and FairCoin is offered on every order beside it: a fiat order
  * carries the payee's FairCoin `network` too, so the payer can choose FairCoin
- * and be quoted. A seller (`connected_account`) is paid by the FairCoin choice
- * (an on-behalf payment to the seller's key); a card payment of a fiat order is
- * the merchant's own charge (ADR 0021 D5). `pays: false` (setup mode) offers
- * nothing but the card it saves.
+ * and be quoted. A seller (`connected_account`) can be paid by direct card
+ * charge or via the seller's FairCoin wallet. Setup mode saves a card without
+ * creating a charge.
  */
 async function planRail(
   merchant: MerchantRow,
@@ -285,14 +300,19 @@ async function planRail(
   try {
     const account =
       body.connected_account !== undefined
-        ? await resolveConnectedAccountForPayment(merchant, body.connected_account)
+        ? rail === 'faircoin' || !cardOffered
+          ? await resolveConnectedAccountForPayment(merchant, body.connected_account)
+          : await findAccountByPublicId(getDb(), merchant.id, body.connected_account)
         : undefined;
+    if (body.connected_account !== undefined && !account) {
+      throw new ConnectedAccountNotFoundError();
+    }
     const network = account?.network ?? merchant.network ?? undefined;
     if (rail === 'faircoin') {
       const resolved = resolveRail(
         merchant,
         { rail, currency, ...(network ? { network } : {}) },
-        account,
+        account ?? undefined,
       );
       return { ...resolved, connectedAccountId: account?.id ?? null, cardOffered: false };
     }
@@ -324,6 +344,34 @@ async function planRail(
     }
     return translateRail(error, 'currency');
   }
+}
+
+/**
+ * A card checkout represents one charge. A platform groups a mixed cart by
+ * seller before opening sessions, so neither of the merchants receives the
+ * other's funds.
+ */
+async function cardSeller(
+  merchantId: string,
+  sessionSellerId: string | null,
+  lines: readonly { readonly connectedAccountId?: string | null }[],
+): Promise<string | undefined> {
+  const accountIds = new Set(lines.map((line) => line.connectedAccountId ?? sessionSellerId));
+  if (sessionSellerId) accountIds.add(sessionSellerId);
+  if (accountIds.size > 1) {
+    throw new CheckoutError(
+      409,
+      'account_not_ready',
+      'Card checkout needs one seller per session. Create a separate checkout for each seller.',
+      'line_items',
+    );
+  }
+  const accountId = accountIds.values().next().value;
+  if (!accountId) return undefined;
+  const account = await findAccountById(getDb(), merchantId, accountId);
+  if (!account)
+    throw invalid('resource_missing', 'The seller no longer exists.', 'connected_account');
+  return account.publicId;
 }
 
 /**
@@ -555,6 +603,25 @@ export async function createCheckoutSession(
       ? 'discounts[0][coupon]'
       : 'discounts[0][promotion_code]',
   );
+
+  if (rail.cardOffered && totals.amountTotal > 0n) {
+    const seller = await cardSeller(merchant.id, rail.connectedAccountId, lines);
+    try {
+      const routing = await decideChargeRouting(merchant, {
+        amount: fromBaseUnits(totals.amountTotal),
+        ...(seller ? { connectedAccount: seller } : {}),
+      });
+      if (routing && mode === 'subscription') {
+        throw invalid(
+          'mode_unavailable',
+          'Direct card checkout supports one-time payments.',
+          'mode',
+        );
+      }
+    } catch (error) {
+      translateRail(error, 'connected_account');
+    }
+  }
 
   if (mode === 'subscription') {
     const fulfiller = subscriptionCheckoutFulfiller();
@@ -1583,16 +1650,14 @@ async function createSessionPayment(
       }
     }
     if (method === 'card') {
+      const seller = await cardSeller(merchant.id, current.connectedAccountId, lines);
       return (
         await createIntent({
           ...common,
           amount: current.amount,
           rail: current.rail,
           currency: current.currency,
-          // A card payment of a fiat order is the merchant's OWN charge (a
-          // platform charge, ADR 0015 §2), whatever sellers its lines name: the
-          // merchant pays them with the transfers it makes from it. Only the
-          // FairCoin choice pays sellers directly (ADR 0021 D5, D6).
+          ...(seller ? { connectedAccount: seller } : {}),
           expiresInSeconds: remaining,
           // The session and its amount name the payment: a retried confirm finds
           // the payment the first one created, and a re-priced order a new one.
@@ -1886,6 +1951,34 @@ export async function expireSessionNow(
 }
 
 /** The card provider's public key for a session's mode, so its fields can mount before the payment exists. */
+/**
+ * Public account context for a payer mounting deferred card fields. Once
+ * minted, the intent's stored account always wins.
+ */
+export async function providerAccountForCheckout(
+  session: CheckoutSessionRow,
+  merchant: MerchantRow,
+  lines: readonly CheckoutLineItemRow[],
+  intent: PaymentIntentRow | null,
+): Promise<string | null> {
+  if (intent?.rail === 'card') return intent.chargeProviderAccountId ?? null;
+  if (!session.cardOffered || session.mode === 'setup') return null;
+  try {
+    const sellerId = await cardSeller(merchant.id, session.connectedAccountId, lines);
+    const account = sellerId
+      ? await findAccountByPublicId(getDb(), merchant.id, sellerId)
+      : merchant.firstParty
+        ? null
+        : await findMerchantAccount(getDb(), merchant.id);
+    return account?.providerAccountId ?? null;
+  } catch (error) {
+    // Older checkout sessions can name several sellers. They can still be
+    // rendered, but the card confirmation correctly refuses the mixed order.
+    if (error instanceof CheckoutError) return null;
+    throw error;
+  }
+}
+
 export function publishableKeyFor(session: CheckoutSessionRow): string | null {
   if (session.rail !== 'card' || (!session.cardOffered && session.mode !== 'setup')) return null;
   return config.stripe[session.livemode ? 'live' : 'test']?.publishableKey ?? null;

@@ -7,6 +7,7 @@ import { mergedMetadata, metadataWithinLimit, type MetadataPatch } from '../meta
 import { keyset, type KeysetPage } from '../keyset';
 import type { DatabaseOrTransaction } from '../postgres';
 import { merchantLivemodeOf } from '../merchants/merchantLivemode';
+import { chargeProviderAccountOf } from '../payments/chargeAccount';
 import type { ProviderId } from '../../services/providers/provider';
 
 /** A dispute row as the service reads it back. */
@@ -17,6 +18,13 @@ export interface DisputeRow {
    * it is sent with, and is what the wire calls `livemode`.
    */
   readonly livemode: boolean;
+  /**
+   * The provider account the payment's DIRECT charge lives on, read from the
+   * payment in the same statement (`chargeProviderAccountOf`); NULL for a
+   * platform or destination charge. Every provider call about this row is
+   * sent there.
+   */
+  readonly chargeProviderAccountId?: string | null;
   readonly id: string;
   readonly publicId: string;
   readonly merchantId: string;
@@ -42,6 +50,7 @@ export interface DisputeRow {
 
 const DISPUTE_COLUMNS = {
   livemode: merchantLivemodeOf(disputes.merchantId),
+  chargeProviderAccountId: chargeProviderAccountOf(disputes.paymentIntentId),
   id: disputes.id,
   publicId: disputes.publicId,
   merchantId: disputes.merchantId,

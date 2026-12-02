@@ -38,7 +38,9 @@ export type BillingEngineErrorCode =
   | 'portal_feature_disabled'
   | 'portal_session_expired'
   | 'card_declined'
-  | 'rail_unavailable';
+  | 'rail_unavailable'
+  | 'account_not_ready'
+  | 'live_payments_gated';
 
 export type BillingEngineStatus = 400 | 402 | 403 | 404 | 409 | 503;
 

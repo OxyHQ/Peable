@@ -342,15 +342,17 @@ let credential: { appId: string; environment: OxyServiceEnvironment } = {
 };
 
 const stubRequireMerchant: RequestHandler = (req, _res, nextHandler) => {
-  (req as OxyAuthRequest).serviceApp = {
+  const identity = {
     appId: credential.appId,
     appName: 't',
-    scopes: ['payments:read', 'payments:write'],
     credentialId: 'c',
     ownerAccountId: 'owner',
     environment: credential.environment,
-    tier: 'external',
   };
+  (req as OxyAuthRequest).serviceApp =
+    credential.environment === 'development'
+      ? { ...identity, tier: 'internal', authority: 'first_party' }
+      : { ...identity, tier: 'external', scopes: ['payments:read', 'payments:write'] };
   nextHandler();
 };
 
@@ -462,7 +464,11 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('Terminal (ADR 0024)', () => {
       test: stripeModeFixture('test'),
       live: stripeModeFixture('live'),
     });
-    const merchant = await seedMerchant({ oxyAppId: 'app_terminal', environment: 'development' });
+    const merchant = await seedMerchant({
+      oxyAppId: 'app_terminal',
+      environment: 'development',
+      firstParty: true,
+    });
     merchantId = merchant.id;
     merchantRow = merchant;
     const live = await seedMerchant({
@@ -979,7 +985,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('Terminal (ADR 0024)', () => {
   });
 
   test('charge routing and the live gate apply to card_present as to every card payment', async () => {
-    // A merchant with its own onboarded account: a destination charge, on its behalf, with the fee.
+    // A verified Oxy own sale uses the platform account even if an account exists.
     credential = { appId: 'app_terminal_own', environment: 'development' };
     const merchant = await seedMerchant({
       oxyAppId: 'app_terminal_own',
@@ -1010,8 +1016,8 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('Terminal (ADR 0024)', () => {
     });
     await cardPresentIntent('10000');
     const sent = must([...payments.values()].find((p) => p.amount === '10000')).request;
-    expect(sent.transferDestination).toBe('acct_own_terminal');
-    expect(sent.onBehalfOf).toBe('acct_own_terminal');
+    expect(sent.transferDestination).toBeUndefined();
+    expect(sent.onBehalfOf).toBeUndefined();
 
     // The same merchant in live mode, not an Oxy product: gated until the flag opens.
     credential = { appId: 'app_terminal_own', environment: 'production' };

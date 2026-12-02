@@ -24,7 +24,11 @@ export async function syncChargeSnapshot(
   // once here saves every settlement a provider read.
   await linkProviderCharge(db, intent.id, intent.provider, chargeObjectId);
   if (intent.status !== 'requires_capture' && intent.status !== 'succeeded') return;
-  const provider = selectStoredProvider(intent.provider, intent.livemode);
+  const provider = selectStoredProvider(
+    intent.provider,
+    intent.livemode,
+    intent.chargeProviderAccountId,
+  );
   if (!provider || !isChargeReadingProvider(provider)) return;
   try {
     const snapshot = await provider.getChargeSnapshot(chargeObjectId);
@@ -44,7 +48,11 @@ export async function syncChargeSnapshot(
  */
 export async function syncChargeFromProvider(intent: PaymentIntentRow): Promise<void> {
   if (intent.rail !== 'card' || !intent.provider || !intent.providerObjectId) return;
-  const provider = selectStoredProvider(intent.provider, intent.livemode);
+  const provider = selectStoredProvider(
+    intent.provider,
+    intent.livemode,
+    intent.chargeProviderAccountId,
+  );
   if (!provider) return;
   try {
     const current = await provider.getStatus(intent.providerObjectId);

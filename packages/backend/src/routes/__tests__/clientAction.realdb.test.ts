@@ -161,11 +161,11 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('resuming a card payment', () => {
         (req as OxyAuthRequest).serviceApp = {
           appId: merchant.oxyAppId,
           appName: 't',
-          scopes: ['payments:read', 'payments:write'],
           credentialId: 'c',
           ownerAccountId: 'owner',
           environment: 'development',
-          tier: 'external',
+          tier: 'internal',
+          authority: 'first_party',
         };
       }
       next();

@@ -45,7 +45,7 @@ generated: "by bun run generate:api-docs from docs/openapi.json; do not edit"
 | `rail` | string | Defaults to `faircoin`. One of `faircoin`, `card`. |
 | `currency` | string | Defaults to `FAIR` on the faircoin rail; required on the card rail. One of `FAIR`, `EUR`, `USD`, `GBP`, `CHF`, `SEK`, `NOK`, `DKK`, `PLN`, `CZK`, `CAD`, `AUD`, `JPY`. |
 | `network` | string | Required on the faircoin rail; refused on the card rail, which has none. One of `mainnet`, `testnet`. |
-| `connected_account` | string | FairCoin only: pay this seller (`ca_…`). 1–255 characters. |
+| `connected_account` | string | The seller paid by this intent. Required for a marketplace card payment. 1–255 characters. |
 | `metadata` | map of string | At most 50 keys; keys ≤ 40 characters, values ≤ 500. |
 | `expires_in_seconds` | integer | How long the payment stays payable, in seconds: at most 86400 (24 hours). Defaults to 900 (15 minutes). At most 86400. |
 | `payment_method_types` | array of string | `["faircoin"]` on the chain rail; on the card rail any of the card-rail types the provider offers in `currency`, instead of a configuration — or `["card_present"]` alone, collected by a Terminal reader (`POST /v1/terminal/readers/{id}/process_payment_intent`). At most 6 items. At least 1 item. |
@@ -72,11 +72,11 @@ generated: "by bun run generate:api-docs from docs/openapi.json; do not edit"
 | `shipping[carrier]` | string | At most 200 characters. |
 | `shipping[tracking_number]` | string | At most 200 characters. |
 | `return_url` | string (uri) | Card only, with `confirm`: where a redirect-based challenge returns. At most 2048 characters. |
-| `application_fee_amount` | string | Card only, a platform acting for a connected account: Orbit's fee for this payment. Needs `transfer_data` (or `on_behalf_of`); refused beside `transfer_data.amount`. |
-| `transfer_data` | object | Card only: a destination charge to one of the platform's connected accounts. |
+| `application_fee_amount` | string | Legacy destination-charge parameter. Peable computes the fee for new direct card charges. |
+| `transfer_data` | object | Legacy destination-charge parameter. Use connected_account for new direct card charges. |
 | `transfer_data[destination]` **required** | string | The connected account (`ca_…`) the funds go to. 1–255 characters. |
 | `transfer_data[amount]` | string |  |
-| `on_behalf_of` | string | Card only: make this connected account (`ca_…`) the merchant of record. 1–255 characters. |
+| `on_behalf_of` | string | Legacy destination-charge parameter. For direct card charges the charged account is the merchant of record. 1–255 characters. |
 
 **Response `201`**
 

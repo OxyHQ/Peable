@@ -56,11 +56,15 @@ export function configureStripePaymentProvider(options: StripePaymentProviderOpt
 export function resolveProvider(
   provider: ProviderId,
   mode: ProviderMode,
+  account?: string | null,
 ): PaymentProvider | undefined {
   if (provider === 'stripe') {
     if (!config.stripe[mode]?.cardRail) return undefined;
     stripeInstances[mode] ??= new StripePaymentProvider({ mode });
-    return stripeInstances[mode];
+    // A direct charge's payment calls go to the connected account it lives on.
+    // Built per call: the adapter is a few fields, and the SDK client behind it
+    // is cached per account in `client.ts`.
+    return account ? stripeInstances[mode].forAccount(account) : stripeInstances[mode];
   }
   return undefined;
 }

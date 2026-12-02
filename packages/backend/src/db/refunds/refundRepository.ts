@@ -26,6 +26,7 @@ import { paymentIntents, refunds } from '../schema';
 import { keyset, type KeysetPage } from '../keyset';
 import type { DatabaseOrTransaction } from '../postgres';
 import { merchantLivemodeOf } from '../merchants/merchantLivemode';
+import { chargeProviderAccountOf } from '../payments/chargeAccount';
 import type { ProviderId } from '../../services/providers/provider';
 import type { RefundReason } from '@peable.to/shared-types';
 import { mergedMetadata, metadataWithinLimit, type MetadataPatch } from '../metadata';
@@ -42,6 +43,13 @@ export interface RefundRow {
    * it is sent with, and is what the wire calls `livemode`.
    */
   readonly livemode: boolean;
+  /**
+   * The provider account the payment's DIRECT charge lives on, read from the
+   * payment in the same statement (`chargeProviderAccountOf`); NULL for a
+   * platform or destination charge. Every provider call about this row is
+   * sent there.
+   */
+  readonly chargeProviderAccountId?: string | null;
   readonly id: string;
   readonly publicId: string;
   readonly merchantId: string;
@@ -66,6 +74,7 @@ export interface RefundRow {
 
 const REFUND_COLUMNS = {
   livemode: merchantLivemodeOf(refunds.merchantId),
+  chargeProviderAccountId: chargeProviderAccountOf(refunds.paymentIntentId),
   id: refunds.id,
   publicId: refunds.publicId,
   merchantId: refunds.merchantId,

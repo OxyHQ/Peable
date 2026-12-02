@@ -112,7 +112,11 @@ const FILE_FIELDS: ReadonlySet<string> = new Set(DISPUTE_FILE_EVIDENCE_FIELDS);
 function answeringProvider(dispute: DisputeRow): DisputeHandlingProvider {
   // The dispute's own mode (ADR 0017): it is answered through the key whose
   // charge was disputed.
-  const provider = selectStoredProvider(dispute.provider as ProviderId, dispute.livemode);
+  const provider = selectStoredProvider(
+    dispute.provider as ProviderId,
+    dispute.livemode,
+    dispute.chargeProviderAccountId,
+  );
   if (!provider) {
     throw new DisputesUnanswerableError(
       `the ${dispute.provider} rail is not configured for ${dispute.livemode ? 'live' : 'test'} mode on this deployment`,

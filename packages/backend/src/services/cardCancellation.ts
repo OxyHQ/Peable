@@ -95,7 +95,11 @@ export async function cancelCardPaymentAtProvider(
   cancellationReason?: CancelPaymentRequest['cancellationReason'],
 ): Promise<CardCancellation> {
   if (!intent.provider || !intent.providerObjectId) return { kind: 'nothing_to_cancel' };
-  const provider = selectStoredProvider(intent.provider, intent.livemode);
+  const provider = selectStoredProvider(
+    intent.provider,
+    intent.livemode,
+    intent.chargeProviderAccountId,
+  );
   if (!provider) return { kind: 'nothing_to_cancel' };
 
   try {

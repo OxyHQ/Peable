@@ -65,6 +65,7 @@ Object type: `checkout_session`.
 | `confirmation_message` | string \| null | A payment link's hosted confirmation, shown once `complete`. |
 | `merchant` | [MerchantDisplay](/reference/objects/merchant-display) |  |
 | `branding` | [CheckoutBranding](/reference/objects/checkout-branding) |  |
+| `provider_account` | string | Public account context for initializing card fields for a direct charge. |
 | `publishable_key` | string \| null | The card provider's PUBLIC key for this session's mode, so the payment fields can mount before the payment exists. `null` on FairCoin. |
 | `faircoin` | object \| null | Whether the payer can choose FairCoin now (ADR 0021). On a fiat order the FAIR amount is quoted when the payer chooses it (`payment_intent.faircoin.quote`). `null` in `setup` mode. |
 | `faircoin.available` | boolean |  |

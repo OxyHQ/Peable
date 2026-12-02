@@ -1,4 +1,4 @@
-import { and, count, eq, inArray, isNotNull, isNull, lt, type SQL, sql } from 'drizzle-orm';
+import { and, or, count, eq, inArray, isNotNull, isNull, lt, type SQL, sql } from 'drizzle-orm';
 import type { NetworkType } from '@fairco.in/core';
 import {
   EXPIRABLE_STATUSES as SHARED_EXPIRABLE_STATUSES,
@@ -77,6 +77,17 @@ export interface PaymentIntentRow {
   readonly onBehalfOfId?: string | null;
   readonly onBehalfOfPublicId?: string | null;
   readonly applicationFeeAmount?: string | null;
+  /**
+   * A DIRECT charge: the connected account the payment is created on (INTERNAL
+   * id), its public `ca_…` and the PROVIDER's account id, read in the same
+   * statement — the last is what every provider call on this payment and its
+   * children is scoped to. NULL on a platform or destination charge.
+   */
+  readonly chargeAccountId?: string | null;
+  readonly platformOwnSale?: boolean;
+  readonly chargeAccountPublicId?: string | null;
+  readonly chargeAccountIsSeller?: boolean | null;
+  readonly chargeProviderAccountId?: string | null;
   readonly txid: string | null;
   readonly confirmations: number;
   /** Card rail only — `null` on a FairCoin intent, where the chain is the provider. */
@@ -190,6 +201,17 @@ const INTENT_COLUMNS = {
     '(select ca.public_id from connected_accounts ca where ca.id = "payment_intents"."on_behalf_of_id")',
   )}`,
   applicationFeeAmount: paymentIntents.applicationFeeAmount,
+  chargeAccountId: paymentIntents.chargeAccountId,
+  platformOwnSale: paymentIntents.platformOwnSale,
+  chargeAccountPublicId: sql<string | null>`${sql.raw(
+    '(select ca.public_id from connected_accounts ca where ca.id = "payment_intents"."charge_account_id")',
+  )}`,
+  chargeAccountIsSeller: sql<boolean | null>`${sql.raw(
+    `(select ca.role = 'seller' from connected_accounts ca where ca.id = "payment_intents"."charge_account_id")`,
+  )}`,
+  chargeProviderAccountId: sql<string | null>`${sql.raw(
+    '(select ca.provider_account_id from connected_accounts ca where ca.id = "payment_intents"."charge_account_id")',
+  )}`,
   txid: paymentIntents.txid,
   confirmations: paymentIntents.confirmations,
   provider: paymentIntents.provider,
@@ -376,6 +398,9 @@ export interface InsertPaymentIntentParams {
   readonly transferAmount?: string | null;
   readonly onBehalfOfId?: string | null;
   readonly applicationFeeAmount?: string | null;
+  /** A direct charge's account (INTERNAL id); NULL on a platform or destination charge. */
+  readonly chargeAccountId?: string | null;
+  readonly platformOwnSale?: boolean;
   readonly rail: PaymentIntentRail;
   readonly amount: string;
   readonly currency: CurrencyCode;
@@ -452,6 +477,8 @@ export async function insertPaymentIntent(
       transferAmount: params.transferAmount ?? null,
       onBehalfOfId: params.onBehalfOfId ?? null,
       applicationFeeAmount: params.applicationFeeAmount ?? null,
+      chargeAccountId: params.chargeAccountId ?? null,
+      platformOwnSale: params.platformOwnSale ?? false,
       customerId: params.customerId ?? null,
       paymentMethodId: params.paymentMethodId ?? null,
       paymentMethodTypes: params.paymentMethodTypes ? [...params.paymentMethodTypes] : null,
@@ -648,7 +675,10 @@ function intentListWhere(params: Omit<ListIntentsParams, 'page'>): SQL | undefin
     params.status === undefined ? undefined : eq(paymentIntents.status, params.status),
     params.connectedAccountId === undefined
       ? undefined
-      : eq(paymentIntents.connectedAccountId, params.connectedAccountId),
+      : or(
+          eq(paymentIntents.connectedAccountId, params.connectedAccountId),
+          eq(paymentIntents.chargeAccountId, params.connectedAccountId),
+        ),
     params.paymentLinkId === undefined
       ? undefined
       : eq(paymentIntents.paymentLinkId, params.paymentLinkId),

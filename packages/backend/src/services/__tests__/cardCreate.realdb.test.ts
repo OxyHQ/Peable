@@ -104,7 +104,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('minting a card intent', () => {
 
   beforeAll(async () => {
     useFakeRegistry = true;
-    merchant = await seedMerchant();
+    merchant = await seedMerchant({ firstParty: true });
   });
 
   beforeEach(() => {

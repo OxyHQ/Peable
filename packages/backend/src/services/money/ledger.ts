@@ -368,8 +368,9 @@ export async function syncLedgerAfterPayment(
   firstParty: boolean,
 ): Promise<void> {
   try {
-    if (intent.transferDestinationId) {
-      const account = await findAccountForOnboarding(getDb(), intent.transferDestinationId);
+    const accountId = intent.chargeAccountId ?? intent.transferDestinationId;
+    if (accountId) {
+      const account = await findAccountForOnboarding(getDb(), accountId);
       if (account?.provider && account.providerAccountId && account.country) {
         await syncAccountLedger(account as CardConnectedAccountRow);
       }

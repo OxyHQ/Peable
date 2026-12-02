@@ -115,7 +115,11 @@ function requireRefundProvider(intent: PaymentIntentRow): PaymentProvider {
   }
   // The payment's own mode (ADR 0017): a refund goes back through the key that
   // took the money, never a process-wide default.
-  const provider = selectStoredProvider(intent.provider, intent.livemode);
+  const provider = selectStoredProvider(
+    intent.provider,
+    intent.livemode,
+    intent.chargeProviderAccountId,
+  );
   if (!provider) {
     throw new RefundsUnavailableError(
       `the ${intent.provider} rail is not configured for ${intent.livemode ? 'live' : 'test'} mode on this deployment`,

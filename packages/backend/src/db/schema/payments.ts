@@ -131,6 +131,17 @@ export const paymentIntents = pgTable(
     onBehalfOfId: text(),
     applicationFeeAmount: text(),
     /**
+     * A DIRECT charge: the connected account the payment is created ON (the
+     * provider's `Stripe-Account`). Its money never reaches the platform
+     * balance; `application_fee_amount` is the platform's fee on it. NULL on a
+     * platform or destination charge. Every later operation on the payment and
+     * its children (refunds, disputes, charge and settlement reads) is sent to
+     * this account, because that is where the provider holds the objects.
+     */
+    chargeAccountId: text(),
+    /** True on an Oxy own-sale card payment created under the direct-charge model. */
+    platformOwnSale: boolean().notNull().default(false),
+    /**
      * `network`, but only on a payment to the merchant ITSELF — NULL on an
      * on-behalf one. Computed by the server, never written.
      *
@@ -378,17 +389,35 @@ export const paymentIntents = pgTable(
       columns: [table.onBehalfOfId, table.merchantId],
       foreignColumns: [connectedAccounts.id, connectedAccounts.merchantId],
     }).onDelete('restrict'),
+    /** The account a direct charge is created on is THIS merchant's account. */
+    foreignKey({
+      name: 'payment_intents_charge_account_merchant_fkey',
+      columns: [table.chargeAccountId, table.merchantId],
+      foreignColumns: [connectedAccounts.id, connectedAccounts.merchantId],
+    }).onDelete('restrict'),
+    /**
+     * A direct charge is a card charge on ONE account: it never also carries a
+     * destination, a transfer amount or an `on_behalf_of` (the account it is
+     * created on is already the merchant of record).
+     */
+    check(
+      'payment_intents_direct_charge_check',
+      sql.raw(
+        `(charge_account_id is null or (rail = 'card' and transfer_destination_id is null and transfer_amount is null and on_behalf_of_id is null and not platform_own_sale))
+          and (not platform_own_sale or (rail = 'card' and transfer_destination_id is null and transfer_amount is null and on_behalf_of_id is null and application_fee_amount is null))`,
+      ),
+    ),
     /**
      * The destination-charge fields are card fields, and they agree the way the
-     * provider requires: a fee or a transfer amount needs a destination, a
-     * transfer amount and a fee are never both set, and neither exceeds the
-     * payment.
+     * provider requires: a fee or a transfer amount needs a destination (or, for
+     * the fee, a direct charge's account), a transfer amount and a fee are never
+     * both set, and neither exceeds the payment.
      */
     check(
       'payment_intents_destination_fields_check',
       sql.raw(
         `(rail = 'card' or (transfer_destination_id is null and on_behalf_of_id is null and application_fee_amount is null and transfer_amount is null))
-          and (application_fee_amount is null or transfer_destination_id is not null)
+          and (application_fee_amount is null or transfer_destination_id is not null or charge_account_id is not null)
           and (transfer_amount is null or transfer_destination_id is not null)
           and (application_fee_amount is null or transfer_amount is null)
           and (application_fee_amount is null or (application_fee_amount ~ '${BASE_UNIT_STRING_PATTERN}' and application_fee_amount::numeric <= amount::numeric))

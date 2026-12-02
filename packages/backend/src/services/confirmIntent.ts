@@ -51,7 +51,7 @@ export async function confirmCardIntent(input: {
 }): Promise<ConfirmOutcome> {
   const { intent, paymentMethod, customer } = input;
   const provider = intent.provider
-    ? selectStoredProvider(intent.provider, intent.livemode)
+    ? selectStoredProvider(intent.provider, intent.livemode, intent.chargeProviderAccountId)
     : undefined;
   if (!provider || !intent.providerObjectId) return { kind: 'unavailable' };
   // The merchant's risk rules judge the attempt BEFORE the provider is asked

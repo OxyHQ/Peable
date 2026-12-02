@@ -445,7 +445,11 @@ export async function reconcileReader(
 async function paymentWasTaken(intent: PaymentIntentRow | null): Promise<boolean | null> {
   if (intent === null || !intent.provider || !intent.providerObjectId) return null;
   if (intent.status === 'succeeded' || intent.status === 'requires_capture') return true;
-  const provider = selectStoredProvider(intent.provider, intent.livemode);
+  const provider = selectStoredProvider(
+    intent.provider,
+    intent.livemode,
+    intent.chargeProviderAccountId,
+  );
   if (!provider) return null;
   try {
     const status = (await provider.getStatus(intent.providerObjectId)).status;
