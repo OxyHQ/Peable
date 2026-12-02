@@ -123,7 +123,7 @@ const ACCOUNT_COLUMNS = {
   network: connectedAccounts.network,
   faircoinOxyUserId: connectedAccounts.faircoinOxyUserId,
   faircoinRegisteredAt: connectedAccounts.faircoinRegisteredAt,
-  tosAcceptance: latestTosAcceptanceOf(connectedAccounts.id),
+  tosAcceptance: latestTosAcceptanceOf(),
   createdAt: connectedAccounts.createdAt,
   updatedAt: connectedAccounts.updatedAt,
 } as const;

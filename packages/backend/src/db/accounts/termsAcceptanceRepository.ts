@@ -7,7 +7,6 @@
  * and keeps the first row; a newer version is a new row.
  */
 import { type SQL, and, desc, eq, sql } from 'drizzle-orm';
-import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { accountTermsAcceptances } from '../schema';
 import type { TermsAcceptanceSource } from '../schema/valueSets';
 import type { DatabaseOrTransaction } from '../postgres';
@@ -23,10 +22,8 @@ export interface TosAcceptanceSummary {
  * The account's latest acceptance, read in the account row's own statement so
  * every account read (and every `RETURNING`) carries it.
  */
-export function latestTosAcceptanceOf(
-  connectedAccountId: AnyPgColumn,
-): SQL<TosAcceptanceSummary | null> {
-  return sql<TosAcceptanceSummary | null>`(select json_build_object('date', floor(extract(epoch from ${accountTermsAcceptances.acceptedAt}))::bigint, 'termsVersion', ${accountTermsAcceptances.termsVersion}) from ${accountTermsAcceptances} where ${accountTermsAcceptances.connectedAccountId} = ${connectedAccountId} order by ${accountTermsAcceptances.acceptedAt} desc, ${accountTermsAcceptances.id} desc limit 1)`;
+export function latestTosAcceptanceOf(): SQL<TosAcceptanceSummary | null> {
+  return sql<TosAcceptanceSummary | null>`(select json_build_object('date', floor(extract(epoch from ${accountTermsAcceptances.acceptedAt}))::bigint, 'termsVersion', ${accountTermsAcceptances.termsVersion}) from ${accountTermsAcceptances} where ${accountTermsAcceptances.connectedAccountId} = ${sql.raw('"connected_accounts"."id"')} order by ${accountTermsAcceptances.acceptedAt} desc, ${accountTermsAcceptances.id} desc limit 1)`;
 }
 
 export interface RecordTermsAcceptanceParams {

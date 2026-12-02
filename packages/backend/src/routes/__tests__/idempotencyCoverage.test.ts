@@ -17,6 +17,8 @@ import { idempotent } from '../../lib/idempotency';
 
 /** A merchant POST that does not take the generic layer, and why. */
 const EXEMPT: Readonly<Record<string, string>> = {
+  'POST /v1/account_sessions':
+    'a fresh single-use browser credential must never be stored or replayed',
   'POST /v1/merchants':
     'registration CREATES the merchant the key would be scoped to; the unique (application, environment) makes a retry a 409 and GET /v1/merchants/me recovers it',
   'POST /v1/payment_intents/:id/client_action':
