@@ -409,6 +409,7 @@ const en: Record<string, string> = {
   'contributions.payments': 'Payments and refunds',
   'contributions.refundHelp':
     'The gateway holds no FairCoin spending keys and cannot create or verify refunds. An empty refund list does not prove no separate wallet transfer occurred.',
+  'legal.refunds': 'Peable refunds and buyer protection terms',
   'contributions.empty': 'No payments yet.',
   'contributions.noLinks': 'No contribution links yet.',
   'contributions.morePayments': 'More payments',
@@ -1444,6 +1445,7 @@ const es: Record<string, string> = {
   'contributions.empty': 'Aún no hay pagos.',
   'contributions.noLinks': 'Aún no hay enlaces de contribución.',
   'contributions.morePayments': 'Más pagos',
+  'legal.refunds': 'Condiciones de reembolso y protección del comprador de Peable',
   'contributions.refund': 'Reembolso de {amount} · {status}',
   'contributions.error': 'La solicitud ha fallado. Inténtalo de nuevo.',
 

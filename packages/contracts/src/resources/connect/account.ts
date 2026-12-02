@@ -11,6 +11,7 @@ import {
   ACCOUNT_TYPES,
   PAYOUT_INTERVALS,
   PAYOUT_WEEKLY_ANCHORS,
+  PEABLE_MERCHANT_TERMS_VERSION,
 } from '../../vocabulary/connect';
 
 /**
@@ -254,7 +255,7 @@ export const accountSchema = defineObject(
           payments: { statement_descriptor: 'ROSEN CERAMICS' },
           branding: { primary_color: '#1f2937', secondary_color: null },
         },
-        tos_acceptance: { date: 1793750390, terms_version: '2026-12-02' },
+        tos_acceptance: { date: 1793750390, terms_version: PEABLE_MERCHANT_TERMS_VERSION },
         last_synced_at: 1793750460,
         created: 1793750400,
       },

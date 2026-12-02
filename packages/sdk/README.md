@@ -990,7 +990,11 @@ the host supplies a result. No reward is inferred for a successful payment.
 
 Put `mountMerchantTerms` from `@peable.to/sdk/connect` in the platform's store
 creation form. Read its `acceptance()` when the seller submits the form and send
-that value to the platform's server. The server verifies the signed-in seller
+that value to the platform's server. Version `2026-12-02.1` covers the
+[Oxy Terms (Peable Annex B)](https://oxy.so/transparency/legal/terms/#section-25),
+[Oxy Privacy Policy (Peable)](https://oxy.so/transparency/legal/privacy/#section-12),
+and [Stripe Connected Account Agreement](https://stripe.com/connect-account/legal/full).
+The server verifies the signed-in seller
 and calls `peable.connectedAccounts.create` with its store ID as `external_ref`,
 the seller's `country`, and the `tos_acceptance` it collected. Prefill the
 `business_type` when known.
@@ -1018,7 +1022,8 @@ Return `data` and `has_more`, projecting each payment onto the fields in
 table and details show the stored `application_fee_amount` and, for direct
 card payments, `application_fee_rate_bps`. A `null` amount with a rate is a
 fee rounded to zero. Refund and dispute actions go through the platform's
-server. Pass Connect appearance options to match the platform's brand.
+server. See the [Peable refunds and buyer protection terms](https://oxy.so/transparency/legal/terms/#section-25-heading-5).
+Pass Connect appearance options to match the platform's brand.
 
 Dispose the embedded UI on navigation and call its `logout()` when the seller
 signs out.

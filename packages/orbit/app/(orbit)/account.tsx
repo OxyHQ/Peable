@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { Account } from '@peable.to/shared-types';
 import {
   PEABLE_APPLICATION_FEE_BPS,
+  PEABLE_MERCHANT_TERMS_SECTION_URLS,
   PEABLE_MERCHANT_TERMS_URLS,
   PEABLE_MERCHANT_TERMS_VERSION,
 } from '@peable.to/contracts/vocabulary/connect';
@@ -47,6 +48,11 @@ const modeLabel = (scope: DashboardScope) =>
 
 const CURRENT_TERMS = { accepted: true, terms_version: PEABLE_MERCHANT_TERMS_VERSION } as const;
 
+const MERCHANT_TERMS_LINKS = {
+  ...PEABLE_MERCHANT_TERMS_URLS,
+  stripe: PEABLE_MERCHANT_TERMS_SECTION_URLS.stripe,
+};
+
 function MerchantTerms({
   checked,
   onChange,
@@ -58,7 +64,13 @@ function MerchantTerms({
 }) {
   return (
     <View className="gap-2">
-      <Text>{t('account.terms.fee', { rate: String(PEABLE_APPLICATION_FEE_BPS / 100) })}</Text>
+      <Text
+        className="underline"
+        accessibilityRole="link"
+        onPress={() => openHref(PEABLE_MERCHANT_TERMS_SECTION_URLS.fees)}
+      >
+        {t('account.terms.fee', { rate: String(PEABLE_APPLICATION_FEE_BPS / 100) })}
+      </Text>
       <Checkbox
         checked={checked}
         onCheckedChange={(value) => onChange(value === true)}
@@ -66,7 +78,7 @@ function MerchantTerms({
         disabled={disabled}
       />
       <View className="flex-row flex-wrap gap-3">
-        {Object.entries(PEABLE_MERCHANT_TERMS_URLS).map(([name, url]) => (
+        {Object.entries(MERCHANT_TERMS_LINKS).map(([name, url]) => (
           <Text
             key={name}
             className="underline"

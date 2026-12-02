@@ -134,16 +134,23 @@ export type TransferReversalStatus = (typeof TRANSFER_REVERSAL_STATUSES)[number]
  * Account Agreement. Bump it whenever any of the three changes; an acceptance
  * of an older version is refused, so the person is shown the current set.
  */
-export const PEABLE_MERCHANT_TERMS_VERSION = '2026-12-02';
+export const PEABLE_MERCHANT_TERMS_VERSION = '2026-12-02.1';
 
 /** The application fee for a direct card charge (ADR 0015). */
 export const PEABLE_APPLICATION_FEE_BPS = 200;
 
 /** Where each agreement in {@link PEABLE_MERCHANT_TERMS_VERSION} is published. */
 export const PEABLE_MERCHANT_TERMS_URLS = {
-  merchant_terms: 'https://oxy.so/transparency/legal/peable-terms/',
-  privacy_notice: 'https://oxy.so/transparency/legal/peable-privacy/',
+  merchant_terms: 'https://oxy.so/transparency/legal/terms/#section-25',
+  privacy_notice: 'https://oxy.so/transparency/legal/privacy/#section-12',
   stripe_connected_account_agreement: 'https://stripe.com/connect-account/legal/full',
+} as const;
+
+/** Deep links within the Peable annex of the Oxy Terms. */
+export const PEABLE_MERCHANT_TERMS_SECTION_URLS = {
+  stripe: 'https://oxy.so/transparency/legal/terms/#section-25-heading-2',
+  fees: 'https://oxy.so/transparency/legal/terms/#section-25-heading-4',
+  refunds: 'https://oxy.so/transparency/legal/terms/#section-25-heading-5',
 } as const;
 
 /**

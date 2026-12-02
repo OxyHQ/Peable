@@ -540,6 +540,12 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)("Orbit's money model (ADR 0015)", () =>
       };
       const refused = await call('POST', '/v1/connected_accounts', seller);
       expect(refused.status).toBe(409);
+
+      const stale = await call('POST', '/v1/connected_accounts', {
+        ...seller,
+        tos_acceptance: { ...testAcceptance(), terms_version: '2026-12-02' },
+      });
+      expect(stale.status).toBe(409);
       expect(calls.some((entry) => entry.name === 'test:createAccount')).toBe(false);
 
       const terms = { ...testAcceptance(), ip: '192.0.2.1', user_agent: 'Test browser' };

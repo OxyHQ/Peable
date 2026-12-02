@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
-import { mountMerchantTerms, PEABLE_MERCHANT_TERMS_URLS } from '../connect';
+import { mountMerchantTerms } from '../connect';
 import { renderSellerPayments, type SellerPayment } from '../sellerPayments';
 
 describe('merchant terms', () => {
@@ -15,12 +15,18 @@ describe('merchant terms', () => {
     );
     expect(checkbox?.checked).toBe(false);
     expect(terms.acceptance()).toBeUndefined();
-    expect([...host.querySelectorAll('a')].map((link) => link.href)).toEqual(
-      Object.values(PEABLE_MERCHANT_TERMS_URLS),
-    );
+    expect([...host.querySelectorAll('a')].map((link) => link.href)).toEqual([
+      'https://oxy.so/transparency/legal/terms/#section-25',
+      'https://oxy.so/transparency/legal/privacy/#section-12',
+      'https://stripe.com/connect-account/legal/full',
+    ]);
 
     checkbox?.click();
-    expect(terms.acceptance()).toMatchObject({ accepted: true, date: expect.any(Number) });
+    expect(terms.acceptance()).toEqual({
+      accepted: true,
+      date: expect.any(Number),
+      terms_version: '2026-12-02.1',
+    });
     checkbox?.click();
     expect(terms.acceptance()).toBeUndefined();
     terms.unmount();

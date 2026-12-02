@@ -26,6 +26,7 @@ import {
   OrbitScreen,
   Section,
 } from '@/ui/OrbitScreen';
+import { RefundTermsLink } from '@/ui/RefundTermsLink';
 import { isNotFound, NotFound, PageSkeleton, PermissionNotice } from '@/ui/states';
 import { PaymentStatusBadge } from '@/ui/StatusBadge';
 
@@ -95,6 +96,7 @@ function ReviewDetail({ scope, review }: { scope: DashboardScope; review: Review
                 <Admonition type="warning">
                   <AdmonitionText>{t('review.refuseWarning')}</AdmonitionText>
                 </Admonition>
+                <RefundTermsLink />
                 <ReviewActions scope={scope} review={review} />
               </>
             ) : (

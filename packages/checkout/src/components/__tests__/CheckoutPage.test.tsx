@@ -43,6 +43,12 @@ test('renders the order with the gateway totals, discount and tax lines', () => 
   expect(screen.getByText('€1.80')).toBeTruthy();
   expect(screen.getByTestId('amount-total').textContent).toBe('€19.80');
   expect(screen.getByRole('button', { name: 'Pay €19.80' })).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Terms' }).getAttribute('href')).toBe(
+    'https://oxy.so/transparency/legal/terms/#section-25',
+  );
+  expect(screen.getByRole('link', { name: 'Privacy' }).getAttribute('href')).toBe(
+    'https://oxy.so/transparency/legal/privacy/#section-12',
+  );
 });
 
 test('an adjustable quantity is sent once the payer stops, and the answer replaces the totals', async () => {

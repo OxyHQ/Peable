@@ -9,6 +9,7 @@ import {
   ACCOUNT_CAPABILITY_STATUSES,
   CONNECTED_ACCOUNT_FAIRCOIN_STATUSES,
   CONNECTED_ACCOUNT_RAILS,
+  PEABLE_MERCHANT_TERMS_VERSION,
 } from '../../vocabulary/connect';
 import { NETWORK_TYPES } from '../../vocabulary/money';
 import {
@@ -136,7 +137,7 @@ export const connectedAccountSchema = defineObject(
         },
         last_synced_at: 1793751060,
         created: 1793750400,
-        tos_acceptance: { date: 1793750990, terms_version: '2026-12-02' },
+        tos_acceptance: { date: 1793750990, terms_version: PEABLE_MERCHANT_TERMS_VERSION },
         updated_at: 1793751060,
       },
     ],

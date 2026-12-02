@@ -183,11 +183,13 @@ export const MONEY_EN: Readonly<Record<string, string>> = {
   'account.title': 'Account',
   'account.description':
     'Your own payments account at the provider, opened and onboarded through Peable. Everything here is what the provider last reported.',
-  'account.terms.accept': 'I agree to the payment terms below.',
+  'account.terms.accept':
+    'By registering your account, you agree to our Services Agreement and the Stripe Connected Account Agreement.',
   'account.terms.fee': 'Peable charges a {rate}% application fee on direct card payments.',
-  'account.terms.merchant_terms': 'Peable Merchant Terms',
-  'account.terms.privacy_notice': 'Peable Privacy Notice',
+  'account.terms.merchant_terms': 'Services Agreement (Peable)',
+  'account.terms.privacy_notice': 'Privacy Policy (Peable)',
   'account.terms.stripe_connected_account_agreement': 'Stripe Connected Account Agreement',
+  'account.terms.stripe': 'Peable terms for Stripe payments',
   'account.terms.continue': 'Continue',
   'account.terms.unavailable': 'Open Orbit in a browser to manage your payments account.',
   'account.create.title': 'Open a payments account',
@@ -465,11 +467,13 @@ export const MONEY_ES: Readonly<Record<string, string>> = {
   'account.title': 'Cuenta',
   'account.description':
     'Tu propia cuenta de pagos en el proveedor, abierta y verificada a través de Peable. Todo lo que ves aquí es lo último que informó el proveedor.',
-  'account.terms.accept': 'Acepto las condiciones de pago que se indican a continuación.',
+  'account.terms.accept':
+    'Al registrar tu cuenta, aceptas nuestro Acuerdo de Servicios y el Contrato de Cuenta Conectada de Stripe.',
   'account.terms.fee': 'Peable cobra una comisión del {rate}% en pagos directos con tarjeta.',
-  'account.terms.merchant_terms': 'Condiciones de Peable para Comerciantes',
-  'account.terms.privacy_notice': 'Aviso de Privacidad de Peable',
+  'account.terms.merchant_terms': 'Acuerdo de Servicios (Peable)',
+  'account.terms.privacy_notice': 'Política de Privacidad (Peable)',
   'account.terms.stripe_connected_account_agreement': 'Contrato de Cuenta Conectada de Stripe',
+  'account.terms.stripe': 'Condiciones de Peable para pagos con Stripe',
   'account.terms.continue': 'Continuar',
   'account.terms.unavailable': 'Abre Orbit en un navegador para gestionar tu cuenta de pagos.',
   'account.create.title': 'Abrir una cuenta de pagos',
