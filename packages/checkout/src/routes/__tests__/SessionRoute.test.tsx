@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { installCheckoutMocks, mocks, resetMocks } from '../../__tests__/checkoutMocks';
 import { sessionFixture } from '../../__tests__/sessionFixture';
@@ -47,7 +47,10 @@ test("renders in the session's locale and sets the document language", async () 
   renderAt(`/c/cs_0123456789abcdef01234567#cs=${SECRET}`);
   expect(await screen.findByText('Resumen del pedido')).toBeTruthy();
   expect(screen.getByRole('button', { name: /^Pagar/ })).toBeTruthy();
-  expect(document.documentElement.lang).toBe('es');
+  // The document language is set in an effect after the translated render.
+  await waitFor(() => {
+    expect(document.documentElement.lang).toBe('es');
+  });
 });
 
 test('a ?locale= override wins over the merchant locale', async () => {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { PublicPortalSession } from '@peable.to/shared-types';
 import { PortalRoute } from '../PortalRoute';
@@ -189,8 +189,10 @@ test('an Arabic portal is laid out right to left, in Arabic', async () => {
     expect(screen.getByText('عرض').getAttribute('href')).toBe(
       'https://checkout.peable.to/invoice/inv_tok_1',
     );
-    expect(document.documentElement.lang).toBe('ar');
-    expect(document.documentElement.dir).toBe('rtl');
+    await waitFor(() => {
+      expect(document.documentElement.lang).toBe('ar');
+      expect(document.documentElement.dir).toBe('rtl');
+    });
   } finally {
     window.history.replaceState(null, '', '/');
   }
