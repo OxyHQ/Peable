@@ -35,7 +35,7 @@ import {
 } from '../provider';
 
 /**
- * The Stripe API release train this integration is written against.
+ * The Stripe API version for v1 requests and webhook fixtures.
  *
  * Carried over from Mercaria's pin so both sides of the port speak the same
  * shapes while the migration is in flight. Changing it means re-verifying every

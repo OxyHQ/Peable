@@ -10,6 +10,7 @@ import { eventPath, requestLogPath } from '@/developers/requestLogs';
 import { formatAmount } from '@/format/money';
 import { formatInstant } from '@/format/time';
 import { t } from '@/i18n';
+import { paymentApplicationFee } from '@/payments/applicationFee';
 import { cancellationReasonLabel } from '@/payments/status';
 import { paymentTimeline, type TimelineStep } from '@/payments/timeline';
 import { paymentKeys, usePayment } from '@/payments/usePayments';
@@ -134,6 +135,7 @@ function idOf(reference: string | { id: string }): string {
 
 function PaymentDetail({ scope, payment }: { scope: DashboardScope; payment: PaymentIntent }) {
   const metadata = Object.entries(payment.metadata ?? {});
+  const applicationFee = paymentApplicationFee(payment);
   return (
     <View className="gap-6">
       <DetailHeader
@@ -159,6 +161,9 @@ function PaymentDetail({ scope, payment }: { scope: DashboardScope; payment: Pay
               label={t('payment.field.amount')}
               value={formatAmount(payment.amount, payment.currency)}
             />
+            {applicationFee !== null ? (
+              <Field label={t('payment.field.applicationFee')} value={applicationFee} />
+            ) : null}
             <Field label={t('payment.field.baseUnits')} value={payment.amount} mono />
             <Field label={t('payment.field.rail')} value={t(`payments.rail.${payment.rail}`)} />
             {payment.amount_received !== '0' ? (

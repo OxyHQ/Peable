@@ -80,6 +80,12 @@ by a CAS on `needs_response`, and the provider's later `charge.dispute.closed`
 is not told twice. `reason` is Stripe's enum on the wire (unknown →
 `general`); the row keeps the provider's word.
 
+**Disclose the application fee before accepting terms.** Seller payment lists
+and details display the instructed `application_fee_amount` and the fixed rate
+from `application_fee_rate_bps` on direct charges. Payout reconciliation
+displays the provider-reported `application_fee` components of `fee_details`
+alongside the total transaction fee.
+
 **A settlement figure is `null` with a status, never `0`.**
 `services/settlementReport.ts` reads gross/fee/net live from the provider and
 answers `unknown` for every reason a figure can be missing. It reports what the

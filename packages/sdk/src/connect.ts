@@ -3,11 +3,16 @@ import type { AppearanceOptions } from '@stripe/connect-js';
 import type { AccountSession, TosAcceptanceParams } from '@peable.to/contracts';
 import {
   type AccountSessionComponent,
+  PEABLE_APPLICATION_FEE_BPS,
   PEABLE_MERCHANT_TERMS_URLS,
   PEABLE_MERCHANT_TERMS_VERSION,
 } from '@peable.to/contracts/vocabulary/connect';
+import { type ListSellerPayments, renderSellerPayments } from './sellerPayments';
 
-export { PEABLE_MERCHANT_TERMS_URLS, PEABLE_MERCHANT_TERMS_VERSION };
+export { PEABLE_APPLICATION_FEE_BPS, PEABLE_MERCHANT_TERMS_URLS, PEABLE_MERCHANT_TERMS_VERSION };
+export type { ListSellerPayments, SellerPayment } from './sellerPayments';
+
+const APPLICATION_FEE_RATE = `${PEABLE_APPLICATION_FEE_BPS / 100}%`;
 
 export interface EmbeddedAccountOptions {
   readonly account: string;
@@ -17,6 +22,8 @@ export interface EmbeddedAccountOptions {
    * for this seller and create a fresh account session using its service key.
    */
   readonly createSession: (components: AccountSessionComponent[]) => Promise<AccountSession>;
+  /** Required with `payments`. Call your server, which authorizes this seller on each page. */
+  readonly listPayments?: ListSellerPayments;
   readonly appearance?: AppearanceOptions;
   readonly locale?: string;
   readonly onOnboardingExit?: () => void;
@@ -27,7 +34,6 @@ const elementName = {
   account_onboarding: 'account-onboarding',
   account_management: 'account-management',
   notification_banner: 'notification-banner',
-  payments: 'payments',
   payouts: 'payouts',
   balances: 'balances',
 } as const;
@@ -39,6 +45,10 @@ export async function mountEmbeddedAccount(
 ): Promise<{ unmount(): void; logout(): Promise<void> }> {
   const components = [...new Set(options.components)];
   if (components.length === 0) throw new Error('Select at least one account component');
+  const listPayments = options.listPayments;
+  if (components.includes('payments') && !listPayments) {
+    throw new Error('Supply listPayments to render seller payments and application fees');
+  }
   const createSession = async () => {
     const session = await options.createSession(components);
     if (
@@ -65,6 +75,15 @@ export async function mountEmbeddedAccount(
     },
   });
   const elements = components.map((component) => {
+    if (component === 'payments') {
+      if (!listPayments) throw new Error('Missing seller payment source');
+      return renderSellerPayments(
+        container.ownerDocument,
+        options.account,
+        listPayments,
+        options.locale,
+      );
+    }
     if (component === 'account_onboarding') {
       const element = instance.create('account-onboarding');
       element.setCollectionOptions({ fields: 'currently_due' });
@@ -74,6 +93,13 @@ export async function mountEmbeddedAccount(
     }
     const element = instance.create(elementName[component]);
     element.setOnLoadError(options.onError);
+    if (component === 'payouts') {
+      const payout = container.ownerDocument.createElement('div');
+      const disclosure = container.ownerDocument.createElement('p');
+      disclosure.textContent = `The ${APPLICATION_FEE_RATE} Peable application fee is deducted from direct card payments before payout.`;
+      payout.append(disclosure, element);
+      return payout;
+    }
     return element;
   });
   container.append(...elements);
@@ -90,12 +116,17 @@ export interface MerchantTermsLabels {
   readonly merchantTerms: string;
   readonly privacyNotice: string;
   readonly connectedAccountAgreement: string;
+  readonly feeDisclosure?: (rate: string) => string;
 }
 
 /** Add the seller's unticked acceptance checkbox to the platform's store form. */
 export function mountMerchantTerms(container: HTMLElement, labels?: MerchantTermsLabels) {
   const document = container.ownerDocument;
   const group = document.createElement('div');
+  const disclosure = document.createElement('p');
+  disclosure.textContent =
+    labels?.feeDisclosure?.(APPLICATION_FEE_RATE) ??
+    `Peable charges a ${APPLICATION_FEE_RATE} application fee on direct card payments.`;
   const checkbox = document.createElement('input');
   checkbox.type = 'checkbox';
   checkbox.required = true;
@@ -124,7 +155,7 @@ export function mountMerchantTerms(container: HTMLElement, labels?: MerchantTerm
   checkbox.addEventListener('change', () => {
     date = checkbox.checked ? Math.floor(Date.now() / 1000) : undefined;
   });
-  group.append(label, agreements);
+  group.append(disclosure, label, agreements);
   container.append(group);
   return {
     acceptance(): TosAcceptanceParams | undefined {

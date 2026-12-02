@@ -20,6 +20,7 @@ const COLUMNS = {
   type: { flex: 2, minWidth: 150 },
   amount: { flex: 2, minWidth: 130, align: 'end' },
   fee: { flex: 2, minWidth: 120, align: 'end' },
+  applicationFee: { flex: 2, minWidth: 150, align: 'end' },
   net: { flex: 2, minWidth: 130, align: 'end' },
   status: { flex: 2, minWidth: 130 },
   availableOn: { flex: 2, minWidth: 150 },
@@ -35,17 +36,25 @@ const COLUMNS = {
 export function BalanceTransactionsTable({
   transactions,
   empty,
+  showApplicationFees = false,
 }: {
   transactions: readonly BalanceTransaction[];
   empty?: ReactNode;
+  showApplicationFees?: boolean;
 }) {
   const missing = t('money.notReported');
   return (
-    <Table accessibilityLabel={t('balances.transactions')} minWidth={1160}>
+    <Table
+      accessibilityLabel={t('balances.transactions')}
+      minWidth={showApplicationFees ? 1310 : 1160}
+    >
       <TableHeader>
         <TableColumn {...COLUMNS.type}>{t('balances.column.type')}</TableColumn>
         <TableColumn {...COLUMNS.amount}>{t('balances.column.amount')}</TableColumn>
         <TableColumn {...COLUMNS.fee}>{t('balances.column.fee')}</TableColumn>
+        {showApplicationFees ? (
+          <TableColumn {...COLUMNS.applicationFee}>{t('payment.field.applicationFee')}</TableColumn>
+        ) : null}
         <TableColumn {...COLUMNS.net}>{t('balances.column.net')}</TableColumn>
         <TableColumn {...COLUMNS.status}>{t('balances.column.status')}</TableColumn>
         <TableColumn {...COLUMNS.availableOn}>{t('balances.column.availableOn')}</TableColumn>
@@ -62,6 +71,14 @@ export function BalanceTransactionsTable({
             <TableCell {...COLUMNS.fee}>
               {formatOptionalAmount(txn.fee, txn.currency, missing)}
             </TableCell>
+            {showApplicationFees ? (
+              <TableCell {...COLUMNS.applicationFee}>
+                {txn.fee_details
+                  .filter((fee) => fee.type === 'application_fee')
+                  .map((fee) => formatSignedAmount(fee.amount, fee.currency))
+                  .join(', ') || missing}
+              </TableCell>
+            ) : null}
             <TableCell {...COLUMNS.net}>
               {formatOptionalAmount(txn.net, txn.currency, missing)}
             </TableCell>
