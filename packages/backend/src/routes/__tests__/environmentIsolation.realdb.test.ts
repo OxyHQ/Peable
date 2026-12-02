@@ -162,11 +162,11 @@ const stubRequireMerchant: RequestHandler = (req, _res, next) => {
   (req as OxyAuthRequest).serviceApp = {
     appId: APP_ID,
     appName: 't',
-    scopes: ['payments:read', 'payments:write'],
     credentialId: 'c',
     ownerAccountId: 'owner',
     environment: credentialEnvironment,
-    tier: 'external',
+    tier: 'internal',
+    authority: 'first_party',
   };
   next();
 };

@@ -482,7 +482,16 @@ export function createPaymentIntentsRouter(deps: {
           // that rail and only in this response. Never on the DTO: re-reading an
           // intent tomorrow must not hand out a confirmation credential, and a
           // merchant listing their intents must not receive one per row.
-          ...(credential ? { client_action: credential } : {}),
+          ...(credential
+            ? {
+                client_action: {
+                  ...credential,
+                  ...(answered.chargeProviderAccountId
+                    ? { provider_account: answered.chargeProviderAccountId }
+                    : {}),
+                },
+              }
+            : {}),
         });
       } catch (err) {
         // Data-integrity firewall (F2.0 task 1a): the address is derived on
@@ -966,6 +975,18 @@ export function createPaymentIntentsRouter(deps: {
         return;
       }
 
+      if (intent.chargeAccountId) {
+        sendError(
+          res,
+          400,
+          'invalid_request_error',
+          'Confirm this direct charge with the payer’s card fields.',
+          'parameter_invalid',
+          'payment_method',
+        );
+        return;
+      }
+
       const methodId = body.payment_method ?? intent.paymentMethodPublicId;
       if (methodId === null) {
         sendError(
@@ -1123,7 +1144,7 @@ export function createPaymentIntentsRouter(deps: {
         return;
       }
       const provider = intent.provider
-        ? selectStoredProvider(intent.provider, intent.livemode)
+        ? selectStoredProvider(intent.provider, intent.livemode, intent.chargeProviderAccountId)
         : undefined;
       if (!provider || !intent.providerObjectId) {
         sendError(res, 503, 'api_error', 'the card rail cannot reach this payment right now');

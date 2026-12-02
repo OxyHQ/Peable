@@ -992,7 +992,8 @@ Put `mountMerchantTerms` from `@peable.to/sdk/connect` in the platform's store
 creation form. Read its `acceptance()` when the seller submits the form and send
 that value to the platform's server. The server verifies the signed-in seller
 and calls `peable.connectedAccounts.create` with its store ID as `external_ref`,
-the seller's `country` and `business_type`, and the `tos_acceptance` it collected.
+the seller's `country`, and the `tos_acceptance` it collected. Prefill the
+`business_type` when known.
 Use the Oxy profile to prefill the contact email and business profile when
 available. The store can open while Stripe verifies payment requirements.
 
@@ -1013,3 +1014,9 @@ server. Pass Connect appearance options to match the platform's brand.
 
 Dispose the embedded UI on navigation and call its `logout()` when the seller
 signs out.
+
+For card checkout, pass the seller's `ca_…` as `connected_account` when creating
+the payment or Checkout Session. Group multi-seller card carts first and create
+one session per seller. A platform's account status and the seller's payout
+status do not determine whether the seller can charge. Read the seller's card
+capability and handle `account_not_ready` until Stripe enables payments.

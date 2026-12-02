@@ -176,7 +176,11 @@ export async function reconcileIntentWithProvider(
   intent: PaymentIntentRow,
 ): Promise<ReconcileOutcome> {
   if (!intent.provider || !intent.providerObjectId) return { kind: 'unreadable' };
-  const provider = selectStoredProvider(intent.provider, intent.livemode);
+  const provider = selectStoredProvider(
+    intent.provider,
+    intent.livemode,
+    intent.chargeProviderAccountId,
+  );
   if (!provider) return { kind: 'unreadable' };
 
   let current: ProviderPaymentResult;

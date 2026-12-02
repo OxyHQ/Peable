@@ -75,10 +75,19 @@ export function selectProvider(
   return resolveProvider(provider, providerModeFor(environment));
 }
 
-/** The provider that acts on a STORED object: the one in the row's own mode. */
+/**
+ * The provider that acts on a STORED object: the one in the row's own mode.
+ *
+ * `account` is the provider account a DIRECT charge lives on
+ * (`payment_intents.charge_account_id`'s provider id, read with the row as
+ * `chargeProviderAccountId`): every call about that payment, its refunds,
+ * disputes and charge is then sent to that account. `null`/absent is the
+ * platform — a platform or destination charge, and every non-payment object.
+ */
 export function selectStoredProvider(
   provider: ProviderId,
   livemode: boolean,
+  account?: string | null,
 ): PaymentProvider | undefined {
-  return resolveProvider(provider, providerModeOf(livemode));
+  return resolveProvider(provider, providerModeOf(livemode), account);
 }

@@ -75,11 +75,17 @@ async function readSettlement(
     readonly provider: ProviderId;
     readonly livemode: boolean;
     readonly providerObjectId: string | null;
+    /** The account a direct charge lives on; its children are read there too. */
+    readonly chargeProviderAccountId?: string | null;
   },
   read: (provider: SettlementReportingProvider, objectId: string) => Promise<ProviderSettlement>,
 ): Promise<ProviderSettlement> {
   if (!stored.providerObjectId) return UNKNOWN_SETTLEMENT;
-  const provider = selectStoredProvider(stored.provider, stored.livemode);
+  const provider = selectStoredProvider(
+    stored.provider,
+    stored.livemode,
+    stored.chargeProviderAccountId,
+  );
   if (!provider || !isSettlementReportingProvider(provider)) return UNKNOWN_SETTLEMENT;
   try {
     return await read(provider, stored.providerObjectId);
@@ -113,6 +119,7 @@ export function reportSettlement(intent: PaymentIntentRow): Promise<ProviderSett
       provider: intent.provider,
       livemode: intent.livemode,
       providerObjectId: intent.providerChargeId,
+      chargeProviderAccountId: intent.chargeProviderAccountId ?? null,
     },
     (provider, chargeId) => provider.getSettlement(chargeId),
   );
@@ -142,6 +149,7 @@ export function reportDisputeSettlement(dispute: DisputeRow): Promise<ProviderSe
       provider: dispute.provider as ProviderId,
       livemode: dispute.livemode,
       providerObjectId: dispute.providerObjectId,
+      chargeProviderAccountId: dispute.chargeProviderAccountId ?? null,
     },
     (provider, disputeId) => provider.getDisputeSettlement(disputeId),
   );

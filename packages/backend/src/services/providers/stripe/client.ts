@@ -44,21 +44,60 @@ import {
 export const STRIPE_API_VERSION = selectStripeApiVersion(process.env);
 
 const clients: Partial<Record<ProviderMode, Stripe>> = {};
+const accountClients = new Map<string, Stripe>();
+const MAX_SCOPED_CLIENTS = 64;
 
 /**
- * The Stripe client of ONE mode (ADR 0017).
+ * Where a Stripe call is sent: the platform account of a mode, or a CONNECTED
+ * account in that mode (Stripe's `Stripe-Account` header). A direct charge and
+ * every object under it (its charge, refunds, disputes, dispute files) live on
+ * the connected account, so a call about them that omits the account reads the
+ * platform and finds nothing. The target is decided once, by the adapter that
+ * holds it.
+ */
+export type StripeTarget = ProviderMode | { readonly mode: ProviderMode; readonly account: string };
+
+/** The mode a target is in. */
+export function targetMode(target: StripeTarget): ProviderMode {
+  return typeof target === 'string' ? target : target.mode;
+}
+
+/**
+ * The SDK options a target's client is built with. `stripeAccount` makes the
+ * SDK send `Stripe-Account` on every request of that client; it is set here
+ * and nowhere else.
+ */
+export function stripeClientOptions(target: StripeTarget): Stripe.StripeConfig {
+  return {
+    // The SDK types name its default release. The only alternate release is
+    // explicitly reviewed and restricted to the isolated TEST runtime; readers,
+    // bindings and signed-event validation share this same version value.
+    apiVersion: STRIPE_API_VERSION as Stripe.LatestApiVersion,
+    // Named so a Stripe support conversation can identify this integration in
+    // their request logs without the operator guessing.
+    appInfo: { name: 'Peable Gateway', url: 'https://peable.to' },
+    ...(typeof target === 'string' ? {} : { stripeAccount: target.account }),
+  };
+}
+
+/**
+ * The Stripe client of ONE mode (ADR 0017), optionally scoped to one connected
+ * account.
  *
  * Two clients, never one with a swappable key: a client is bound to the key it
  * was built with for its whole life, so the mode a call reaches is decided by
  * which client it was handed, and a caller that holds the test client cannot
- * reach a live object through it.
+ * reach a live object through it. An account-scoped client is built from the
+ * same mode's key, so it cannot cross modes either.
  *
  * @throws when that mode has no key. Callers reach this only through
  *   `resolveProvider`, which answers `undefined` for a mode this deployment has
  *   not configured — so this throw is a programming error, not an operator one.
  */
-export function getStripeClient(mode: ProviderMode): Stripe {
-  const existing = clients[mode];
+export function getStripeClient(target: StripeTarget): Stripe {
+  const mode = targetMode(target);
+  const cacheKey = typeof target === 'string' ? null : `${mode}:${target.account}`;
+  const existing = cacheKey === null ? clients[mode] : accountClients.get(cacheKey);
   if (existing) return existing;
   const secretKey = config.stripe[mode]?.secretKey;
   if (!secretKey) {
@@ -68,23 +107,23 @@ export function getStripeClient(mode: ProviderMode): Stripe {
         'undefined for a mode this deployment has not enabled.',
     );
   }
-  const client = new Stripe(secretKey, {
-    // The SDK types name its default release. The only alternate release is
-    // explicitly reviewed and restricted to the isolated TEST runtime; readers,
-    // bindings and signed-event validation share this same version value.
-    apiVersion: STRIPE_API_VERSION as Stripe.LatestApiVersion,
-    // Named so a Stripe support conversation can identify this integration in
-    // their request logs without the operator guessing.
-    appInfo: { name: 'Peable Gateway', url: 'https://peable.to' },
-  });
-  clients[mode] = client;
+  const client = new Stripe(secretKey, stripeClientOptions(target));
+  if (cacheKey === null) clients[mode] = client;
+  else {
+    if (accountClients.size >= MAX_SCOPED_CLIENTS) {
+      const oldest = accountClients.keys().next().value;
+      if (oldest !== undefined) accountClients.delete(oldest);
+    }
+    accountClients.set(cacheKey, client);
+  }
   return client;
 }
 
-/** Drop both clients. Test support — a suite must not inherit another's key. */
+/** Drop every client. Test support — a suite must not inherit another's key. */
 export function resetStripeClient(): void {
   delete clients.test;
   delete clients.live;
+  accountClients.clear();
 }
 
 /**
@@ -132,7 +171,7 @@ export function toProviderError(error: unknown, stage: ProviderStage): ProviderE
 
 /** Run a Stripe call, mapping every failure into the gateway's vocabulary. */
 async function call<T>(
-  mode: ProviderMode,
+  mode: StripeTarget,
   stage: ProviderStage,
   fn: (stripe: Stripe) => Promise<T>,
 ): Promise<T> {
@@ -148,7 +187,7 @@ async function call<T>(
 // ---------------------------------------------------------------------------
 
 export async function createStripePaymentIntent(
-  mode: ProviderMode,
+  mode: StripeTarget,
   params: Stripe.PaymentIntentCreateParams,
   idempotencyKey: string,
 ): Promise<Stripe.PaymentIntent> {
@@ -165,14 +204,14 @@ export async function createStripePaymentIntent(
 }
 
 export function retrieveStripePaymentIntent(
-  mode: ProviderMode,
+  mode: StripeTarget,
   id: string,
 ): Promise<Stripe.PaymentIntent> {
   return call(mode, 'getStatus', (stripe) => stripe.paymentIntents.retrieve(id));
 }
 
 export function cancelStripePaymentIntent(
-  mode: ProviderMode,
+  mode: StripeTarget,
   id: string,
   params: Stripe.PaymentIntentCancelParams,
   idempotencyKey: string,
@@ -187,7 +226,7 @@ export function cancelStripePaymentIntent(
 }
 
 export function captureStripePaymentIntent(
-  mode: ProviderMode,
+  mode: StripeTarget,
   id: string,
   params: Stripe.PaymentIntentCaptureParams,
   idempotencyKey: string,
@@ -204,7 +243,7 @@ export function captureStripePaymentIntent(
  * is returned — so the caller records the decline instead of a 5xx.
  */
 export async function confirmStripePaymentIntent(
-  mode: ProviderMode,
+  mode: StripeTarget,
   id: string,
   params: Stripe.PaymentIntentConfirmParams,
   idempotencyKey: string,
@@ -220,7 +259,7 @@ export async function confirmStripePaymentIntent(
 }
 
 /** A charge, for its outcome and card details — the `ch_…` snapshot (ADR 0019). */
-export function retrieveStripeCharge(mode: ProviderMode, id: string): Promise<Stripe.Charge> {
+export function retrieveStripeCharge(mode: StripeTarget, id: string): Promise<Stripe.Charge> {
   return call(mode, 'getStatus', (stripe) => stripe.charges.retrieve(id));
 }
 
@@ -229,7 +268,7 @@ export function retrieveStripeCharge(mode: ProviderMode, id: string): Promise<St
 // ---------------------------------------------------------------------------
 
 export function createStripeCustomer(
-  mode: ProviderMode,
+  mode: StripeTarget,
   params: Stripe.CustomerCreateParams,
   idempotencyKey: string,
 ): Promise<Stripe.Customer> {
@@ -241,7 +280,7 @@ export function createStripeCustomer(
 // ---------------------------------------------------------------------------
 
 export function createStripeSetupIntent(
-  mode: ProviderMode,
+  mode: StripeTarget,
   params: Stripe.SetupIntentCreateParams,
   idempotencyKey: string,
 ): Promise<Stripe.SetupIntent> {
@@ -249,14 +288,14 @@ export function createStripeSetupIntent(
 }
 
 export function retrieveStripeSetupIntent(
-  mode: ProviderMode,
+  mode: StripeTarget,
   id: string,
 ): Promise<Stripe.SetupIntent> {
   return call(mode, 'setup', (stripe) => stripe.setupIntents.retrieve(id));
 }
 
 export function cancelStripeSetupIntent(
-  mode: ProviderMode,
+  mode: StripeTarget,
   id: string,
   params: Stripe.SetupIntentCancelParams,
   idempotencyKey: string,
@@ -267,14 +306,14 @@ export function cancelStripeSetupIntent(
 }
 
 export function retrieveStripePaymentMethod(
-  mode: ProviderMode,
+  mode: StripeTarget,
   id: string,
 ): Promise<Stripe.PaymentMethod> {
   return call(mode, 'paymentMethod', (stripe) => stripe.paymentMethods.retrieve(id));
 }
 
 export function detachStripePaymentMethod(
-  mode: ProviderMode,
+  mode: StripeTarget,
   id: string,
   idempotencyKey: string,
 ): Promise<Stripe.PaymentMethod> {
@@ -288,19 +327,19 @@ export function detachStripePaymentMethod(
 // ---------------------------------------------------------------------------
 
 export function createStripeRefund(
-  mode: ProviderMode,
+  mode: StripeTarget,
   params: Stripe.RefundCreateParams,
   idempotencyKey: string,
 ): Promise<Stripe.Refund> {
   return call(mode, 'refund', (stripe) => stripe.refunds.create(params, { idempotencyKey }));
 }
 
-export function retrieveStripeRefund(mode: ProviderMode, id: string): Promise<Stripe.Refund> {
+export function retrieveStripeRefund(mode: StripeTarget, id: string): Promise<Stripe.Refund> {
   return call(mode, 'refund', (stripe) => stripe.refunds.retrieve(id));
 }
 
 export function cancelStripeRefund(
-  mode: ProviderMode,
+  mode: StripeTarget,
   id: string,
   idempotencyKey: string,
 ): Promise<Stripe.Refund> {
@@ -344,7 +383,7 @@ export function listStripeBalanceTransactions(
 
 /** A platform charge with its own and its refunds' balance transactions expanded. */
 export function retrieveStripeChargeWithLedger(
-  mode: ProviderMode,
+  mode: StripeTarget,
   id: string,
 ): Promise<Stripe.Charge> {
   return call(mode, 'balance', (stripe) =>
@@ -439,7 +478,7 @@ export function retrieveStripeTransfer(mode: ProviderMode, id: string): Promise<
  * idempotency key (setting fields is naturally idempotent); a submission does.
  */
 export function updateStripeDispute(
-  mode: ProviderMode,
+  mode: StripeTarget,
   id: string,
   params: Stripe.DisputeUpdateParams,
   idempotencyKey?: string,
@@ -450,13 +489,13 @@ export function updateStripeDispute(
 }
 
 /** Read a dispute — the staged evidence text with it. */
-export function retrieveStripeDispute(mode: ProviderMode, id: string): Promise<Stripe.Dispute> {
+export function retrieveStripeDispute(mode: StripeTarget, id: string): Promise<Stripe.Dispute> {
   return call(mode, 'dispute', (stripe) => stripe.disputes.retrieve(id));
 }
 
 /** Accept a dispute (Stripe's `close`): it is lost, one-way. */
 export function closeStripeDispute(
-  mode: ProviderMode,
+  mode: StripeTarget,
   id: string,
   idempotencyKey: string,
 ): Promise<Stripe.Dispute> {
@@ -469,7 +508,7 @@ export function closeStripeDispute(
  * and not kept.
  */
 export function createStripeDisputeFile(
-  mode: ProviderMode,
+  mode: StripeTarget,
   file: { readonly data: Uint8Array; readonly name: string; readonly type: string },
   idempotencyKey: string,
 ): Promise<Stripe.File> {
@@ -552,7 +591,7 @@ export function validateStripePaymentMethodDomain(
  * `pending`, never as zero fees.
  */
 export function retrieveStripeChargeWithBalance(
-  mode: ProviderMode,
+  mode: StripeTarget,
   id: string,
 ): Promise<Stripe.Charge> {
   return call(mode, 'settlement', (stripe) =>
@@ -566,7 +605,7 @@ export function retrieveStripeChargeWithBalance(
  * `balance_transaction` is null while Stripe has not debited it.
  */
 export function retrieveStripeRefundWithBalance(
-  mode: ProviderMode,
+  mode: StripeTarget,
   id: string,
 ): Promise<Stripe.Refund> {
   return call(mode, 'settlement', (stripe) =>
@@ -580,7 +619,7 @@ export function retrieveStripeRefundWithBalance(
  * has none.
  */
 export function retrieveStripeDisputeWithBalances(
-  mode: ProviderMode,
+  mode: StripeTarget,
   id: string,
 ): Promise<Stripe.Dispute> {
   return call(mode, 'settlement', (stripe) =>

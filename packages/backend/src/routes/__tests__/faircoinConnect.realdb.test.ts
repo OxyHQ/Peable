@@ -519,7 +519,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('FairCoin connected accounts over HTTP'
     expect(ids.sort()).toEqual([first.json.id, second.json.id].sort());
   });
 
-  test('refuses an on-behalf CARD payment, a wrong network, and a foreign seller', async () => {
+  test('refuses an unavailable card rail, a wrong network, and a foreign seller', async () => {
     const seller = await onboardSeller('store_refusals', 41);
     const card = await call(
       'POST',
@@ -527,7 +527,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('FairCoin connected accounts over HTTP'
       { amount: '1000', rail: 'card', currency: 'EUR', connected_account: seller.id },
       { 'Idempotency-Key': `idem_${uuidv7()}` },
     );
-    expect(card.status).toBe(400);
+    expect(card.status).toBe(503);
 
     const wrongNetwork = await call(
       'POST',
@@ -645,6 +645,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('FairCoin connected accounts over HTTP'
         },
       ],
       connected_account: seller.id,
+      payment_method_types: ['faircoin'],
       customer_email: 'b@example.com',
       success_url: 'https://platform.example/ok',
     });
@@ -653,7 +654,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('FairCoin connected accounts over HTTP'
       rail: 'card',
       network: 'testnet',
       connected_account: seller.id,
-      payment_method_types: ['card', 'faircoin'],
+      payment_method_types: ['faircoin'],
     });
     const secret = {
       'X-Peable-Client-Secret': decodeURIComponent(String(res.json.url).split('#cs=')[1] ?? ''),
@@ -846,6 +847,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('FairCoin connected accounts over HTTP'
       const sellerA = await onboardSeller(`store_split_a_${String(a)}`, a);
       const sellerB = await onboardSeller(`store_split_b_${String(b)}`, b);
       const res = await call('POST', '/v1/checkout_sessions', {
+        payment_method_types: ['faircoin'],
         // Seller A sells 30.00 + 10.00, seller B 10.00: weights 4:1.
         line_items: [
           usd('3000', 'Lamp', sellerA.id),
@@ -859,7 +861,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('FairCoin connected accounts over HTTP'
       expect(res.status).toBe(201);
       expect(res.json).toMatchObject({
         connected_account: null,
-        payment_method_types: ['card', 'faircoin'],
+        payment_method_types: ['faircoin'],
       });
       return { sellerA, sellerB, session: res.json };
     }
@@ -999,6 +1001,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('FairCoin connected accounts over HTTP'
     test("the merchant's own lines pay its owner's wallet beside the sellers", async () => {
       const seller = await onboardSeller('store_split_mixed', 84);
       const res = await call('POST', '/v1/checkout_sessions', {
+        payment_method_types: ['faircoin'],
         line_items: [usd('1000', 'Own', undefined), usd('3000', 'Theirs', seller.id)],
         customer_email: 'b@example.com',
         success_url: 'https://platform.example/ok',
@@ -1031,6 +1034,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('FairCoin connected accounts over HTTP'
         faircoin: { network: 'testnet', oxy_user_id: sellerUser(86) },
       });
       const res = await call('POST', '/v1/checkout_sessions', {
+        payment_method_types: ['faircoin'],
         line_items: [usd('1000', 'A', ready.id), usd('1000', 'B', pending.json.id)],
         success_url: 'https://platform.example/ok',
       });
@@ -1050,6 +1054,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('FairCoin connected accounts over HTTP'
     test('a line seller is one of THIS merchant’s, and exclusive with the session seller', async () => {
       const seller = await onboardSeller('store_split_excl', 87);
       const both = await call('POST', '/v1/checkout_sessions', {
+        payment_method_types: ['faircoin'],
         line_items: [usd('1000', 'A', seller.id)],
         connected_account: seller.id,
         success_url: 'https://platform.example/ok',
@@ -1057,6 +1062,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('FairCoin connected accounts over HTTP'
       expect(both.status).toBe(400);
       expect((both.json.error as Json).param).toBe('connected_account');
       const unknown = await call('POST', '/v1/checkout_sessions', {
+        payment_method_types: ['faircoin'],
         line_items: [usd('1000', 'A', 'ca_nobody')],
         success_url: 'https://platform.example/ok',
       });

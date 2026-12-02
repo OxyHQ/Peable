@@ -139,10 +139,10 @@ export async function createConnectedAccountCore(
     tos_acceptance,
   } = parsed.data;
   const card =
-    country !== undefined && businessType !== undefined
+    country !== undefined
       ? {
           country,
-          businessType,
+          ...(businessType ? { businessType } : {}),
           ...(email ? { email } : {}),
           ...(business_profile ? { businessProfile: business_profile } : {}),
           ...(tos_acceptance ? { acceptance: tos_acceptance } : {}),

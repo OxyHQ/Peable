@@ -1,42 +1,19 @@
-/**
- * Which charge a card payment is, decided ONCE at create (ADR 0015 §2).
- *
- * | Merchant | Charge | Merchant of record | Fee |
- * |---|---|---|---|
- * | Oxy's own sale (first-party, no seller) | platform charge | Oxy (the platform) | none |
- * | has its own onboarded account | destination charge, `on_behalf_of` its account | the merchant | its fee schedule |
- * | a marketplace with no own account | platform charge, separate transfers to sellers | the platform (ADR 0009, open) | none |
- * | a platform naming `transfer_data` / `on_behalf_of` | destination charge to that seller | the seller when `on_behalf_of` | `application_fee_amount` it names |
- *
- * The answer is stored on the intent and replayed from the row whenever the
- * provider object is (re)created, so a retry never sends a different charge.
- *
- * ## The release gate
- *
- * `firstParty` exempts only Oxy's own sale: a platform charge with Oxy as
- * merchant of record and no seller (Mention Plus). It does not exempt a
- * first-party marketplace (Mercaria) moving seller funds. A live destination
- * charge, a live platform charge that will settle to a seller, a live
- * transfer and a live payout to a connected seller are refused unless
- * `ORBIT_THIRD_PARTY_LIVE_PAYMENTS=true` — ADR 0015's legal gate in code —
- * and the seller has an onboarded Connect account. Test mode is never gated.
- */
-import type { CurrencyCode } from '@peable.to/shared-types';
+/** Decide and persist the account that owns a new card charge (ADR 0015). */
 import { config } from '../../config';
 import {
   findAccountByPublicId,
   findAccountForOnboarding,
   findMerchantAccount,
-  findPayableSeller,
   hasCardHalf,
   merchantHasSeller,
   type CardConnectedAccountRow,
 } from '../../db/accounts/connectedAccountRepository';
-import { findFeeSchedule } from '../../db/money/feeScheduleRepository';
 import type { MerchantRow } from '../../db/merchants/merchantRepository';
 import type { PaymentIntentRow } from '../../db/payments/paymentIntentRepository';
-import type { DatabaseOrTransaction } from '../../db/postgres';
 import { getDb } from '../../db/postgres';
+import { PEABLE_MERCHANT_TERMS_VERSION } from '@peable.to/contracts/vocabulary/connect';
+import { isAccountHoldingProvider } from '../providers/provider';
+import { selectStoredProvider } from '../providers/environmentGuard';
 
 /** The third-party live gate is closed for this merchant (ADR 0015 release gate). 403. */
 export class ThirdPartyLiveGateError extends Error {
@@ -101,198 +78,113 @@ export function assertLiveMoneyAllowed(
   if (!liveMoneyAllowed(merchant, options)) throw new ThirdPartyLiveGateError(what);
 }
 
-/** Seller funds and every destination charge: `firstParty` is not an exemption. */
-const NO_FIRST_PARTY_EXEMPTION: LiveMoneyAllowance = { exemptFirstParty: false };
-
-/**
- * A live platform charge that will settle to sellers. Test mode is not gated.
- * With the release gate open, the merchant still needs one onboarded Connect
- * account to settle to. A platform charge with no seller on the books is the
- * merchant's own charge and does not come here.
- *
- * @throws {ThirdPartyLiveGateError} the release gate is closed.
- * @throws {ChargeRoutingError} the gate is open and no seller is onboarded.
- */
-async function assertMarketplacePlatformCharge(merchant: MerchantRow): Promise<void> {
-  if (!merchant.livemode) return;
-  assertLiveMoneyAllowed(merchant, 'a platform charge', NO_FIRST_PARTY_EXEMPTION);
-  const seller = await findPayableSeller(getDb(), merchant.id);
-  if (seller) return;
-  throw new ChargeRoutingError(
-    'a live platform charge that settles to a seller needs an onboarded connected account ' +
-      '(transfers active and payouts enabled)',
-    'rail',
-    409,
-    'account_not_ready',
-  );
-}
-
-/**
- * Orbit's fee for one card payment: the merchant's schedule for the currency,
- * else the deployment default. `percent` rounds HALF UP in base units, plus the
- * fixed part, never more than the payment itself.
- */
-export async function computeApplicationFee(
-  db: DatabaseOrTransaction,
-  merchantId: string,
-  currency: CurrencyCode,
-  amount: string,
-): Promise<string> {
-  const schedule = await findFeeSchedule(db, merchantId, 'card', currency);
-  const bps = BigInt(schedule?.percentBps ?? config.orbit.defaultFeePercentBps);
-  const fixed = BigInt(schedule?.fixedAmount ?? config.orbit.defaultFeeFixed[currency] ?? '0');
-  const gross = BigInt(amount);
-  const fee = (gross * bps + 5000n) / 10000n + fixed;
-  return (fee > gross ? gross : fee).toString();
-}
-
-/** What a create asked for, already parsed (public ids). */
-export interface ChargeRoutingRequest {
-  readonly amount: string;
-  readonly currency: CurrencyCode;
-  readonly applicationFeeAmount?: string;
-  readonly transferData?: { readonly destination: string; readonly amount?: string };
-  readonly onBehalfOf?: string;
-}
-
-/** The decision, as the intent stores it (INTERNAL account ids). `null` is a platform charge. */
+/** A card payment is either an Oxy own sale or a direct charge on one account. */
 export interface ChargeRouting {
-  readonly transferDestinationId: string;
-  readonly transferAmount: string | null;
-  readonly onBehalfOfId: string | null;
+  readonly account: CardConnectedAccountRow;
   readonly applicationFeeAmount: string | null;
 }
 
-async function requireSellerWithCard(
-  merchant: MerchantRow,
-  publicId: string,
+type ChargeRoutingRequest = {
+  readonly amount: string;
+  readonly connectedAccount?: string;
+  readonly applicationFeeAmount?: string;
+  readonly transferData?: { readonly destination: string; readonly amount?: string };
+  readonly onBehalfOf?: string;
+};
+
+/** Check the account Stripe will charge, in the account's own mode. */
+export async function assertDirectChargeReady(
+  account: CardConnectedAccountRow,
   param: string,
-): Promise<CardConnectedAccountRow> {
-  const account = await findAccountByPublicId(getDb(), merchant.id, publicId);
-  if (!account) {
+): Promise<void> {
+  const provider = selectStoredProvider(account.provider, account.livemode);
+  if (!provider || !isAccountHoldingProvider(provider)) {
     throw new ChargeRoutingError(
-      `${param} does not name a connected account of this merchant`,
+      'Card payments are unavailable for this account',
+      param,
+      409,
+      'account_not_ready',
+    );
+  }
+  if (account.tosAcceptance?.termsVersion !== PEABLE_MERCHANT_TERMS_VERSION) {
+    throw new ChargeRoutingError(
+      'The account holder needs to accept the current payment terms',
+      param,
+      409,
+      'account_not_ready',
+    );
+  }
+  const snapshot = await provider.getAccount(account.providerAccountId);
+  if (
+    snapshot.directChargesConfigured !== true ||
+    snapshot.cardPaymentsCapability !== 'active' ||
+    !snapshot.chargesEnabled
+  ) {
+    throw new ChargeRoutingError(
+      'This account cannot accept direct card payments yet. Check the embedded onboarding requirements.',
+      param,
+      409,
+      'account_not_ready',
+    );
+  }
+}
+
+export async function decideChargeRouting(
+  merchant: MerchantRow,
+  request: ChargeRoutingRequest,
+): Promise<ChargeRouting | null> {
+  const db = getDb();
+  const marketplace = await merchantHasSeller(db, merchant.id);
+  if (!merchant.firstParty || marketplace || request.connectedAccount) {
+    assertLiveMoneyAllowed(merchant, 'a direct card charge', { exemptFirstParty: false });
+  }
+  for (const [param, value] of [
+    ['transfer_data', request.transferData],
+    ['on_behalf_of', request.onBehalfOf],
+    ['application_fee_amount', request.applicationFeeAmount],
+  ] as const) {
+    if (value !== undefined) {
+      throw new ChargeRoutingError(
+        'Card charges use connected_account for the seller. Peable computes its application fee.',
+        param,
+      );
+    }
+  }
+  if (!request.connectedAccount && !marketplace && merchant.firstParty) return null;
+  if (!request.connectedAccount && marketplace) {
+    throw new ChargeRoutingError(
+      'Select the seller that owns this payment with connected_account.',
+      'connected_account',
+      409,
+      'account_not_ready',
+    );
+  }
+  const param = request.connectedAccount ? 'connected_account' : 'rail';
+  const account = request.connectedAccount
+    ? await findAccountByPublicId(db, merchant.id, request.connectedAccount)
+    : await findMerchantAccount(db, merchant.id);
+  if (!account && request.connectedAccount) {
+    throw new ChargeRoutingError(
+      'This connected account does not belong to this platform.',
       param,
       400,
       'resource_missing',
     );
   }
-  if (!hasCardHalf(account)) {
+  if (!account || !hasCardHalf(account)) {
     throw new ChargeRoutingError(
-      'this connected account has no card account; open one first',
+      request.connectedAccount
+        ? 'This seller needs a card account.'
+        : 'This merchant needs a card account.',
       param,
       409,
       'account_not_ready',
     );
   }
-  return account;
-}
-
-function assertWithin(amount: string, of: string, param: string): void {
-  if (BigInt(amount) > BigInt(of)) {
-    throw new ChargeRoutingError(`${param} cannot exceed the payment's amount`, param);
-  }
-}
-
-/**
- * Decide the charge for a new card payment.
- *
- * @throws {ChargeRoutingError} for a parameter that names nothing this merchant
- *   holds, an account that cannot take the charge yet, or a live marketplace
- *   charge with no onboarded seller.
- * @throws {ThirdPartyLiveGateError} for live seller funds behind the gate.
- */
-export async function decideChargeRouting(
-  merchant: MerchantRow,
-  request: ChargeRoutingRequest,
-): Promise<ChargeRouting | null> {
-  const explicit =
-    request.applicationFeeAmount !== undefined ||
-    request.transferData !== undefined ||
-    request.onBehalfOf !== undefined;
-
-  if (explicit) {
-    // A platform acting for one of its connected accounts.
-    if (request.applicationFeeAmount !== undefined && request.transferData === undefined) {
-      throw new ChargeRoutingError(
-        'application_fee_amount needs transfer_data.destination',
-        'application_fee_amount',
-      );
-    }
-    if (request.transferData === undefined) {
-      throw new ChargeRoutingError(
-        'on_behalf_of needs transfer_data.destination: the funds go to the merchant of record',
-        'transfer_data',
-      );
-    }
-    if (request.applicationFeeAmount !== undefined && request.transferData.amount !== undefined) {
-      throw new ChargeRoutingError(
-        'use application_fee_amount or transfer_data.amount, not both',
-        'transfer_data[amount]',
-      );
-    }
-    const destination = await requireSellerWithCard(
-      merchant,
-      request.transferData.destination,
-      'transfer_data[destination]',
-    );
-    const onBehalfOf =
-      request.onBehalfOf === undefined
-        ? null
-        : request.onBehalfOf === request.transferData.destination
-          ? destination
-          : await requireSellerWithCard(merchant, request.onBehalfOf, 'on_behalf_of');
-    if (request.applicationFeeAmount !== undefined) {
-      assertWithin(request.applicationFeeAmount, request.amount, 'application_fee_amount');
-    }
-    if (request.transferData.amount !== undefined) {
-      assertWithin(request.transferData.amount, request.amount, 'transfer_data[amount]');
-    }
-    // A named seller is third-party funds. firstParty does not exempt it.
-    assertLiveMoneyAllowed(merchant, 'a destination charge', NO_FIRST_PARTY_EXEMPTION);
-    return {
-      transferDestinationId: destination.id,
-      transferAmount: request.transferData.amount ?? null,
-      onBehalfOfId: onBehalfOf?.id ?? null,
-      applicationFeeAmount: request.applicationFeeAmount ?? null,
-    };
-  }
-
-  // A seller on the books means this merchant collects for someone else.
-  // Mention Plus has none; Mercaria does. The own-sale exemption is the
-  // first, and only the first.
-  const sellsForSellers = await merchantHasSeller(getDb(), merchant.id);
-  if (merchant.firstParty && !sellsForSellers) return null;
-
-  const own = await findMerchantAccount(getDb(), merchant.id);
-  // No account of its own: the platform charge it always was (ADR 0009's open
-  // merchant-of-record decision). With no seller on the books that charge is
-  // the merchant's own, in test and in live mode. A seller on the books means
-  // the charge will settle to someone else, so live mode takes the gate.
-  if (!own) {
-    if (!sellsForSellers) return null;
-    await assertMarketplacePlatformCharge(merchant);
-    return null;
-  }
-  if (!hasCardHalf(own) || !own.chargesEnabled) {
-    // Falling back to a platform charge would make the platform the merchant of
-    // record for a merchant that chose to be its own (ADR 0015) — refused.
-    throw new ChargeRoutingError(
-      "the merchant's account cannot take payments yet; finish onboarding (POST /v1/account_links)",
-      'rail',
-      409,
-      'account_not_ready',
-    );
-  }
-  assertLiveMoneyAllowed(merchant, 'a destination charge', NO_FIRST_PARTY_EXEMPTION);
-  const fee = await computeApplicationFee(getDb(), merchant.id, request.currency, request.amount);
-  return {
-    transferDestinationId: own.id,
-    transferAmount: null,
-    onBehalfOfId: own.id,
-    // A zero fee is no fee instructed — not a `0` the provider would record.
-    applicationFeeAmount: fee === '0' ? null : fee,
-  };
+  await assertDirectChargeReady(account, param);
+  const gross = BigInt(request.amount);
+  const fee = (gross * 200n + 5000n) / 10000n;
+  return { account, applicationFeeAmount: fee === 0n ? null : fee.toString() };
 }
 
 /**
@@ -306,6 +198,9 @@ export async function providerRoutingFor(intent: PaymentIntentRow): Promise<{
   readonly onBehalfOf?: string;
   readonly applicationFeeAmount?: string;
 }> {
+  if (intent.chargeAccountId) {
+    return intent.applicationFeeAmount ? { applicationFeeAmount: intent.applicationFeeAmount } : {};
+  }
   if (!intent.transferDestinationId) return {};
   const db = getDb();
   const destination = await findAccountForOnboarding(db, intent.transferDestinationId);

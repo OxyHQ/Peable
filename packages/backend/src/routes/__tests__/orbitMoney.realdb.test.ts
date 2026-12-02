@@ -59,6 +59,7 @@ function snapshotOf(id: string): ProviderAccountSnapshot {
   };
   return {
     providerAccountId: id,
+    directChargesConfigured: true,
     payoutsEnabled: state.payoutsEnabled,
     chargesEnabled: state.chargesEnabled,
     transfersCapability: state.chargesEnabled ? 'active' : 'pending',
@@ -270,8 +271,11 @@ const { config } = await import('../../config');
 const fakeFor = (mode: ProviderMode) => (config.stripe[mode]?.cardRail ? fakes[mode] : undefined);
 mock.module('../../services/providers/registry', () => ({
   ...realRegistry,
-  resolveProvider: (id: 'stripe', mode: ProviderMode) =>
-    useFakeRegistry ? fakeFor(mode) : realResolveProvider(id, mode),
+  resolveProvider: (id: 'stripe', mode: ProviderMode, account?: string | null) => {
+    if (!useFakeRegistry) return realResolveProvider(id, mode, account);
+    if (account) calls.push({ name: `${mode}:account_scope`, request: account });
+    return fakeFor(mode);
+  },
   resolveCardProvider: (mode: ProviderMode) =>
     useFakeRegistry ? fakeFor(mode) : realResolveCardProvider(mode),
   availableProviderModes: (id: 'stripe') =>
@@ -280,6 +284,7 @@ mock.module('../../services/providers/registry', () => ({
 
 const { setStripeModes, stripeModeFixture } = await import('../../__tests__/helpers/stripeModes');
 const { createPaymentIntentsRouter } = await import('../paymentIntents');
+const { createCheckoutSessionsRouter } = await import('../checkoutSessions');
 const { createRefundsRouter } = await import('../refunds');
 const { createConnectedAccountsRouter } = await import('../connectedAccounts');
 const { createMoneyRouter, refuseMisplacedPeableAccount } = await import('../money');
@@ -288,7 +293,6 @@ const { gatewayDb, seedIntent, seedMerchant, storedEvents, useGatewayDatabase } 
 );
 const { must } = await import('../../__tests__/helpers/must');
 const { POSTGRES_TESTS_ENABLED } = await import('../../db/testDatabase');
-const { setFeeSchedule } = await import('../../db/money/feeScheduleRepository');
 const { findMerchantAccount, findAccountByPublicId } = await import(
   '../../db/accounts/connectedAccountRepository'
 );
@@ -433,6 +437,12 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)("Orbit's money model (ADR 0015)", () =>
     app.use(createConnectedAccountsRouter({ requireMerchant: stubRequireMerchant }));
     app.use(createMoneyRouter({ requireMerchant: stubRequireMerchant }));
     app.use(
+      createCheckoutSessionsRouter({
+        requireMerchant: stubRequireMerchant,
+        publicRateLimit: passthrough,
+      }),
+    );
+    app.use(
       (error: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
         res.status(500).json({ error: { type: 'api_error', message: error.message } });
       },
@@ -570,15 +580,8 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)("Orbit's money model (ADR 0015)", () =>
   });
 
   describe('charge models', () => {
-    test('an onboarded merchant: a destination charge on behalf of its account, with its fee', async () => {
-      const { merchant, account, providerAccountId } = await onboardedMerchant('app_dest');
-      await setFeeSchedule(gatewayDb(), {
-        merchantId: merchant.id,
-        paymentMethodType: 'card',
-        currency: 'EUR',
-        percentBps: 290,
-        fixedAmount: '30',
-      });
+    test('an independent merchant charges its own connected account with a 2% fee', async () => {
+      const { providerAccountId } = await onboardedMerchant('app_direct');
       calls.length = 0;
       const created = await call('POST', '/v1/payment_intents', {
         amount: '10000',
@@ -586,14 +589,17 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)("Orbit's money model (ADR 0015)", () =>
         currency: 'EUR',
       });
       expect(created.status).toBe(201);
-      expect(created.json.application_fee_amount).toBe('320');
-      expect(created.json.transfer_data).toEqual({ destination: account.publicId, amount: null });
-      expect(created.json.on_behalf_of).toBe(account.publicId);
-      expect(calls.find((c) => c.name === 'test:createPayment')?.request).toMatchObject({
-        transferDestination: providerAccountId,
-        onBehalfOf: providerAccountId,
-        applicationFeeAmount: '320',
+      expect(created.json).toMatchObject({
+        application_fee_amount: '200',
+        transfer_data: null,
+        on_behalf_of: null,
       });
+      expect(calls.find((entry) => entry.name === 'test:account_scope')?.request).toBe(
+        providerAccountId,
+      );
+      const request = calls.find((entry) => entry.name === 'test:createPayment')?.request;
+      expect(request).toMatchObject({ applicationFeeAmount: '200' });
+      expect(request).not.toHaveProperty('transferDestination');
     });
 
     test('an Oxy first-party merchant: a platform charge with no fee, whatever its account', async () => {
@@ -620,17 +626,10 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)("Orbit's money model (ADR 0015)", () =>
       expect(rows[0]?.first_party).toBe(true);
     });
 
-    test('a marketplace with no own account stays a platform charge; it names transfer_data for a seller', async () => {
+    test('a marketplace needs the named seller to be chargeable before making a direct charge', async () => {
       as('app_market');
       const merchant = await seedMerchant({ oxyAppId: 'app_market' });
-      const plain = await call('POST', '/v1/payment_intents', {
-        amount: '5000',
-        rail: 'card',
-        currency: 'EUR',
-      });
-      expect(plain.status).toBe(201);
-      expect(plain.json.transfer_data).toBeNull();
-
+      const base = { amount: '5025', rail: 'card', currency: 'EUR' };
       const seller = await call('POST', '/v1/connected_accounts', {
         external_ref: 'store_9',
         country: 'ES',
@@ -638,43 +637,132 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)("Orbit's money model (ADR 0015)", () =>
         tos_acceptance: testAcceptance(),
       });
       expect(seller.status).toBe(201);
-      const sellerRow = must(
+      const other = await call('POST', '/v1/connected_accounts', {
+        external_ref: 'store_10',
+        country: 'ES',
+        business_type: 'individual',
+        tos_acceptance: testAcceptance(),
+      });
+      expect(other.status).toBe(201);
+      const firstSeller = must(
         await findAccountByPublicId(gatewayDb(), merchant.id, String(seller.json.id)),
       );
-      calls.length = 0;
+      const secondSeller = must(
+        await findAccountByPublicId(gatewayDb(), merchant.id, String(other.json.id)),
+      );
+      accountState.set(must(firstSeller.providerAccountId), {
+        chargesEnabled: true,
+        payoutsEnabled: false,
+        interval: 'daily',
+      });
+
+      const missing = await call('POST', '/v1/payment_intents', base);
+      expect(missing.json.error?.param).toBe('connected_account');
+      const unready = await call('POST', '/v1/payment_intents', {
+        ...base,
+        connected_account: secondSeller.publicId,
+      });
+      expect(unready.status).toBe(409);
+      const legacy = await call('POST', '/v1/payment_intents', {
+        ...base,
+        transfer_data: { destination: firstSeller.publicId },
+      });
+      expect(legacy.status).toBe(400);
+      expect(calls.some((entry) => entry.name === 'test:createPayment')).toBe(false);
+
       const routed = await call('POST', '/v1/payment_intents', {
-        amount: '5000',
-        rail: 'card',
-        currency: 'EUR',
-        application_fee_amount: '250',
-        transfer_data: { destination: seller.json.id },
-        on_behalf_of: seller.json.id,
+        ...base,
+        connected_account: firstSeller.publicId,
       });
       expect(routed.status).toBe(201);
-      expect(routed.json.transfer_data).toEqual({ destination: seller.json.id, amount: null });
-      expect(calls.find((c) => c.name === 'test:createPayment')?.request).toMatchObject({
-        transferDestination: sellerRow.providerAccountId,
-        onBehalfOf: sellerRow.providerAccountId,
-        applicationFeeAmount: '250',
+      expect(routed.json).toMatchObject({
+        connected_account: firstSeller.publicId,
+        application_fee_amount: '101',
+        transfer_data: null,
+        on_behalf_of: null,
+        client_action: { provider_account: firstSeller.providerAccountId },
       });
-
-      const bad = await call('POST', '/v1/payment_intents', {
-        amount: '5000',
-        rail: 'card',
-        currency: 'EUR',
-        transfer_data: { destination: 'ca_000000000000000000000000' },
-      });
-      expect(bad.status).toBe(400);
-      expect(bad.json.error?.param).toBe('transfer_data[destination]');
-
-      const faircoin = await call('POST', '/v1/payment_intents', {
-        amount: '5000',
-        network: 'testnet',
-        application_fee_amount: '1',
-      });
-      expect(faircoin.status).toBe(400);
-      expect(faircoin.json.error?.param).toBe('application_fee_amount');
+      expect(calls.find((entry) => entry.name === 'test:account_scope')?.request).toBe(
+        firstSeller.providerAccountId,
+      );
     });
+  });
+
+  test('checkout charges a single seller and accepts payment events only from that account', async () => {
+    as('app_checkout_market');
+    const platform = await seedMerchant({ oxyAppId: 'app_checkout_market' });
+    const createSeller = async (externalRef: string) => {
+      const result = await call('POST', '/v1/connected_accounts', {
+        external_ref: externalRef,
+        country: 'ES',
+        business_type: 'company',
+        tos_acceptance: testAcceptance(),
+      });
+      expect(result.status).toBe(201);
+      const account = must(
+        await findAccountByPublicId(gatewayDb(), platform.id, String(result.json.id)),
+      );
+      accountState.set(must(account.providerAccountId), {
+        chargesEnabled: true,
+        payoutsEnabled: false,
+        interval: 'daily',
+      });
+      return account;
+    };
+    const seller = await createSeller('checkout_seller');
+    const other = await createSeller('checkout_other');
+    const line = (connected_account: string) => ({
+      connected_account,
+      quantity: 1,
+      price_data: { currency: 'EUR', unit_amount: '5000', product_data: { name: 'Seat' } },
+    });
+    const createCheckout = (sellers: string[]) =>
+      call('POST', '/v1/checkout_sessions', {
+        line_items: sellers.map(line),
+        success_url: 'https://marketplace.example/order',
+      });
+    const mixed = await createCheckout([seller.publicId, other.publicId]);
+    expect(mixed.status).toBe(409);
+    expect(mixed.json.error?.param).toBe('line_items');
+    expect(calls.some((entry) => entry.name === 'test:createPayment')).toBe(false);
+
+    for (const owner of [seller, other]) {
+      const checkout = await createCheckout([owner.publicId]);
+      expect(checkout.status).toBe(201);
+      const secret = decodeURIComponent(String(checkout.json.url).split('#cs=')[1] ?? '');
+      const headers = { 'X-Peable-Client-Secret': secret };
+      const path = `/v1/checkout_sessions/${String(checkout.json.id)}/public`;
+      const updated = await call(
+        'POST',
+        path,
+        { customer_details: { email: 'payer@example.test' } },
+        headers,
+      );
+      expect(updated.status).toBe(200);
+      expect(updated.json.provider_account).toBe(owner.providerAccountId);
+      const paid = await call('POST', `${path}/confirm`, {}, headers);
+      expect(paid.status).toBe(200);
+      expect(paid.json.payment_intent).toMatchObject({
+        connected_account: owner.publicId,
+        application_fee_amount: '100',
+        transfer_data: null,
+      });
+      const intent = must(
+        await findIntentByPublicId(gatewayDb(), String((paid.json.payment_intent as Json).id)),
+      );
+      const ids = { payment_intent: must(intent.providerObjectId) };
+      const wrong = await processProviderEvent(
+        await storeEvent('payment_intent.succeeded', ids, 'acct_wrong'),
+      );
+      expect(wrong.kind).toBe('failed');
+      const correct = await processProviderEvent(
+        await storeEvent('payment_intent.succeeded', ids, owner.providerAccountId),
+      );
+      expect(correct.kind).toBe('applied');
+      const listed = await call('GET', `/v1/payment_intents?connected_account=${owner.publicId}`);
+      expect((listed.json.data as Json[]).map((payment) => payment.id)).toEqual([intent.publicId]);
+    }
+    expect(calls.filter((entry) => entry.name === 'test:createPayment')).toHaveLength(2);
   });
 
   describe('the third-party live gate', () => {
@@ -764,23 +852,23 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)("Orbit's money model (ADR 0015)", () =>
       expect(created.json.application_fee_amount).toBeNull();
     });
 
-    test('a live third-party charge with no seller is a platform charge', async () => {
+    test('a live third-party charge cannot fall back to the platform account', async () => {
       as('app_live_third_own', 'production');
       await seedMerchant({
         oxyAppId: 'app_live_third_own',
         environment: 'production',
         network: 'mainnet',
       });
-      calls.length = 0;
-      const created = await call('POST', '/v1/payment_intents', {
-        amount: '5000',
-        rail: 'card',
-        currency: 'EUR',
-      });
-      expect(created.status).toBe(201);
-      expect(created.json.livemode).toBe(true);
-      expect(created.json.transfer_data).toBeNull();
-      expect(calls.some((entry) => entry.name === 'live:createPayment')).toBe(true);
+      const create = () =>
+        call('POST', '/v1/payment_intents', {
+          amount: '5000',
+          rail: 'card',
+          currency: 'EUR',
+        });
+      expect((await create()).json.error?.code).toBe('live_payments_gated');
+      config.orbit.thirdPartyLivePayments = true;
+      expect((await create()).json.error?.code).toBe('account_not_ready');
+      expect(calls.some((entry) => entry.name === 'live:createPayment')).toBe(false);
     });
 
     test('a live first-party marketplace cannot charge or route funds to a seller', async () => {
@@ -811,81 +899,31 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)("Orbit's money model (ADR 0015)", () =>
       expect(calls.some((entry) => entry.name.endsWith(':createPayment'))).toBe(false);
     });
 
-    test('the same marketplace charges succeed in test mode', async () => {
-      as('app_test_market', 'development', true);
-      const merchant = await seedMerchant({ oxyAppId: 'app_test_market' });
-      const sellerId = await openSeller(merchant.id, 'store_test_market', false);
-      const platform = await call('POST', '/v1/payment_intents', {
-        amount: '5000',
-        rail: 'card',
-        currency: 'EUR',
-      });
-      expect(platform.status).toBe(201);
-      expect(platform.json.transfer_data).toBeNull();
-      expect(platform.json.application_fee_amount).toBeNull();
-      const destination = await call('POST', '/v1/payment_intents', {
-        amount: '5000',
-        rail: 'card',
-        currency: 'EUR',
-        application_fee_amount: '250',
-        transfer_data: { destination: sellerId },
-        on_behalf_of: sellerId,
-      });
-      expect(destination.status).toBe(201);
-      expect(destination.json.transfer_data).toEqual({ destination: sellerId, amount: null });
-      expect(destination.json.on_behalf_of).toBe(sellerId);
-    });
-
-    test('a live marketplace charge is allowed once the gate is open and a seller is onboarded', async () => {
+    test('the gate still needs the specific seller and active capabilities when opened', async () => {
       as('app_live_ready', 'production', true);
       const merchant = await seedMerchant({
         oxyAppId: 'app_live_ready',
         environment: 'production',
         network: 'mainnet',
       });
-      const sellerId = await openSeller(merchant.id, 'store_live_ready', true);
+      const ready = await openSeller(merchant.id, 'store_live_ready', true);
+      const unready = await openSeller(merchant.id, 'store_live_unready', false);
+      const base = { amount: '5000', rail: 'card', currency: 'EUR' };
       config.orbit.thirdPartyLivePayments = true;
-      try {
-        const platform = await call('POST', '/v1/payment_intents', {
-          amount: '5000',
-          rail: 'card',
-          currency: 'EUR',
-        });
-        expect(platform.status).toBe(201);
-        expect(platform.json.transfer_data).toBeNull();
-        const destination = await call('POST', '/v1/payment_intents', {
-          amount: '5000',
-          rail: 'card',
-          currency: 'EUR',
-          transfer_data: { destination: sellerId },
-        });
-        expect(destination.status).toBe(201);
-        expect(destination.json.transfer_data).toEqual({ destination: sellerId, amount: null });
-      } finally {
-        config.orbit.thirdPartyLivePayments = false;
-      }
-    });
-
-    test('a live marketplace charge stays closed when the gate is open but no seller is onboarded', async () => {
-      as('app_live_unready', 'production', true);
-      const merchant = await seedMerchant({
-        oxyAppId: 'app_live_unready',
-        environment: 'production',
-        network: 'mainnet',
+      expect((await call('POST', '/v1/payment_intents', base)).status).toBe(409);
+      expect(
+        (await call('POST', '/v1/payment_intents', { ...base, connected_account: unready })).status,
+      ).toBe(409);
+      const direct = await call('POST', '/v1/payment_intents', {
+        ...base,
+        connected_account: ready,
       });
-      await openSeller(merchant.id, 'store_live_unready', false);
-      config.orbit.thirdPartyLivePayments = true;
-      try {
-        const platform = await call('POST', '/v1/payment_intents', {
-          amount: '5000',
-          rail: 'card',
-          currency: 'EUR',
-        });
-        expect(platform.status).toBe(409);
-        expect(platform.json.error?.code).toBe('account_not_ready');
-      } finally {
-        config.orbit.thirdPartyLivePayments = false;
-      }
+      expect(direct.status).toBe(201);
+      expect(direct.json).toMatchObject({
+        connected_account: ready,
+        transfer_data: null,
+        livemode: true,
+      });
     });
 
     test('a live payout to a connected seller is gated for a first-party marketplace', async () => {
@@ -923,7 +961,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)("Orbit's money model (ADR 0015)", () =>
   });
 
   describe('application fees', () => {
-    test('the fee the provider took, its refund, and a refund that asks for both reversals', async () => {
+    test('mirrors the direct application fee and a refund of that fee', async () => {
       const { merchant, account } = await onboardedMerchant('app_fees');
       as('app_fees');
       const created = await call('POST', '/v1/payment_intents', {
@@ -980,7 +1018,6 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)("Orbit's money model (ADR 0015)", () =>
         amount: '5000',
         reason: 'requested_by_customer',
         refund_application_fee: true,
-        reverse_transfer: true,
         metadata: { order: '42' },
       });
       expect(refund.status).toBe(201);
@@ -989,7 +1026,6 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)("Orbit's money model (ADR 0015)", () =>
       expect(calls.find((c) => c.name === 'test:refund')?.request).toMatchObject({
         reason: 'requested_by_customer',
         refundApplicationFee: true,
-        reverseTransfer: true,
       });
 
       const patched = await call('POST', `/v1/refunds/${String(refund.json.id)}`, {

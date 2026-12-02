@@ -42,7 +42,7 @@ Object type: `payment_intent`.
 | `shipping` | [Shipping](/reference/objects/shipping) \| null |  |
 | `faircoin` | [PaymentIntentFaircoin](/reference/objects/payment-intent-faircoin) \| null | The chain side. FairCoin rail only; `null` on a card payment. |
 | `merchant_id` | string | The merchant's public `merch_…`. |
-| `connected_account` | string \| [ConnectedAccount](/reference/objects/connected-account) \| null | The seller this payment is made ON BEHALF OF (`ca_…`, ADR 0012 D5), or the ConnectedAccount with `expand[]=connected_account`; `null` for a payment to the merchant itself. Expandable. |
+| `connected_account` | string \| [ConnectedAccount](/reference/objects/connected-account) \| null | The seller paid by this payment (`ca_…`), or the ConnectedAccount with `expand[]=connected_account`; `null` for a payment to the merchant itself. Expandable. |
 | `application_fee_amount` | string \| null | Orbit's fee on this card payment, taken from the destination account when the charge succeeds (ADR 0015 §3); `null` on a platform charge. Matches `^(0\|[1-9][0-9]*)$`. |
 | `transfer_data` | [PaymentIntentTransferData](/reference/objects/payment-intent-transfer-data) \| null |  |
 | `on_behalf_of` | string \| null | The account (`ca_…`) that is the merchant of record, or `null` (the platform). |

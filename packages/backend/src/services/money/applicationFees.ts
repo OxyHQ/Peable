@@ -56,15 +56,17 @@ export async function handleApplicationFeeEvent(
   const intent = fee.chargeObjectId
     ? await findIntentByProviderCharge(db, provider, fee.chargeObjectId)
     : null;
-  if (!intent) return 'unmatched';
+  if (!intent || intent.livemode !== livemode) return 'unmatched';
   // The account it was taken from: the destination the payment recorded, or
   // the one the provider names.
-  const account = intent.transferDestinationId
-    ? await findAccountForOnboarding(db, intent.transferDestinationId)
+  const accountId = intent.chargeAccountId ?? intent.transferDestinationId;
+  const account = accountId
+    ? await findAccountForOnboarding(db, accountId)
     : fee.accountObjectId
       ? await findAccountByProviderAccountId(db, provider, fee.accountObjectId)
       : null;
   if (!account || account.merchantId !== intent.merchantId) return 'unmatched';
+  if (fee.accountObjectId && fee.accountObjectId !== account.providerAccountId) return 'unmatched';
 
   await db.transaction(async (tx) => {
     const { fee: row, created } = await insertApplicationFee(tx, {

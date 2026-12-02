@@ -477,6 +477,8 @@ export type ProviderCapabilityStatus = 'active' | 'pending' | 'inactive';
 /** How a sub-merchant's onboarding stands, in the gateway's vocabulary. */
 export interface ProviderAccountSnapshot {
   readonly providerAccountId: string;
+  /** Whether Stripe confirmed the embedded, Stripe-liable account configuration. */
+  readonly directChargesConfigured?: boolean;
   /** Whether this account can currently RECEIVE a settlement. */
   readonly payoutsEnabled: boolean;
   /**
@@ -540,7 +542,7 @@ export interface CreateAccountRequest {
   readonly accountId: string;
   /** ISO 3166-1 alpha-2. Constrained by the provider's own transfer region. */
   readonly country: string;
-  readonly businessType: 'individual' | 'company';
+  readonly businessType?: 'individual' | 'company';
   readonly idempotencyKey: string;
   readonly metadata: Readonly<Record<string, string>>;
   readonly role: 'seller' | 'merchant';

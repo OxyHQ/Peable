@@ -925,6 +925,20 @@
       "when": 1796187365869,
       "tag": "0131_account_terms_acceptances",
       "breakpoints": true
+    },
+    {
+      "idx": 132,
+      "version": "7",
+      "when": 1796189263284,
+      "tag": "0132_payment_intents_direct_charges",
+      "breakpoints": true
+    },
+    {
+      "idx": 133,
+      "version": "7",
+      "when": 1796189321023,
+      "tag": "0133_payment_intents_direct_charges_validate",
+      "breakpoints": true
     }
   ]
 }

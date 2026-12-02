@@ -14,6 +14,7 @@ Object type: `client_action`.
 | Field | Type | Description |
 | --- | --- | --- |
 | `object` | `"client_action"` |  |
+| `provider_account` | string | The public account context needed to initialize payment fields for a direct charge. |
 | `kind` | string | `client_secret`: confirm with the provider; `redirect`: send the payer to `value`. |
 | `value` | string | Opaque and provider-specific: a confirmation credential or a redirect target. Never store, log or put it in a URL. |
 | `publishable_key` | string | The provider's PUBLIC key for this payment's mode, when the deployment has one. |

@@ -115,7 +115,10 @@ export function CardPayment({
         }
         if (!fieldsRef.current) return;
         handleRef.current = mountCardElements({
-          sdk: factory(action.publishable_key, { locale: providerLocale(locale) }),
+          sdk: factory(action.publishable_key, {
+            locale: providerLocale(locale),
+            ...(action.provider_account ? { stripeAccount: action.provider_account } : {}),
+          }),
           clientSecret: action.value,
           paymentTarget: fieldsRef.current,
           walletTarget: walletsRef.current,

@@ -181,7 +181,7 @@ function requireAccountProvider(
 export interface CardHalfRequest {
   /** ISO-3166-1 alpha-2. Upper-cased here; the CHECK insists on it. */
   readonly country: string;
-  readonly businessType: 'individual' | 'company';
+  readonly businessType?: 'individual' | 'company';
   readonly email?: string;
   readonly businessProfile?: Partial<AccountBusinessProfile>;
   readonly acceptance?: TosAcceptanceParams;
@@ -331,7 +331,7 @@ async function openCardHalf(
   const snapshot = await provider.createAccount({
     accountId: `${input.merchantId}:${input.externalRef}`,
     country,
-    businessType: card.businessType,
+    ...(card.businessType ? { businessType: card.businessType } : {}),
     idempotencyKey,
     // The merchant's seller id, and nothing else. A provider's metadata is
     // readable by everyone with dashboard access.

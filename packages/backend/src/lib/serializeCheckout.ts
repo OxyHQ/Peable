@@ -242,6 +242,7 @@ export interface PublicSessionView {
   readonly discount: CheckoutSessionPublic['discount'];
   readonly termsOfServiceUrl: string | null;
   readonly publishableKey: string | null;
+  readonly providerAccount?: string | null;
   /** Whether FairCoin can be chosen now (ADR 0021); `null` in `setup` mode. */
   readonly faircoin: CheckoutSessionPublic['faircoin'];
 }
@@ -297,6 +298,7 @@ export function toCheckoutSessionPublicDTO(view: PublicSessionView): CheckoutSes
     merchant: view.merchant,
     branding: view.branding,
     publishable_key: view.publishableKey,
+    ...(view.providerAccount ? { provider_account: view.providerAccount } : {}),
     faircoin: view.faircoin,
     expires_at: expiresAtOf(row),
   };

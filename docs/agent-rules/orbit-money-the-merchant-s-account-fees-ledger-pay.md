@@ -22,26 +22,20 @@ could represent one — a design that adds one supersedes ADR 0015 first.
   collects its agreement in embedded onboarding. `POST /v1/account_sessions`
   checks merchant ownership and mode, returns a fresh browser credential with
   `Cache-Control: no-store`, and skips the idempotency response store.
-- **The charge is decided once, at create, and replayed from the row**
-  (`services/money/chargeRouting.ts`, `providerRoutingFor`): Oxy's own sale
-  (first-party and no seller account) → platform charge, no fee; own onboarded
-  account → destination charge `on_behalf_of` it with the fee schedule's fee;
-  own account still onboarding → 409, never a silent platform charge; no own
-  account and no seller → platform charge of the merchant's own sale, not the
-  gate; no own account with a seller → platform charge, and a live one takes
-  the gate. First-party is
-  `merchants.first_party`, mirrored from the credential's VERIFIED
-  `authority: 'first_party'` by `resolveMerchant` — never branding or tier.
-  It exempts only that own sale. A first-party marketplace (a seller account
-  on the merchant, Mercaria) is not an own sale.
-- **The live gate is `config.orbit.thirdPartyLivePayments`**
-  (`ORBIT_THIRD_PARTY_LIVE_PAYMENTS`, default false): `assertLiveMoneyAllowed`
-  sits at opening an account, a destination charge, a platform charge that
-  settles to a seller, a transfer (`createTransfer`) and a payout. Pass
-  `exemptFirstParty: false` for seller funds — a destination charge, a
-  marketplace platform charge, a transfer, a payout to a connected seller.
-  Those also need an onboarded Connect account. Do not add a live money path
-  that moves third-party funds without the gate. Test mode is never gated.
+- **Charge ownership is decided at create and stored on the payment.**
+  Verified first-party Oxy own sales with no seller are platform charges.
+  Third-party sales charge directly on the merchant's or named seller's
+  connected account. The provider must report active card payments and
+  confirm Stripe collects losses, fees and KYC. Third-party payments never
+  fall back to a platform charge. The direct application fee is 2% rounded
+  half up in base units. Provider operations and webhooks use the recorded
+  account and mode. Historical destination charges retain their stored
+  routing. New direct charges and Oxy own sales cannot fund seller transfers.
+- **The live gate is `config.orbit.thirdPartyLivePayments`.**
+  `ORBIT_THIRD_PARTY_LIVE_PAYMENTS` defaults to false. Third-party direct
+  charges and connected seller payouts take the gate even for a first-party
+  marketplace such as Mercaria. The test mode path uses the same account
+  readiness checks.
 - **The ledger is never invented.** `balance_transactions` hold the provider's
   own figures verbatim, keyed by the provider id (`ingestion_key`); a
   re-ingested transaction whose figures differ is a reconciliation mismatch,
@@ -56,7 +50,7 @@ could represent one — a design that adds one supersedes ADR 0015 first.
   transaction, reversed by a reorg; never payable. A quoted payment's entry
   carries its `faircoin_quote` (the fiat equivalent, ADR 0021 D7).
 - **`Peable-Account`** is accepted only on the routes in
-  `PEABLE_ACCOUNT_ROUTES` (`routes/money.ts`) and refused elsewhere by
+  `PEABLE_ACCOUNT_ROUTES` (`routes/money.ts`), including account sessions, and refused elsewhere by
   `refuseMisplacedPeableAccount`.
 - **Connect's cores are shared with Orbit.** `routes/connectedAccounts.ts` and
   `routes/transfers.ts` export `(req, res, merchant[, surface])` cores that the

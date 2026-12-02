@@ -50,6 +50,7 @@ import {
   payerMethodOf,
   expireSessionForMerchant,
   publishableKeyFor,
+  providerAccountForCheckout,
   sessionForPayer,
   setupClientSecretOf,
   updateSessionAsPayer,
@@ -339,6 +340,7 @@ export async function publicSessionDTO(
     discount,
     termsOfServiceUrl: brandingRow.termsOfServiceUrl,
     publishableKey: publishableKeyFor(session),
+    providerAccount: await providerAccountForCheckout(session, merchant, lines, intent),
     faircoin,
   });
 }

@@ -57,7 +57,8 @@ import { getDb, type Transaction } from '../../db/postgres';
 import { renderInvoice } from '../../lib/serializeBilling';
 import { cancelCardPaymentAtProvider } from '../cardCancellation';
 import { confirmCardIntent } from '../confirmIntent';
-import { createIntent } from '../createIntent';
+import { createIntent, IntentParameterError, RailUnavailableError } from '../createIntent';
+import { ChargeRoutingError, ThirdPartyLiveGateError } from '../money/chargeRouting';
 import { retireIfNoLongerOffered } from '../faircoin/keyBinding';
 import { FaircoinNetworkClosedError, FaircoinWalletMissingError } from '../faircoin/recipient';
 import { FaircoinCapacityError } from '../faircoin/addressPool';
@@ -277,6 +278,23 @@ async function createInvoiceIntent(
           : {}),
     });
   } catch (error) {
+    if (error instanceof ChargeRoutingError) {
+      throw new BillingEngineError(error.code, error.message, error.param, error.status);
+    }
+    if (error instanceof IntentParameterError) {
+      throw new BillingEngineError(error.code, error.message, error.param);
+    }
+    if (error instanceof ThirdPartyLiveGateError) {
+      throw new BillingEngineError(
+        'live_payments_gated',
+        error.message,
+        'payment_method_type',
+        403,
+      );
+    }
+    if (error instanceof RailUnavailableError) {
+      throw new BillingEngineError('rail_unavailable', error.message, 'payment_method_type', 503);
+    }
     // The owner's Peable wallet is not set up, or the network is not open (ADR
     // 0021 D5): FairCoin cannot pay this invoice yet; a card still can.
     if (error instanceof FaircoinWalletMissingError) {

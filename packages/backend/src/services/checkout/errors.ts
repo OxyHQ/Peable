@@ -8,7 +8,7 @@ import { sendError } from '../../lib/http';
  */
 export class CheckoutError extends Error {
   constructor(
-    readonly status: 400 | 404 | 409 | 502 | 503,
+    readonly status: 400 | 403 | 404 | 409 | 502 | 503,
     readonly code: ErrorCode,
     message: string,
     readonly param?: string,

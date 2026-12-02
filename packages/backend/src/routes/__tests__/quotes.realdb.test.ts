@@ -211,11 +211,11 @@ const stubRequireMerchant: RequestHandler = (req, _res, next) => {
   (req as OxyAuthRequest).serviceApp = {
     appId,
     appName: 'billing',
-    scopes: ['payments:read', 'payments:write'],
     credentialId: 'c',
     ownerAccountId: stubOwner,
     environment: 'development',
     tier: 'internal',
+    authority: 'first_party',
   };
   next();
 };
@@ -245,7 +245,7 @@ afterAll(() => {
 
 beforeEach(async () => {
   appId = `app_qt_${++counter}`;
-  merchant = await seedMerchant({ oxyAppId: appId, environment: 'development' });
+  merchant = await seedMerchant({ oxyAppId: appId, environment: 'development', firstParty: true });
   confirmPlan.length = 0;
   taxDown = false;
   // What earlier cases owed is sent (and forgotten) before this one starts.
