@@ -55,7 +55,7 @@ test('own factory uses canonical shared transport and snapshots the account it a
     createServiceClient(options) {
       received.push(options);
       const fetch = Object.assign(
-        async (_input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit) => {
+        async (_input: RequestInfo | URL, init?: RequestInit) => {
           expect(new Headers(init?.headers).has('authorization')).toBe(false);
           return Response.json({ id: options.actingFor?.accountId });
         },
