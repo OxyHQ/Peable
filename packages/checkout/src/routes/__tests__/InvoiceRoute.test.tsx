@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import type { PublicInvoice } from '@peable.to/shared-types';
 import { InvoiceRoute } from '../InvoiceRoute';
@@ -138,8 +138,10 @@ test('the page speaks the language its link names', async () => {
     renderRoute();
     expect(await screen.findByText('PDF をダウンロード')).toBeDefined();
     expect(screen.getByTestId('invoice-status').textContent).toBe('未払い');
-    expect(document.documentElement.lang).toBe('ja');
-    expect(document.documentElement.dir).toBe('ltr');
+    await waitFor(() => {
+      expect(document.documentElement.lang).toBe('ja');
+      expect(document.documentElement.dir).toBe('ltr');
+    });
   } finally {
     window.history.replaceState(null, '', '/');
   }
