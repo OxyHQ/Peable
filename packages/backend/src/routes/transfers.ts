@@ -45,6 +45,7 @@ import {
   TransferSourceUnresolvedError,
   TransfersUnavailableError,
 } from '../services/transfers/transferService';
+import { ThirdPartyLiveGateError } from '../services/money/chargeRouting';
 import { ProviderError } from '../services/providers/provider';
 import { listReversalsForTransfer } from '../db/transfers/transferReversalRepository';
 import type { MerchantRow } from '../db/merchants/merchantRepository';
@@ -442,6 +443,10 @@ export function createTransfersRouter(deps: { requireMerchant: RequestHandler })
         }
         if (error instanceof TransfersUnavailableError) {
           sendError(res, 503, 'api_error', error.message);
+          return;
+        }
+        if (error instanceof ThirdPartyLiveGateError) {
+          sendError(res, 403, 'permission_error', error.message, 'live_payments_gated');
           return;
         }
         if (error instanceof ProviderError) {

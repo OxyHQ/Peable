@@ -620,7 +620,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)("Orbit's money model (ADR 0015)", () =>
       expect(opened.json.livemode).toBe(true);
     });
 
-    test('an Oxy first-party merchant is never gated', async () => {
+    test('an Oxy first-party merchant opens its own account without the gate', async () => {
       as('app_live_oxy', 'production', true);
       await seedMerchant({
         oxyAppId: 'app_live_oxy',
@@ -629,6 +629,207 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)("Orbit's money model (ADR 0015)", () =>
       });
       const opened = await call('POST', '/v1/account', { country: 'ES', business_type: 'company' });
       expect(opened.status).toBe(201);
+    });
+
+    /** A seller of the merchant the credential is currently speaking for. */
+    async function openSeller(
+      merchantId: string,
+      externalRef: string,
+      payable: boolean,
+    ): Promise<string> {
+      const created = await call('POST', '/v1/connected_accounts', {
+        external_ref: externalRef,
+        country: 'ES',
+        business_type: 'individual',
+      });
+      expect(created.status).toBe(201);
+      const sellerId = String(created.json.id);
+      if (!payable) return sellerId;
+      const row = must(await findAccountByPublicId(gatewayDb(), merchantId, sellerId));
+      accountState.set(must(row.providerAccountId), {
+        chargesEnabled: true,
+        payoutsEnabled: true,
+        interval: 'manual',
+      });
+      const refreshed = await call('POST', `/v1/connected_accounts/${sellerId}/refresh`);
+      expect(refreshed.status).toBe(200);
+      return sellerId;
+    }
+
+    test('a live first-party own sale, with no seller, is a platform charge', async () => {
+      as('app_live_own_sale', 'production', true);
+      await seedMerchant({
+        oxyAppId: 'app_live_own_sale',
+        environment: 'production',
+        network: 'mainnet',
+      });
+      const created = await call('POST', '/v1/payment_intents', {
+        amount: '5000',
+        rail: 'card',
+        currency: 'EUR',
+      });
+      expect(created.status).toBe(201);
+      expect(created.json.livemode).toBe(true);
+      expect(created.json.transfer_data).toBeNull();
+      expect(created.json.on_behalf_of).toBeNull();
+      expect(created.json.application_fee_amount).toBeNull();
+    });
+
+    test('a live third-party charge with no seller is a platform charge', async () => {
+      as('app_live_third_own', 'production');
+      await seedMerchant({
+        oxyAppId: 'app_live_third_own',
+        environment: 'production',
+        network: 'mainnet',
+      });
+      calls.length = 0;
+      const created = await call('POST', '/v1/payment_intents', {
+        amount: '5000',
+        rail: 'card',
+        currency: 'EUR',
+      });
+      expect(created.status).toBe(201);
+      expect(created.json.livemode).toBe(true);
+      expect(created.json.transfer_data).toBeNull();
+      expect(calls.some((entry) => entry.name === 'live:createPayment')).toBe(true);
+    });
+
+    test('a live first-party marketplace cannot charge or route funds to a seller', async () => {
+      as('app_live_market', 'production', true);
+      const merchant = await seedMerchant({
+        oxyAppId: 'app_live_market',
+        environment: 'production',
+        network: 'mainnet',
+      });
+      const sellerId = await openSeller(merchant.id, 'store_live_market', false);
+      calls.length = 0;
+      const platform = await call('POST', '/v1/payment_intents', {
+        amount: '5000',
+        rail: 'card',
+        currency: 'EUR',
+      });
+      expect(platform.status).toBe(403);
+      expect(platform.json.error?.code).toBe('live_payments_gated');
+      const destination = await call('POST', '/v1/payment_intents', {
+        amount: '5000',
+        rail: 'card',
+        currency: 'EUR',
+        transfer_data: { destination: sellerId },
+        on_behalf_of: sellerId,
+      });
+      expect(destination.status).toBe(403);
+      expect(destination.json.error?.code).toBe('live_payments_gated');
+      expect(calls.some((entry) => entry.name.endsWith(':createPayment'))).toBe(false);
+    });
+
+    test('the same marketplace charges succeed in test mode', async () => {
+      as('app_test_market', 'development', true);
+      const merchant = await seedMerchant({ oxyAppId: 'app_test_market' });
+      const sellerId = await openSeller(merchant.id, 'store_test_market', false);
+      const platform = await call('POST', '/v1/payment_intents', {
+        amount: '5000',
+        rail: 'card',
+        currency: 'EUR',
+      });
+      expect(platform.status).toBe(201);
+      expect(platform.json.transfer_data).toBeNull();
+      expect(platform.json.application_fee_amount).toBeNull();
+      const destination = await call('POST', '/v1/payment_intents', {
+        amount: '5000',
+        rail: 'card',
+        currency: 'EUR',
+        application_fee_amount: '250',
+        transfer_data: { destination: sellerId },
+        on_behalf_of: sellerId,
+      });
+      expect(destination.status).toBe(201);
+      expect(destination.json.transfer_data).toEqual({ destination: sellerId, amount: null });
+      expect(destination.json.on_behalf_of).toBe(sellerId);
+    });
+
+    test('a live marketplace charge is allowed once the gate is open and a seller is onboarded', async () => {
+      as('app_live_ready', 'production', true);
+      const merchant = await seedMerchant({
+        oxyAppId: 'app_live_ready',
+        environment: 'production',
+        network: 'mainnet',
+      });
+      const sellerId = await openSeller(merchant.id, 'store_live_ready', true);
+      config.orbit.thirdPartyLivePayments = true;
+      try {
+        const platform = await call('POST', '/v1/payment_intents', {
+          amount: '5000',
+          rail: 'card',
+          currency: 'EUR',
+        });
+        expect(platform.status).toBe(201);
+        expect(platform.json.transfer_data).toBeNull();
+        const destination = await call('POST', '/v1/payment_intents', {
+          amount: '5000',
+          rail: 'card',
+          currency: 'EUR',
+          transfer_data: { destination: sellerId },
+        });
+        expect(destination.status).toBe(201);
+        expect(destination.json.transfer_data).toEqual({ destination: sellerId, amount: null });
+      } finally {
+        config.orbit.thirdPartyLivePayments = false;
+      }
+    });
+
+    test('a live marketplace charge stays closed when the gate is open but no seller is onboarded', async () => {
+      as('app_live_unready', 'production', true);
+      const merchant = await seedMerchant({
+        oxyAppId: 'app_live_unready',
+        environment: 'production',
+        network: 'mainnet',
+      });
+      await openSeller(merchant.id, 'store_live_unready', false);
+      config.orbit.thirdPartyLivePayments = true;
+      try {
+        const platform = await call('POST', '/v1/payment_intents', {
+          amount: '5000',
+          rail: 'card',
+          currency: 'EUR',
+        });
+        expect(platform.status).toBe(409);
+        expect(platform.json.error?.code).toBe('account_not_ready');
+      } finally {
+        config.orbit.thirdPartyLivePayments = false;
+      }
+    });
+
+    test('a live payout to a connected seller is gated for a first-party marketplace', async () => {
+      as('app_live_seller_payout', 'production', true);
+      const merchant = await seedMerchant({
+        oxyAppId: 'app_live_seller_payout',
+        environment: 'production',
+        network: 'mainnet',
+      });
+      const sellerId = await openSeller(merchant.id, 'store_live_payout', true);
+      const headers = { 'Peable-Account': sellerId };
+      const refused = await call(
+        'POST',
+        '/v1/payouts',
+        { amount: '100', currency: 'EUR' },
+        headers,
+      );
+      expect(refused.status).toBe(403);
+      expect(refused.json.error?.code).toBe('live_payments_gated');
+      expect(calls.some((entry) => entry.name.endsWith(':createPayout'))).toBe(false);
+      config.orbit.thirdPartyLivePayments = true;
+      try {
+        const allowed = await call(
+          'POST',
+          '/v1/payouts',
+          { amount: '100', currency: 'EUR' },
+          headers,
+        );
+        expect(allowed.status).toBe(201);
+        expect(allowed.json.object).toBe('payout');
+      } finally {
+        config.orbit.thirdPartyLivePayments = false;
+      }
     });
   });
 

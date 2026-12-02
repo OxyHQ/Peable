@@ -177,6 +177,7 @@ const { insertPaymentIntent } = await import('../../db/payments/paymentIntentRep
 const { gatewayDb, seedMerchant, useGatewayDatabase } = await import(
   '../../__tests__/helpers/gatewayTestDatabase'
 );
+const { config } = await import('../../config');
 const { POSTGRES_TESTS_ENABLED } = await import('../../db/testDatabase');
 
 type Merchant = Awaited<ReturnType<typeof seedMerchant>>;
@@ -188,6 +189,8 @@ let server: Server | undefined;
 let baseUrl = '';
 /** Which merchant the stubbed credential currently speaks for. */
 let actingApp = '';
+let actingEnvironment: 'development' | 'production' = 'development';
+let actingFirstParty = false;
 
 async function call(
   method: string,
@@ -248,15 +251,25 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('the settlement API', () => {
     // resolve the merchant through it, so switching it is how the
     // cross-merchant cases are written.
     const stubMerchantAuth: RequestHandler = (req, _res, next) => {
-      (req as OxyAuthRequest).serviceApp = {
-        appId: actingApp,
-        appName: 't',
-        scopes: ['payments:read', 'payments:write'],
-        credentialId: 'c',
-        ownerAccountId: 'acct_settlement',
-        environment: 'development',
-        tier: 'external',
-      };
+      (req as OxyAuthRequest).serviceApp = actingFirstParty
+        ? {
+            appId: actingApp,
+            appName: 't',
+            credentialId: 'c',
+            ownerAccountId: 'acct_settlement',
+            environment: actingEnvironment,
+            tier: 'internal',
+            authority: 'first_party',
+          }
+        : {
+            appId: actingApp,
+            appName: 't',
+            scopes: ['payments:read', 'payments:write'],
+            credentialId: 'c',
+            ownerAccountId: 'acct_settlement',
+            environment: actingEnvironment,
+            tier: 'external',
+          };
       next();
     };
 
@@ -276,6 +289,9 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('the settlement API', () => {
     getStatusThrows = null;
     createTransferThrows = null;
     actingApp = merchant.oxyAppId;
+    actingEnvironment = 'development';
+    actingFirstParty = false;
+    config.orbit.thirdPartyLivePayments = false;
   });
 
   afterAll(async () => {
@@ -503,13 +519,17 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('the settlement API', () => {
    * budget is a property of one payment, so two cases sharing a payment would
    * each be reading state the other left. Each one mints its own.
    */
-  async function settledCardIntent(publicId: string, amount: string): Promise<void> {
+  async function settledCardIntent(
+    publicId: string,
+    amount: string,
+    owner: Merchant = merchant,
+  ): Promise<void> {
     const { updateIntentState, linkProviderObject } = await import(
       '../../db/payments/paymentIntentRepository'
     );
     const intent = await insertPaymentIntent(gatewayDb(), {
       publicId,
-      merchantId: merchant.id,
+      merchantId: owner.id,
       rail: 'card',
       amount,
       currency: 'EUR',
@@ -657,6 +677,51 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('the settlement API', () => {
     expect(text).not.toContain('acct_fake');
     expect(text).not.toContain('tr_fake');
     expect(text).not.toContain(settledIntentId);
+  });
+
+  test('a first-party marketplace transfers in test mode and is refused live', async () => {
+    actingFirstParty = true;
+    const sellerId = await payableAccount('store_fp_test');
+    await settledCardIntent('pi_fp_test_transfer', '8000');
+    const testMode = await call('POST', '/v1/transfers', {
+      payment_intent: 'pi_fp_test_transfer',
+      connected_account: sellerId,
+      external_ref: 'order_fp_test',
+      amount: '3000',
+    });
+    expect(testMode.status).toBe(201);
+
+    const live = await seedMerchant({
+      oxyAppId: 'app_live_transfer_gate',
+      environment: 'production',
+      network: 'mainnet',
+    });
+    actingApp = live.oxyAppId;
+    actingEnvironment = 'production';
+    actingFirstParty = true;
+    const liveSeller = await payableAccount('store_fp_live');
+    await settledCardIntent('pi_fp_live_transfer', '8000', live);
+    providerCalls.length = 0;
+    const refused = await call('POST', '/v1/transfers', {
+      payment_intent: 'pi_fp_live_transfer',
+      connected_account: liveSeller,
+      external_ref: 'order_fp_live',
+      amount: '3000',
+    });
+    expect(refused.status).toBe(403);
+    const refusedError = refused.json.error as { code?: string } | undefined;
+    expect(refusedError?.code).toBe('live_payments_gated');
+    expect(providerCalls.filter((entry) => entry.fn === 'createTransfer')).toHaveLength(0);
+
+    config.orbit.thirdPartyLivePayments = true;
+    const allowed = await call('POST', '/v1/transfers', {
+      payment_intent: 'pi_fp_live_transfer',
+      connected_account: liveSeller,
+      external_ref: 'order_fp_live_open',
+      amount: '2000',
+    });
+    expect(allowed.status).toBe(201);
+    config.orbit.thirdPartyLivePayments = false;
   });
 
   /**

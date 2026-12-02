@@ -107,11 +107,12 @@ and stored on the intent: `transfer_destination_id`, `on_behalf_of_id`,
 
 | Merchant | Charge |
 |---|---|
-| Oxy first-party (`merchants.first_party`, mirrored from the credential's VERIFIED `authority: 'first_party'`, Oxy ADR 0049 — never branding or tier) | platform charge, no fee |
-| has an own account with `charges_enabled` | destination charge `on_behalf_of` it, `application_fee_amount` from its fee schedule |
+| Oxy's own sale (`merchants.first_party`, mirrored from the credential's VERIFIED `authority: 'first_party'`, Oxy ADR 0049 — never branding or tier — and no seller account) | platform charge, no fee. This is the only `firstParty` exemption (Mention Plus) |
+| first-party marketplace (has a seller account; Mercaria) or any marketplace with no own account | platform charge and separate transfers, but a LIVE one is refused unless the release gate is open and a seller is onboarded (transfers active, payouts enabled). Otherwise 403 `live_payments_gated`, or 409 `account_not_ready` when the gate is open and no seller is onboarded |
+| has an own account with `charges_enabled` | destination charge `on_behalf_of` it, `application_fee_amount` from its fee schedule. A LIVE one takes the gate with no `firstParty` exemption |
 | has an own account still onboarding | refused, 409 `account_not_ready` — never silently a platform charge |
-| no own account (a marketplace) | platform charge, separate transfers, as before |
-| names `transfer_data` / `on_behalf_of` / `application_fee_amount` | destination charge to its seller (`ca_…`, card half required) |
+| no own account and no seller | platform charge of the merchant's own sale, in test and in live mode. Not the release gate |
+| names `transfer_data` / `on_behalf_of` / `application_fee_amount` | destination charge to its seller (`ca_…`, card half required). A LIVE one takes the gate with no `firstParty` exemption |
 
 The provider create is replayed from the row (`providerRoutingFor`), so a resumed
 create sends the same charge under the same idempotency key, and a replayed
@@ -163,10 +164,17 @@ reorg that rewinds it posts the reversal; on-behalf payments are the seller's.
 card account (403 otherwise); refused with 400 on every other route.
 
 **The release gate in code.** `ORBIT_THIRD_PARTY_LIVE_PAYMENTS` (default `false`)
-must be `true` for a merchant that is not first-party to open a LIVE account, take
-a LIVE destination charge or instruct a LIVE payout (403 `live_payments_gated`).
-Test mode is never gated. Setting it is the operator's act of recording that the
-gate's three conditions above were met; nothing in the repository sets it.
+must be `true` to open a LIVE account, take a LIVE destination charge, take a
+LIVE platform charge that settles to a seller, instruct a LIVE transfer, or
+instruct a LIVE payout (403 `live_payments_gated`). `merchants.first_party`
+exempts only Oxy's own sale: a platform charge with Oxy as merchant of record
+and no seller account. It does not exempt a first-party marketplace. A live
+transfer and a live payout to a connected seller take the gate with no
+first-party exemption, and the seller's Connect account must be onboarded
+(transfers active and payouts enabled) or the charge is 409 `account_not_ready`.
+Test mode is never gated. Setting the flag is the operator's act of recording
+that the gate's three conditions above were met; nothing in the repository
+sets it.
 
 ## As built: the settlement of a refund and of a dispute
 

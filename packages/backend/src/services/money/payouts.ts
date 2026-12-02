@@ -171,13 +171,20 @@ export interface CreatePayoutInput {
  * same key finishes, never a second payout.
  *
  * @throws {PayoutNotManualError} on an automatic schedule.
- * @throws {ThirdPartyLiveGateError} live, for a non-Oxy merchant, behind the gate.
+ * @throws {ThirdPartyLiveGateError} live, behind the gate. A payout to a
+ *   connected seller does not take the first-party exemption; the merchant's
+ *   own account does (Oxy's own funds).
  */
 export async function createPayout(input: CreatePayoutInput): Promise<PayoutRow> {
   const { account } = input;
   const merchant = await findMerchantById(getDb(), account.merchantId);
   if (!merchant) throw new Error(`account ${account.publicId} names no merchant`);
-  assertLiveMoneyAllowed(merchant, 'a payout');
+  // A seller's balance is third-party funds. firstParty does not exempt it.
+  assertLiveMoneyAllowed(
+    merchant,
+    account.role === 'seller' ? 'a payout to a connected seller' : 'a payout',
+    account.role === 'seller' ? { exemptFirstParty: false } : {},
+  );
   if (account.settings?.payouts.schedule?.interval !== 'manual') throw new PayoutNotManualError();
   const provider = requireMirroringProvider(account.provider, account.livemode);
 

@@ -121,10 +121,13 @@ export interface AppConfig {
  *
  * `thirdPartyLivePayments` is the ADR's RELEASE GATE in code: until the legal
  * review, the merchant agreement and the negative-balance exposure are signed
- * off, a merchant that is NOT an Oxy first-party product cannot open a live
- * fiat account, take a live destination charge or instruct a live payout.
+ * off, a merchant cannot open a live fiat account, take a live destination
+ * charge, take a live platform charge that settles to a seller, instruct a
+ * live transfer, or instruct a live payout to a connected seller.
+ * `merchants.firstParty` exempts only Oxy's own sale (a platform charge with
+ * no seller, Mention Plus) — not a first-party marketplace such as Mercaria.
  * Test mode is always allowed. `ORBIT_THIRD_PARTY_LIVE_PAYMENTS=true` and
- * nothing else opens it.
+ * nothing else opens the gate.
  *
  * The default fee applies to a merchant with no `fee_schedules` row for the
  * payment's method and currency. It defaults to ZERO because Orbit's fee terms

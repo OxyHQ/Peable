@@ -14,17 +14,25 @@ could represent one — a design that adds one supersedes ADR 0015 first.
   row rather than serialize it as a seller. `/v1/merchants/me` is the
   registration and stays separate.
 - **The charge is decided once, at create, and replayed from the row**
-  (`services/money/chargeRouting.ts`, `providerRoutingFor`): first-party →
-  platform charge, no fee; own onboarded account → destination charge
-  `on_behalf_of` it with the fee schedule's fee; own account still onboarding →
-  409, never a silent platform charge; no own account → platform charge.
-  First-party is `merchants.first_party`, mirrored from the credential's
-  VERIFIED `authority: 'first_party'` by `resolveMerchant` — never branding or
-  tier.
+  (`services/money/chargeRouting.ts`, `providerRoutingFor`): Oxy's own sale
+  (first-party and no seller account) → platform charge, no fee; own onboarded
+  account → destination charge `on_behalf_of` it with the fee schedule's fee;
+  own account still onboarding → 409, never a silent platform charge; no own
+  account and no seller → platform charge of the merchant's own sale, not the
+  gate; no own account with a seller → platform charge, and a live one takes
+  the gate. First-party is
+  `merchants.first_party`, mirrored from the credential's VERIFIED
+  `authority: 'first_party'` by `resolveMerchant` — never branding or tier.
+  It exempts only that own sale. A first-party marketplace (a seller account
+  on the merchant, Mercaria) is not an own sale.
 - **The live gate is `config.orbit.thirdPartyLivePayments`**
   (`ORBIT_THIRD_PARTY_LIVE_PAYMENTS`, default false): `assertLiveMoneyAllowed`
-  sits at opening an account, a destination charge and a payout. Do not add a
-  live money path for a non-first-party merchant without it.
+  sits at opening an account, a destination charge, a platform charge that
+  settles to a seller, a transfer (`createTransfer`) and a payout. Pass
+  `exemptFirstParty: false` for seller funds — a destination charge, a
+  marketplace platform charge, a transfer, a payout to a connected seller.
+  Those also need an onboarded Connect account. Do not add a live money path
+  that moves third-party funds without the gate. Test mode is never gated.
 - **The ledger is never invented.** `balance_transactions` hold the provider's
   own figures verbatim, keyed by the provider id (`ingestion_key`); a
   re-ingested transaction whose figures differ is a reconciliation mismatch,
