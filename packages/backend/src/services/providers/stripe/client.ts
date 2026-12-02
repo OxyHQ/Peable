@@ -22,7 +22,7 @@
  */
 
 import Stripe from 'stripe';
-import { selectStripeApiVersion } from './apiVersion';
+import { selectStripeApiVersion, STRIPE_CORE_V2_API_VERSION } from './apiVersion';
 import { config } from '../../../config';
 import {
   IDENTITY_UNAVAILABLE_CODE,
@@ -35,7 +35,7 @@ import {
 } from '../provider';
 
 /**
- * The Stripe API release train this integration is written against.
+ * The Stripe API version for v1 requests and webhook fixtures.
  *
  * Carried over from Mercaria's pin so both sides of the port speak the same
  * shapes while the migration is in flight. Changing it means re-verifying every
@@ -652,8 +652,9 @@ export function createStripeConnectedAccountV2(
 ): Promise<unknown> {
   return call(mode, 'account', (stripe) =>
     stripe.rawRequest('POST', '/v2/core/accounts', body, {
+      apiVersion: STRIPE_CORE_V2_API_VERSION,
       idempotencyKey,
-    } as Stripe.RequestOptions),
+    }),
   );
 }
 

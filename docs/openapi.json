@@ -68664,7 +68664,13 @@
                 "type": "null"
               }
             ],
-            "description": "Orbit's fee on this card payment, taken from the destination account when the charge succeeds (ADR 0015 §3); `null` on a platform charge."
+            "description": "Peable's application fee on this card payment, charged when the payment succeeds. `null` means no fee amount was sent to the provider."
+          },
+          "application_fee_rate_bps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000,
+            "description": "Peable's fixed application fee rate in basis points for a direct card payment (ADR 0015). When present, a null fee amount means the fee rounded to zero."
           },
           "transfer_data": {
             "anyOf": [

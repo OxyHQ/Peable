@@ -11,7 +11,10 @@ import {
 import type { MerchantRow } from '../../db/merchants/merchantRepository';
 import type { PaymentIntentRow } from '../../db/payments/paymentIntentRepository';
 import { getDb } from '../../db/postgres';
-import { PEABLE_MERCHANT_TERMS_VERSION } from '@peable.to/contracts/vocabulary/connect';
+import {
+  PEABLE_APPLICATION_FEE_BPS,
+  PEABLE_MERCHANT_TERMS_VERSION,
+} from '@peable.to/contracts/vocabulary/connect';
 import { isAccountHoldingProvider } from '../providers/provider';
 import { selectStoredProvider } from '../providers/environmentGuard';
 
@@ -183,7 +186,7 @@ export async function decideChargeRouting(
   }
   await assertDirectChargeReady(account, param);
   const gross = BigInt(request.amount);
-  const fee = (gross * 200n + 5000n) / 10000n;
+  const fee = (gross * BigInt(PEABLE_APPLICATION_FEE_BPS) + 5000n) / 10000n;
   return { account, applicationFeeAmount: fee === 0n ? null : fee.toString() };
 }
 

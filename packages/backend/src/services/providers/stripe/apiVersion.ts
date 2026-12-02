@@ -2,6 +2,7 @@ import { assertLocalStripeTestEnvironment } from '../localTestBoundary';
 
 export const DEFAULT_STRIPE_API_VERSION = '2026-07-29.dahlia' as const;
 export const LOCAL_TEST_STRIPE_API_VERSION = '2026-09-30.endive' as const;
+export const STRIPE_CORE_V2_API_VERSION = '2026-11-18.endive' as const;
 export type ReviewedStripeApiVersion =
   | typeof DEFAULT_STRIPE_API_VERSION
   | typeof LOCAL_TEST_STRIPE_API_VERSION;

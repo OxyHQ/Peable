@@ -11,6 +11,7 @@ import {
 } from '@oxy.so/bloom/table';
 import { Text } from '@oxy.so/bloom/typography';
 import { formatAmountValue } from '../format/money';
+import { paymentApplicationFee } from './applicationFee';
 import { t } from '../i18n';
 import { AmountText, RowLink, Timestamp } from '../ui/data';
 import { PaymentStatusBadge } from '../ui/StatusBadge';
@@ -19,6 +20,7 @@ import { PaymentStatusBadge } from '../ui/StatusBadge';
 const COLUMNS = {
   amount: { flex: 2, minWidth: 120, align: 'end' },
   currency: { width: 64 },
+  fee: { flex: 2, minWidth: 150, align: 'end' },
   status: { flex: 2, minWidth: 130 },
   method: { flex: 1, minWidth: 90 },
   description: { flex: 3, minWidth: 200 },
@@ -42,10 +44,11 @@ export function PaymentsTable({
 }) {
   const router = useRouter();
   return (
-    <Table accessibilityLabel={t('payments.title')} minWidth={720} size="sm">
+    <Table accessibilityLabel={t('payments.title')} minWidth={870} size="sm">
       <TableHeader>
         <TableColumn {...COLUMNS.amount}>{t('payments.column.amount')}</TableColumn>
         <TableColumn {...COLUMNS.currency}>{''}</TableColumn>
+        <TableColumn {...COLUMNS.fee}>{t('payment.field.applicationFee')}</TableColumn>
         <TableColumn {...COLUMNS.status}>{t('payments.column.status')}</TableColumn>
         <TableColumn {...COLUMNS.method}>{t('payments.column.rail')}</TableColumn>
         <TableColumn {...COLUMNS.description}>{t('payments.column.description')}</TableColumn>
@@ -73,6 +76,7 @@ export function PaymentsTable({
                     {payment.currency.toUpperCase()}
                   </Text>
                 </TableCell>
+                <TableCell {...COLUMNS.fee}>{paymentApplicationFee(payment) ?? '—'}</TableCell>
                 <TableCell {...COLUMNS.status}>
                   <PaymentStatusBadge status={payment.status} />
                 </TableCell>

@@ -1009,7 +1009,15 @@ Use `notification_banner` and `account_management` on the account page, with
 `account_onboarding` when Stripe requires more information. The onboarding
 component collects currently due requirements and accepts the Stripe agreement
 with the account holder directly. Use `payments`, `payouts`, and `balances`
-for seller financial views. Refund and dispute actions go through the platform's
+for seller financial views. When you select `payments`, pass `listPayments`
+as a callback to your platform server. Authorize the signed-in user for the
+requested seller on every page, then call
+`peable.paymentIntents.list({ connected_account: seller.id, starting_after })`.
+Return `data` and `has_more`, projecting each payment onto the fields in
+`SellerPayment` so payer secrets and metadata stay on the server. The payment
+table and details show the stored `application_fee_amount` and, for direct
+card payments, `application_fee_rate_bps`. A `null` amount with a rate is a
+fee rounded to zero. Refund and dispute actions go through the platform's
 server. Pass Connect appearance options to match the platform's brand.
 
 Dispose the embedded UI on navigation and call its `logout()` when the seller

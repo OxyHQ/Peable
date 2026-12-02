@@ -3,6 +3,7 @@ import { View } from 'react-native';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { Account } from '@peable.to/shared-types';
 import {
+  PEABLE_APPLICATION_FEE_BPS,
   PEABLE_MERCHANT_TERMS_URLS,
   PEABLE_MERCHANT_TERMS_VERSION,
 } from '@peable.to/contracts/vocabulary/connect';
@@ -57,6 +58,7 @@ function MerchantTerms({
 }) {
   return (
     <View className="gap-2">
+      <Text>{t('account.terms.fee', { rate: String(PEABLE_APPLICATION_FEE_BPS / 100) })}</Text>
       <Checkbox
         checked={checked}
         onCheckedChange={(value) => onChange(value === true)}

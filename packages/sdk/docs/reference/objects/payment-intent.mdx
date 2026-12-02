@@ -43,7 +43,8 @@ Object type: `payment_intent`.
 | `faircoin` | [PaymentIntentFaircoin](/reference/objects/payment-intent-faircoin) \| null | The chain side. FairCoin rail only; `null` on a card payment. |
 | `merchant_id` | string | The merchant's public `merch_…`. |
 | `connected_account` | string \| [ConnectedAccount](/reference/objects/connected-account) \| null | The seller paid by this payment (`ca_…`), or the ConnectedAccount with `expand[]=connected_account`; `null` for a payment to the merchant itself. Expandable. |
-| `application_fee_amount` | string \| null | Orbit's fee on this card payment, taken from the destination account when the charge succeeds (ADR 0015 §3); `null` on a platform charge. Matches `^(0\|[1-9][0-9]*)$`. |
+| `application_fee_amount` | string \| null | Peable's application fee on this card payment, charged when the payment succeeds. `null` means no fee amount was sent to the provider. Matches `^(0\|[1-9][0-9]*)$`. |
+| `application_fee_rate_bps` | integer | Peable's fixed application fee rate in basis points for a direct card payment (ADR 0015). When present, a null fee amount means the fee rounded to zero. Between 0 and 10000. |
 | `transfer_data` | [PaymentIntentTransferData](/reference/objects/payment-intent-transfer-data) \| null |  |
 | `on_behalf_of` | string \| null | The account (`ca_…`) that is the merchant of record, or `null` (the platform). |
 | `client_secret` | string | The payer's capability over this intent (`submit_tx`, the payer's retrieve). |

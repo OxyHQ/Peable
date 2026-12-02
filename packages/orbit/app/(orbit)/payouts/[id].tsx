@@ -69,6 +69,7 @@ function Reconciliation({ scope, payout }: { scope: DashboardScope; payout: Payo
       ) : null}
       <BalanceTransactionsTable
         transactions={transactions}
+        showApplicationFees
         empty={
           <EmptyState variant="compact" title={t('payout.reconciliation.empty')} description="" />
         }

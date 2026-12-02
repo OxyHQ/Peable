@@ -136,6 +136,9 @@ export type TransferReversalStatus = (typeof TRANSFER_REVERSAL_STATUSES)[number]
  */
 export const PEABLE_MERCHANT_TERMS_VERSION = '2026-12-02';
 
+/** The application fee for a direct card charge (ADR 0015). */
+export const PEABLE_APPLICATION_FEE_BPS = 200;
+
 /** Where each agreement in {@link PEABLE_MERCHANT_TERMS_VERSION} is published. */
 export const PEABLE_MERCHANT_TERMS_URLS = {
   merchant_terms: 'https://oxy.so/transparency/legal/peable-terms/',

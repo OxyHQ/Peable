@@ -759,7 +759,9 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)("Orbit's money model (ADR 0015)", () =>
       );
       expect(correct.kind).toBe('applied');
       const listed = await call('GET', `/v1/payment_intents?connected_account=${owner.publicId}`);
-      expect((listed.json.data as Json[]).map((payment) => payment.id)).toEqual([intent.publicId]);
+      expect(listed.json.data).toMatchObject([
+        { id: intent.publicId, application_fee_amount: '100', application_fee_rate_bps: 200 },
+      ]);
     }
     expect(calls.filter((entry) => entry.name === 'test:createPayment')).toHaveLength(2);
   });

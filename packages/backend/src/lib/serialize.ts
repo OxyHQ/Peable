@@ -27,6 +27,7 @@ import {
   normalizeDisputeReason,
 } from '@peable.to/shared-types';
 import type { ContributionDetails } from '@peable.to/contracts/contributions';
+import { PEABLE_APPLICATION_FEE_BPS } from '@peable.to/contracts/vocabulary/connect';
 import { toUnix, toUnixOrNull } from './time';
 import type { MerchantRow } from '../db/merchants/merchantRepository';
 import { faircoinOutputsOf, type PaymentIntentRow } from '../db/payments/paymentIntentRepository';
@@ -154,8 +155,8 @@ export function toPaymentIntentDTO(row: PaymentIntentRow): PaymentIntent {
       row.connectedAccountPublicId ??
       (row.chargeAccountIsSeller ? row.chargeAccountPublicId : null) ??
       null,
-    // A destination charge (ADR 0015 §2): PUBLIC `ca_…`s, read with the row.
     application_fee_amount: row.applicationFeeAmount ?? null,
+    ...(row.chargeAccountId ? { application_fee_rate_bps: PEABLE_APPLICATION_FEE_BPS } : {}),
     transfer_data: row.transferDestinationPublicId
       ? { destination: row.transferDestinationPublicId, amount: row.transferAmount ?? null }
       : null,
@@ -191,7 +192,7 @@ function radarOutcomeType(row: ChargeRow): 'manual_review' | 'blocked' | null {
  * probing a merchant's rules learns nothing from the answer.
  */
 export function toPayerPaymentIntentDTO(row: PaymentIntentRow): PaymentIntent {
-  const dto = toPaymentIntentDTO(row);
+  const { application_fee_rate_bps: _sellerFeeRate, ...dto } = toPaymentIntentDTO(row);
   const error = dto.last_payment_error;
   return {
     ...dto,

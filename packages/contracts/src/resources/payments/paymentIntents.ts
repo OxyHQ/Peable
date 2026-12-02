@@ -333,7 +333,16 @@ export const paymentIntentSchema = defineObject(
       application_fee_amount: amount
         .nullable()
         .describe(
-          "Orbit's fee on this card payment, taken from the destination account when the charge succeeds (ADR 0015 §3); `null` on a platform charge.",
+          "Peable's application fee on this card payment, charged when the payment succeeds. `null` means no fee amount was sent to the provider.",
+        ),
+      application_fee_rate_bps: z
+        .number()
+        .int()
+        .nonnegative()
+        .max(10000)
+        .optional()
+        .describe(
+          "Peable's fixed application fee rate in basis points for a direct card payment (ADR 0015). When present, a null fee amount means the fee rounded to zero.",
         ),
       transfer_data: paymentIntentTransferDataSchema.nullable(),
       on_behalf_of: nullableString.describe(
