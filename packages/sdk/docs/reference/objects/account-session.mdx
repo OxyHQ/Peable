@@ -1,0 +1,43 @@
+---
+title: "AccountSession"
+description: "The account_session object: its attributes, expandable fields and an example."
+order: 1400
+generated: "by bun run generate:api-docs from docs/openapi.json; do not edit"
+---
+
+# AccountSession
+
+Object type: `account_session`.
+
+## Attributes
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `object` | `"account_session"` |  |
+| `livemode` | boolean | `true` in live mode, `false` in test mode. |
+| `account` | string | The `ca_…` the components act on. |
+| `client_secret` | string | Hand to the embedded components in the browser. Single use, never store it. |
+| `publishable_key` | string | The key the embedded components load with, in the account's mode. |
+| `components` | array of string | The components this session enables. |
+| `expires_at` | integer | When the session stops working (minutes, not days). |
+
+## Example
+
+```json
+{
+  "object": "account_session",
+  "livemode": false,
+  "account": "ca_0193b8f2c1a87d3e9f4a",
+  "client_secret": "accs_secret__Zk3s9v…",
+  "publishable_key": "pk_test_51Example",
+  "components": [
+    "account_onboarding",
+    "notification_banner"
+  ],
+  "expires_at": 1793752200
+}
+```
+
+## Returned by
+
+- [`POST /v1/account_sessions`](/reference/account#create-an-account-session) — Create an account session

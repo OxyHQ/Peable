@@ -503,15 +503,7 @@ describe('StripePaymentProvider', () => {
     expect(argsOf('retrieveStripeTransfer')).toEqual(['tr_2']);
   });
 
-  /**
-   * ADR 0008 D2-C and D2-D are ONE decision. `card_payments` is requested
-   * beside transfers because Stripe refuses the pair otherwise outside the US,
-   * AND because a recipient-only v2 account never emits `account.updated` —
-   * the only readiness trigger there is. This test exists so removing the
-   * "unnecessary" capability is a red build rather than a six-hour delay that a
-   * demo passes.
-   */
-  test('account creation requests card_payments alongside transfers', async () => {
+  test('seller accounts request direct payments with Stripe fees, losses and onboarding', async () => {
     const provider = new StripePaymentProvider({ mode: 'test' });
     await provider.createAccount({
       accountId: 'acc_gateway_1',
@@ -520,6 +512,8 @@ describe('StripePaymentProvider', () => {
       idempotencyKey: 'acct:acc_gateway_1',
       metadata: {},
       role: 'seller',
+      email: 'seller@example.test',
+      businessProfile: { name: 'Rosen', url: 'https://rosen.example' },
     });
 
     const [body] = argsOf('createStripeConnectedAccountV2') as [Record<string, unknown>];
@@ -527,14 +521,15 @@ describe('StripePaymentProvider', () => {
     expect(configuration.merchant?.capabilities).toMatchObject({
       card_payments: { requested: true },
     });
-    expect(configuration.recipient?.capabilities).toMatchObject({
-      stripe_balance: { stripe_transfers: { requested: true } },
+    expect(configuration.recipient).toBeUndefined();
+    expect(body.dashboard).toBe('none');
+    expect(body.contact_email).toBe('seller@example.test');
+    expect(body.display_name).toBe('Rosen');
+    expect(body.defaults).toMatchObject({
+      responsibilities: { losses_collector: 'stripe', fees_collector: 'stripe' },
+      profile: { doing_business_as: 'Rosen', business_url: 'https://rosen.example' },
     });
-    expect(body.dashboard).toBe('express');
-    expect((body.defaults as Record<string, unknown>).responsibilities).toMatchObject({
-      losses_collector: 'application',
-      fees_collector: 'application',
-    });
+    expect(body).not.toHaveProperty('tos_acceptance');
   });
 
   /**

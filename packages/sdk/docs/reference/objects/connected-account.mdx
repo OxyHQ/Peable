@@ -27,6 +27,7 @@ Object type: `connected_account`.
 | `transfers_capability` | string \| null | `null`: never requested — a different fact from the provider declining it. One of `active`, `pending`, `inactive`. |
 | `card_payments_capability` | string \| null | One of `active`, `pending`, `inactive`. |
 | `requirements` | [AccountRequirements](/reference/objects/account-requirements) |  |
+| `tos_acceptance` | [AccountTosAcceptance](/reference/objects/account-tos-acceptance) \| null | The seller's acceptance of the agreements its card account needs; `null` on a FairCoin-only seller. |
 | `last_synced_at` | integer \| null | Unix seconds. |
 | `created` | integer | Unix seconds. |
 | `updated_at` | integer | Unix seconds. |
@@ -65,6 +66,10 @@ Object type: `connected_account`.
   },
   "last_synced_at": 1793751060,
   "created": 1793750400,
+  "tos_acceptance": {
+    "date": 1793750990,
+    "terms_version": "2026-12-02"
+  },
   "updated_at": 1793751060
 }
 ```

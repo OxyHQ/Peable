@@ -15,6 +15,7 @@ import {
   checkoutSessions,
   connectedAccountLinks,
   connectedAccounts,
+  accountTermsAcceptances,
   events,
   merchantAvatarAudit,
   merchants,
@@ -60,6 +61,7 @@ const ALL_TABLES = [
   checkoutSessions,
   connectedAccountLinks,
   connectedAccounts,
+  accountTermsAcceptances,
   events,
   merchantAvatarAudit,
   merchants,
@@ -280,6 +282,14 @@ describe('id-column classification', () => {
           column: 'payment_intents.faircoin_recipient_account_id',
           reason:
             'the Oxy account whose Peable wallet the payment pays (ADR 0021 D5) — Oxy owns identity',
+        },
+        {
+          column: 'account_terms_acceptances.provider_account_id',
+          reason: 'the Stripe account named by the historical terms acceptance',
+        },
+        {
+          column: 'account_terms_acceptances.accepted_by_oxy_user_id',
+          reason: 'an Oxy user identifier recorded by Orbit when accepting the merchant terms',
         },
         {
           column: 'connected_accounts.provider_account_id',

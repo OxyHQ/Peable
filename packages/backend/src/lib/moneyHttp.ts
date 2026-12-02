@@ -11,6 +11,7 @@ import { ChargeRoutingError, ThirdPartyLiveGateError } from '../services/money/c
 import { LedgerUnavailableError } from '../services/money/ledger';
 import { PayoutNotCancelableError, PayoutNotManualError } from '../services/money/payouts';
 import { AccountsUnavailableError } from '../services/accounts/connectedAccountService';
+import { TermsAcceptanceRequiredError } from '../services/accounts/termsAcceptance';
 import { ProviderError } from '../services/providers/provider';
 import { sendError, sendProviderError } from './http';
 
@@ -22,6 +23,17 @@ export function sendMoneyRefusal(res: Response, error: unknown): boolean {
   }
   if (error instanceof ChargeRoutingError) {
     sendError(res, error.status, 'invalid_request_error', error.message, error.code, error.param);
+    return true;
+  }
+  if (error instanceof TermsAcceptanceRequiredError) {
+    sendError(
+      res,
+      409,
+      'invalid_request_error',
+      error.message,
+      'account_not_ready',
+      'tos_acceptance',
+    );
     return true;
   }
   if (error instanceof AccountMissingError) {

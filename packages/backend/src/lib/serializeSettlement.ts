@@ -73,10 +73,16 @@ export function toConnectedAccountDTO(row: ConnectedAccountRow): ConnectedAccoun
     transfers_capability: row.transfersCapability,
     card_payments_capability: row.cardPaymentsCapability,
     requirements: toRequirements(row),
+    tos_acceptance: toTosAcceptance(row),
     last_synced_at: toUnixOrNull(row.lastSyncedAt),
     created: toUnix(row.createdAt),
     updated_at: toUnix(row.updatedAt),
   };
+}
+
+function toTosAcceptance(row: ConnectedAccountRow) {
+  const acceptance = row.tosAcceptance;
+  return acceptance ? { date: acceptance.date, terms_version: acceptance.termsVersion } : null;
 }
 
 /** Stripe's requirements shape: identifiers, and the provider's one summary reason. */
@@ -125,6 +131,7 @@ export function toAccountDTO(row: CardConnectedAccountRow): Account {
       transfers: row.transfersCapability,
     },
     requirements: toRequirements(row),
+    tos_acceptance: toTosAcceptance(row),
     charges_enabled: row.chargesEnabled,
     payouts_enabled: row.payoutsEnabled,
     settings: row.settings ?? EMPTY_SETTINGS,

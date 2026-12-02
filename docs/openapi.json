@@ -295,7 +295,7 @@
           "Account"
         ],
         "summary": "Open or update the account",
-        "description": "The first call, with `country` and `business_type`, opens the account (201); every later one writes its settings to the provider and answers the account read back (200).",
+        "description": "The first call, with `country`, `business_type` and `tos_acceptance`, opens the account (201); every later one writes its settings to the provider and answers the account read back (200).",
         "security": [
           {
             "oxyServiceToken": []
@@ -351,6 +351,55 @@
                       "individual",
                       "company"
                     ]
+                  },
+                  "tos_acceptance": {
+                    "type": "object",
+                    "properties": {
+                      "accepted": {
+                        "type": "boolean",
+                        "const": true,
+                        "description": "The person actively ticked the unchecked box."
+                      },
+                      "date": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991,
+                        "description": "Unix seconds."
+                      },
+                      "ip": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "format": "ipv4",
+                            "pattern": "^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])$"
+                          },
+                          {
+                            "type": "string",
+                            "format": "ipv6",
+                            "pattern": "^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))$"
+                          }
+                        ],
+                        "description": "The person's IP address. Stored only as a keyed hash."
+                      },
+                      "user_agent": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 512,
+                        "description": "The person's browser user agent."
+                      },
+                      "terms_version": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64,
+                        "description": "The agreement set the person was shown. Must be the current `PEABLE_MERCHANT_TERMS_VERSION`."
+                      }
+                    },
+                    "required": [
+                      "accepted",
+                      "terms_version"
+                    ],
+                    "additionalProperties": false,
+                    "description": "Required to open the account; on an open account, records a newer acceptance (a new `terms_version`)."
                   },
                   "business_profile": {
                     "type": "object",
@@ -633,6 +682,125 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AccountLink"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error envelope; the HTTP status and `error.type` identify the failure.",
+            "headers": {
+              "Request-Id": {
+                "description": "Identifies this request to Peable support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Peable-Version": {
+                "description": "The date of the wire this answer is spelled in.",
+                "schema": {
+                  "type": "string",
+                  "example": "2026-11-03"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/account_sessions": {
+      "post": {
+        "operationId": "createAccountSession",
+        "tags": [
+          "Account"
+        ],
+        "summary": "Create an account session",
+        "description": "A session for the embedded components: onboarding, account management, notifications, and the account's payments, payouts and balances. With `Peable-Account: ca_…` a platform opens one for its seller, to render the seller's onboarding inside its own site. The account must have accepted the current terms (409 `account_not_ready` otherwise).",
+        "security": [
+          {
+            "oxyServiceToken": []
+          }
+        ],
+        "x-peable-scope": "payments:write",
+        "x-peable-sdk": "accountSessions.create",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Peable-Account",
+            "description": "A platform acting on one of its connected accounts (`ca_…`).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Peable-Version",
+            "description": "The wire date the caller was written against. Only `2026-11-03` exists.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "2026-11-03"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "components": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "account_onboarding",
+                        "account_management",
+                        "notification_banner",
+                        "payments",
+                        "payouts",
+                        "balances"
+                      ]
+                    },
+                    "description": "Enable only what the page renders. Defaults to every component. `payments`, `payouts` and `balances` are read-only: refunds and dispute responses go through the Peable API."
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "headers": {
+              "Request-Id": {
+                "description": "Identifies this request to Peable support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Peable-Version": {
+                "description": "The date of the wire this answer is spelled in.",
+                "schema": {
+                  "type": "string",
+                  "example": "2026-11-03"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountSession"
                 }
               }
             }
@@ -7349,6 +7517,87 @@
                       "company"
                     ],
                     "description": "The card half: with `country`."
+                  },
+                  "email": {
+                    "type": "string",
+                    "maxLength": 320,
+                    "format": "email",
+                    "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$",
+                    "description": "The card half: the seller's contact email, prefilled into onboarding (from their Oxy profile, for example) so they are not asked again."
+                  },
+                  "business_profile": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "url": {
+                        "type": "string",
+                        "maxLength": 2048,
+                        "format": "uri"
+                      },
+                      "product_description": {
+                        "type": "string",
+                        "maxLength": 1000
+                      },
+                      "mcc": {
+                        "type": "string",
+                        "pattern": "^[0-9]{4}$"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "description": "The card half: what onboarding is prefilled with. The seller can change it there."
+                  },
+                  "tos_acceptance": {
+                    "type": "object",
+                    "properties": {
+                      "accepted": {
+                        "type": "boolean",
+                        "const": true,
+                        "description": "The person actively ticked the unchecked box."
+                      },
+                      "date": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991,
+                        "description": "Unix seconds."
+                      },
+                      "ip": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "format": "ipv4",
+                            "pattern": "^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])$"
+                          },
+                          {
+                            "type": "string",
+                            "format": "ipv6",
+                            "pattern": "^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))$"
+                          }
+                        ],
+                        "description": "The person's IP address. Stored only as a keyed hash."
+                      },
+                      "user_agent": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 512,
+                        "description": "The person's browser user agent."
+                      },
+                      "terms_version": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64,
+                        "description": "The agreement set the person was shown. Must be the current `PEABLE_MERCHANT_TERMS_VERSION`."
+                      }
+                    },
+                    "required": [
+                      "accepted",
+                      "terms_version"
+                    ],
+                    "additionalProperties": false,
+                    "description": "The card half: the seller's own acceptance of the agreements, collected by the platform (the Peable SDK's onboarding component does it). Required with `country`."
                   },
                   "faircoin": {
                     "type": "object",
@@ -59754,6 +60003,16 @@
           "settings": {
             "$ref": "#/components/schemas/AccountSettings"
           },
+          "tos_acceptance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccountTosAcceptance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "last_synced_at": {
             "anyOf": [
               {
@@ -59838,6 +60097,10 @@
                 "primary_color": "#1f2937",
                 "secondary_color": null
               }
+            },
+            "tos_acceptance": {
+              "date": 1793750390,
+              "terms_version": "2026-12-02"
             },
             "last_synced_at": 1793750460,
             "created": 1793750400
@@ -60045,6 +60308,76 @@
         ],
         "additionalProperties": false
       },
+      "AccountSession": {
+        "type": "object",
+        "properties": {
+          "object": {
+            "type": "string",
+            "const": "account_session"
+          },
+          "livemode": {
+            "type": "boolean",
+            "description": "`true` in live mode, `false` in test mode."
+          },
+          "account": {
+            "type": "string",
+            "description": "The `ca_…` the components act on."
+          },
+          "client_secret": {
+            "type": "string",
+            "description": "Hand to the embedded components in the browser. Single use, never store it."
+          },
+          "publishable_key": {
+            "type": "string",
+            "description": "The key the embedded components load with, in the account's mode."
+          },
+          "components": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "account_onboarding",
+                "account_management",
+                "notification_banner",
+                "payments",
+                "payouts",
+                "balances"
+              ]
+            },
+            "description": "The components this session enables."
+          },
+          "expires_at": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "When the session stops working (minutes, not days)."
+          }
+        },
+        "required": [
+          "object",
+          "livemode",
+          "account",
+          "client_secret",
+          "publishable_key",
+          "components",
+          "expires_at"
+        ],
+        "additionalProperties": false,
+        "examples": [
+          {
+            "object": "account_session",
+            "livemode": false,
+            "account": "ca_0193b8f2c1a87d3e9f4a",
+            "client_secret": "accs_secret__Zk3s9v…",
+            "publishable_key": "pk_test_51Example",
+            "components": [
+              "account_onboarding",
+              "notification_banner"
+            ],
+            "expires_at": 1793752200
+          }
+        ]
+      },
       "AccountSettings": {
         "type": "object",
         "properties": {
@@ -60118,6 +60451,26 @@
           "payouts",
           "payments",
           "branding"
+        ],
+        "additionalProperties": false
+      },
+      "AccountTosAcceptance": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "When the person accepted."
+          },
+          "terms_version": {
+            "type": "string",
+            "description": "The version of the agreement set they were shown (`PEABLE_MERCHANT_TERMS_VERSION`)."
+          }
+        },
+        "required": [
+          "date",
+          "terms_version"
         ],
         "additionalProperties": false
       },
@@ -63874,6 +64227,17 @@
           "requirements": {
             "$ref": "#/components/schemas/AccountRequirements"
           },
+          "tos_acceptance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccountTosAcceptance"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The seller's acceptance of the agreements its card account needs; `null` on a FairCoin-only seller."
+          },
           "last_synced_at": {
             "anyOf": [
               {
@@ -63952,6 +64316,10 @@
             },
             "last_synced_at": 1793751060,
             "created": 1793750400,
+            "tos_acceptance": {
+              "date": 1793750990,
+              "terms_version": "2026-12-02"
+            },
             "updated_at": 1793751060
           }
         ]

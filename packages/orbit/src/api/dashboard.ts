@@ -1,3 +1,4 @@
+import type { AccountSession, CreateAccountSessionParams } from '@peable.to/contracts';
 import type {
   CreatePaymentMethodConfigurationParams,
   CreatePaymentMethodDomainParams,
@@ -518,6 +519,10 @@ export function createDashboardApi(transport: OrbitTransport) {
       /** Opens the account the first time (country + business type); updates it afterwards. */
       update: (scope: DashboardScope, body: UpdateAccountParams) =>
         transport.request<Account>('POST', dashboardPath(scope, '/account'), { body }),
+      createSession: (scope: DashboardScope, body: CreateAccountSessionParams) =>
+        transport.request<AccountSession>('POST', dashboardPath(scope, '/account_sessions'), {
+          body,
+        }),
       /** A single-use hosted onboarding link: open it at once, never store it. */
       createLink: (scope: DashboardScope, body: CreateAccountLinkParams) =>
         transport.request<AccountLink>('POST', dashboardPath(scope, '/account_links'), { body }),

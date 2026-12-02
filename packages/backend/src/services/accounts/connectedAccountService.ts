@@ -8,7 +8,8 @@
  * database constraint rather than a check — a check loses the race that
  * produces the second account.
  */
-import type { MerchantEnvironment } from '@peable.to/shared-types';
+import type { AccountBusinessProfile, MerchantEnvironment } from '@peable.to/shared-types';
+import type { TosAcceptanceParams } from '@peable.to/contracts';
 import type { NetworkType } from '@fairco.in/core';
 import {
   applyAccountSnapshot,
@@ -28,6 +29,8 @@ import { newId } from '../../lib/ids';
 import { toAccountDTO, toConnectedAccountDTO } from '../../lib/serializeSettlement';
 import type { DatabaseOrTransaction } from '../../db/postgres';
 import { recordEvent } from '../events';
+import { assertLiveMoneyAllowed } from '../money/chargeRouting';
+import { saveTermsEvidence, termsEvidence, type TermsEvidence } from './termsAcceptance';
 import { recordConnectedAccountEvent } from '../intentTransition';
 import { selectCardProvider, selectStoredProvider } from '../providers/environmentGuard';
 import {
@@ -179,6 +182,9 @@ export interface CardHalfRequest {
   /** ISO-3166-1 alpha-2. Upper-cased here; the CHECK insists on it. */
   readonly country: string;
   readonly businessType: 'individual' | 'company';
+  readonly email?: string;
+  readonly businessProfile?: Partial<AccountBusinessProfile>;
+  readonly acceptance?: TosAcceptanceParams;
 }
 
 /** The FairCoin half a platform asks for — no provider, no key yet (ADR 0012 D2). */
@@ -264,17 +270,23 @@ export async function ensureConnectedAccount(
     merchantId: input.merchantId,
     externalRef: input.externalRef,
   };
-  const inserted = card
-    ? await insertConnectedAccount(db, {
-        ...base,
-        provider: card.provider,
-        providerAccountId: card.snapshot.providerAccountId,
-        country: card.country,
-        ...(faircoin ? { faircoin } : {}),
-      })
-    : faircoin
-      ? await insertConnectedAccount(db, { ...base, faircoin })
-      : null;
+  const inserted = await db.transaction(async (tx) => {
+    if (!card) return faircoin ? insertConnectedAccount(tx, { ...base, faircoin }) : null;
+    const account = await insertConnectedAccount(tx, {
+      ...base,
+      provider: card.provider,
+      providerAccountId: card.snapshot.providerAccountId,
+      country: card.country,
+      ...(faircoin ? { faircoin } : {}),
+    });
+    if (!account || !hasCardHalf(account)) return account;
+    const snapshot = await applyAccountSnapshot(tx, account.id, toAccountSnapshot(card.snapshot));
+    return saveTermsEvidence(
+      tx,
+      snapshot && hasCardHalf(snapshot) ? snapshot : account,
+      card.evidence,
+    );
+  });
 
   if (!inserted) {
     // A concurrent call won the constraint. For the card half its account is
@@ -287,13 +299,7 @@ export async function ensureConnectedAccount(
     return { account: await completeHalves(winner, input), created: false };
   }
 
-  if (!card) return { account: inserted, created: true };
-  const withSnapshot = await applyAccountSnapshot(
-    db,
-    inserted.id,
-    toAccountSnapshot(card.snapshot),
-  );
-  return { account: withSnapshot ?? inserted, created: true };
+  return { account: inserted, created: true };
 }
 
 /** Open the provider account for a seller. Never writes a row. */
@@ -308,7 +314,13 @@ async function openCardHalf(
   provider: AccountHoldingProvider['id'];
   country: string;
   snapshot: ProviderAccountSnapshot;
+  evidence: TermsEvidence;
 }> {
+  assertLiveMoneyAllowed(
+    { livemode: input.environment === 'production', firstParty: false },
+    'a card account for a seller',
+  );
+  const evidence = termsEvidence(card.acceptance);
   const provider = requireDefaultAccountProvider(input.environment);
   const country = card.country.toUpperCase();
   // Derived from the merchant and their own seller id, never random: a retry
@@ -325,8 +337,10 @@ async function openCardHalf(
     // readable by everyone with dashboard access.
     metadata: { peable_merchant_id: input.merchantId },
     role: 'seller',
+    ...(card.email ? { email: card.email } : {}),
+    ...(card.businessProfile ? { businessProfile: card.businessProfile } : {}),
   });
-  return { provider: provider.id, country, snapshot };
+  return { provider: provider.id, country, snapshot, evidence };
 }
 
 /**
@@ -362,17 +376,23 @@ async function completeHalves(
   // seller converging is EXACTLY the pre-ADR-0012 path: returned unchanged.
   if (input.card && !hasCardHalf(account)) {
     const card = await openCardHalf(input, input.card);
-    const attached = await attachCardHalf(db, account.id, {
-      provider: card.provider,
-      providerAccountId: card.snapshot.providerAccountId,
-      country: card.country,
+    const attached = await db.transaction(async (tx) => {
+      const row = await attachCardHalf(tx, account.id, {
+        provider: card.provider,
+        providerAccountId: card.snapshot.providerAccountId,
+        country: card.country,
+      });
+      if (!row || !hasCardHalf(row)) return null;
+      const snapshot = await applyAccountSnapshot(tx, row.id, toAccountSnapshot(card.snapshot));
+      return saveTermsEvidence(
+        tx,
+        snapshot && hasCardHalf(snapshot) ? snapshot : row,
+        card.evidence,
+      );
     });
-    if (attached) {
-      account =
-        (await applyAccountSnapshot(db, attached.id, toAccountSnapshot(card.snapshot))) ?? attached;
-    } else {
-      account = await rereadAccount(account);
-    }
+    account = attached ?? (await rereadAccount(account));
+  } else if (input.card?.acceptance && hasCardHalf(account)) {
+    account = await saveTermsEvidence(db, account, termsEvidence(input.card.acceptance));
   }
   return account;
 }

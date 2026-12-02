@@ -126,3 +126,35 @@ export type TransferStatus = (typeof TRANSFER_STATUSES)[number];
 /** Where one reversal of a settlement stands. */
 export const TRANSFER_REVERSAL_STATUSES = ['pending', 'succeeded', 'failed'] as const;
 export type TransferReversalStatus = (typeof TRANSFER_REVERSAL_STATUSES)[number];
+
+/**
+ * The agreements a merchant or a marketplace seller accepts before Peable opens
+ * a card account for them (ADR 0015 §1). One version names the whole set: the
+ * Peable Merchant Terms, the Peable Privacy Notice and Stripe's Connected
+ * Account Agreement. Bump it whenever any of the three changes; an acceptance
+ * of an older version is refused, so the person is shown the current set.
+ */
+export const PEABLE_MERCHANT_TERMS_VERSION = '2026-12-02';
+
+/** Where each agreement in {@link PEABLE_MERCHANT_TERMS_VERSION} is published. */
+export const PEABLE_MERCHANT_TERMS_URLS = {
+  merchant_terms: 'https://oxy.so/transparency/legal/peable-terms/',
+  privacy_notice: 'https://oxy.so/transparency/legal/peable-privacy/',
+  stripe_connected_account_agreement: 'https://stripe.com/connect-account/legal/full',
+} as const;
+
+/**
+ * The embedded components an account session can enable: onboarding and KYC,
+ * account and bank management, the notification banner, and the account's own
+ * payments, payouts and balances. Rendered white-label inside Orbit or a
+ * platform's own dashboard; the person never visits the provider or Peable.
+ */
+export const ACCOUNT_SESSION_COMPONENTS = [
+  'account_onboarding',
+  'account_management',
+  'notification_banner',
+  'payments',
+  'payouts',
+  'balances',
+] as const;
+export type AccountSessionComponent = (typeof ACCOUNT_SESSION_COMPONENTS)[number];

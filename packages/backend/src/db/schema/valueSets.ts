@@ -813,3 +813,11 @@ export type CustomerEmailKind = (typeof CUSTOMER_EMAIL_KINDS)[number];
 
 export const CUSTOMER_EMAIL_STATUSES = ['pending', 'sent', 'failed', 'expired'] as const;
 export type CustomerEmailStatus = (typeof CUSTOMER_EMAIL_STATUSES)[number];
+
+/**
+ * Where an account holder's terms acceptance came from: Orbit's dashboard (the
+ * merchant's own account) or a platform's API call relaying its seller's
+ * acceptance (the Peable SDK's onboarding component, or the platform's own form).
+ */
+export const TERMS_ACCEPTANCE_SOURCES = ['dashboard', 'api'] as const;
+export type TermsAcceptanceSource = (typeof TERMS_ACCEPTANCE_SOURCES)[number];

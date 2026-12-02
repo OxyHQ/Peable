@@ -1,3 +1,4 @@
+import type { AccountSessionComponent } from '@peable.to/contracts/vocabulary/connect';
 /**
  * `PaymentProvider` — the seam every fiat rail plugs into (ADR 0001 D2).
  *
@@ -542,12 +543,28 @@ export interface CreateAccountRequest {
   readonly businessType: 'individual' | 'company';
   readonly idempotencyKey: string;
   readonly metadata: Readonly<Record<string, string>>;
-  /**
-   * A marketplace `seller` (express dashboard, as before) or the merchant's
-   * OWN account (ADR 0015 §1: no provider dashboard — Orbit is the only one
-   * the merchant sees).
-   */
   readonly role: 'seller' | 'merchant';
+  readonly email?: string;
+  readonly businessProfile?: Partial<AccountBusinessProfile>;
+}
+
+export interface AccountSessionRequest {
+  readonly providerAccountId: string;
+  readonly components: readonly AccountSessionComponent[];
+}
+
+export interface EmbeddedAccountProvider extends AccountHoldingProvider {
+  accountSession(request: AccountSessionRequest): Promise<{
+    clientSecret: string;
+    publishableKey: string;
+    expiresAt: Date;
+  }>;
+}
+
+export function isEmbeddedAccountProvider(
+  provider: AccountHoldingProvider,
+): provider is EmbeddedAccountProvider {
+  return typeof (provider as Partial<EmbeddedAccountProvider>).accountSession === 'function';
 }
 
 export interface AccountLinkRequest {

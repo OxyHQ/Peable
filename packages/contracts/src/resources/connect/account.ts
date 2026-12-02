@@ -7,6 +7,7 @@ import {
   ACCOUNT_BUSINESS_TYPES,
   ACCOUNT_CAPABILITY_STATUSES,
   ACCOUNT_LINK_TYPES,
+  ACCOUNT_SESSION_COMPONENTS,
   ACCOUNT_TYPES,
   PAYOUT_INTERVALS,
   PAYOUT_WEEKLY_ANCHORS,
@@ -129,6 +130,56 @@ export const accountSettingsSchema = defineComponent(
 );
 export type AccountSettings = z.output<typeof accountSettingsSchema>;
 
+/**
+ * The account holder's acceptance of the Peable Merchant Terms, the Peable
+ * Privacy Notice and Stripe's Connected Account Agreement, as Peable recorded
+ * it. `null` until it was given. The person's IP address and user agent are
+ * kept as evidence and never answered.
+ */
+export const accountTosAcceptanceSchema = defineComponent(
+  'AccountTosAcceptance',
+  z
+    .object({
+      date: unixSeconds.describe('When the person accepted.'),
+      terms_version: z
+        .string()
+        .describe(
+          'The version of the agreement set they were shown (`PEABLE_MERCHANT_TERMS_VERSION`).',
+        ),
+    })
+    .strict(),
+);
+export type AccountTosAcceptance = z.output<typeof accountTosAcceptanceSchema>;
+
+/**
+ * `tos_acceptance` on a request that opens a card account: the person ticked
+ * the (unticked by default) box accepting the Peable Merchant Terms, the Peable
+ * Privacy Notice and Stripe's Connected Account Agreement. A platform passes
+ * the IP address and user agent of the person's own browser; Orbit's dashboard
+ * takes them from its own request.
+ */
+export const tosAcceptanceParams = z
+  .object({
+    accepted: z.literal(true).describe('The person actively ticked the unchecked box.'),
+    date: unixSeconds
+      .optional()
+      .describe('When the person ticked the box. Required when a platform relays acceptance.'),
+    ip: z
+      .union([z.ipv4(), z.ipv6()])
+      .optional()
+      .describe("The person's IP address. Stored only as a keyed hash."),
+    user_agent: z.string().min(1).max(512).optional().describe("The person's browser user agent."),
+    terms_version: z
+      .string()
+      .min(1)
+      .max(64)
+      .describe(
+        'The agreement set the person was shown. Must be the current `PEABLE_MERCHANT_TERMS_VERSION`.',
+      ),
+  })
+  .strict();
+export type TosAcceptanceParams = z.input<typeof tosAcceptanceParams>;
+
 export const accountSchema = defineObject(
   'account',
   'Account',
@@ -156,6 +207,7 @@ export const accountSchema = defineObject(
         .boolean()
         .describe("Whether the provider will pay this account's balance out."),
       settings: accountSettingsSchema,
+      tos_acceptance: accountTosAcceptanceSchema.nullable().optional(),
       last_synced_at: unixSeconds
         .nullable()
         .describe('The last provider read; `null` before the first one completed.'),
@@ -202,6 +254,7 @@ export const accountSchema = defineObject(
           payments: { statement_descriptor: 'ROSEN CERAMICS' },
           branding: { primary_color: '#1f2937', secondary_color: null },
         },
+        tos_acceptance: { date: 1793750390, terms_version: '2026-12-02' },
         last_synced_at: 1793750460,
         created: 1793750400,
       },
@@ -240,10 +293,53 @@ export const accountLinkSchema = defineObject(
 );
 export type AccountLink = Expand<z.output<typeof accountLinkSchema>>;
 
+/**
+ * A short-lived session for the embedded account components (onboarding,
+ * account management, notification banner) — the merchant's own account in
+ * Orbit, or a seller's in the platform's own site through the Peable SDK.
+ * Create one each time the components load; never store or reuse it.
+ */
+export const accountSessionSchema = defineObject(
+  'account_session',
+  'AccountSession',
+  z
+    .object({
+      object: z.literal('account_session'),
+      livemode,
+      account: z.string().describe('The `ca_…` the components act on.'),
+      client_secret: z
+        .string()
+        .describe('Hand to the embedded components in the browser. Single use, never store it.'),
+      publishable_key: z
+        .string()
+        .describe("The key the embedded components load with, in the account's mode."),
+      components: z
+        .array(z.enum(ACCOUNT_SESSION_COMPONENTS))
+        .describe('The components this session enables.'),
+      expires_at: unixSeconds.describe('When the session stops working (minutes, not days).'),
+    })
+    .strict(),
+  {
+    examples: [
+      {
+        object: 'account_session',
+        livemode: false,
+        account: 'ca_0193b8f2c1a87d3e9f4a',
+        client_secret: 'accs_secret__Zk3s9v…',
+        publishable_key: 'pk_test_51Example',
+        components: ['account_onboarding', 'notification_banner'],
+        expires_at: 1793752200,
+      },
+    ],
+  },
+);
+export type AccountSession = Expand<z.output<typeof accountSessionSchema>>;
+
 declare module '../../common/objects' {
   interface ObjectMap {
     account: Account;
     account_link: AccountLink;
+    account_session: AccountSession;
   }
 }
 
@@ -266,6 +362,11 @@ export const updateAccountParams = z
   .object({
     country: z.string().length(2).optional(),
     business_type: z.enum(ACCOUNT_BUSINESS_TYPES).optional(),
+    tos_acceptance: tosAcceptanceParams
+      .optional()
+      .describe(
+        'Required to open the account; on an open account, records a newer acceptance (a new `terms_version`).',
+      ),
     business_profile: z
       .object({
         name: z.string().min(1).max(200).optional(),
@@ -341,6 +442,20 @@ export const createAccountLinkParams = z
   .strict();
 export type CreateAccountLinkParams = z.input<typeof createAccountLinkParams>;
 
+/** `POST /v1/account_sessions`: which embedded components the page renders. */
+export const createAccountSessionParams = z
+  .object({
+    components: z
+      .array(z.enum(ACCOUNT_SESSION_COMPONENTS))
+      .min(1)
+      .optional()
+      .describe(
+        'Enable only what the page renders. Defaults to every component. `payments`, `payouts` and `balances` are read-only: refunds and dispute responses go through the Peable API.',
+      ),
+  })
+  .strict();
+export type CreateAccountSessionParams = z.input<typeof createAccountSessionParams>;
+
 export const accountRoutes = [
   defineRoute({
     operationId: 'retrieveAccount',
@@ -364,7 +479,7 @@ export const accountRoutes = [
     tag: 'Account',
     summary: 'Open or update the account',
     description:
-      'The first call, with `country` and `business_type`, opens the account (201); every later one writes its settings to the provider and answers the account read back (200).',
+      'The first call, with `country`, `business_type` and `tos_acceptance`, opens the account (201); every later one writes its settings to the provider and answers the account read back (200).',
     auth: 'service',
     scope: 'payments:write',
     idempotent: true,
@@ -389,5 +504,21 @@ export const accountRoutes = [
     response: accountLinkSchema,
     status: 201,
     sdk: 'accountLinks.create',
+  }),
+  defineRoute({
+    operationId: 'createAccountSession',
+    method: 'post',
+    path: '/v1/account_sessions',
+    tag: 'Account',
+    summary: 'Create an account session',
+    description:
+      "A session for the embedded components: onboarding, account management, notifications, and the account's payments, payouts and balances. With `Peable-Account: ca_…` a platform opens one for its seller, to render the seller's onboarding inside its own site. The account must have accepted the current terms (409 `account_not_ready` otherwise).",
+    auth: 'service',
+    scope: 'payments:write',
+    peableAccount: true,
+    body: createAccountSessionParams,
+    response: accountSessionSchema,
+    status: 201,
+    sdk: 'accountSessions.create',
   }),
 ] as const;
