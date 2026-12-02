@@ -273,9 +273,12 @@ describe('StripePaymentProvider', () => {
     });
     await seller.getStatus('pi_direct');
     await seller.refund({
+      intentId: 'pi_direct',
+      refundId: 're_direct',
       providerObjectId: 'pi_direct',
       amount: { amount: '500', currency: 'EUR' },
       idempotencyKey: 'refund:direct',
+      metadata: {},
     });
     expect(calls.map((call) => [call.fn, call.mode])).toEqual([
       ['createStripePaymentIntent', { mode: 'test', account: 'acct_seller1' }],
