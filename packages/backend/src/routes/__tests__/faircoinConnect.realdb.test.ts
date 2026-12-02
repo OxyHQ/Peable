@@ -264,10 +264,15 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('FairCoin connected accounts over HTTP'
     expect(otherUser.status).toBe(409);
   });
 
-  test('refuses a body that opens no rail, half a card, or carries a key', async () => {
+  test('refuses missing rails, card details without a country, and a seller key', async () => {
     expect((await call('POST', '/v1/connected_accounts', { external_ref: 'x1' })).status).toBe(400);
     expect(
-      (await call('POST', '/v1/connected_accounts', { external_ref: 'x2', country: 'ES' })).status,
+      (
+        await call('POST', '/v1/connected_accounts', {
+          external_ref: 'x2',
+          business_type: 'company',
+        })
+      ).status,
     ).toBe(400);
     // The platform can NEVER supply the seller's key (ADR 0012 D3).
     const withKey = await call('POST', '/v1/connected_accounts', {

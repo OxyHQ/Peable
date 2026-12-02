@@ -695,7 +695,6 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)("Orbit's money model (ADR 0015)", () =>
       const result = await call('POST', '/v1/connected_accounts', {
         external_ref: externalRef,
         country: 'ES',
-        business_type: 'company',
         tos_acceptance: testAcceptance(),
       });
       expect(result.status).toBe(201);
