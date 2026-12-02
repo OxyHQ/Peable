@@ -31,9 +31,11 @@ import {
   type TransferReversalRow,
 } from '../../db/transfers/transferReversalRepository';
 import type { ConnectedAccountRow } from '../../db/accounts/connectedAccountRepository';
+import { findMerchantById } from '../../db/merchants/merchantRepository';
 import type { PaymentIntentRow } from '../../db/payments/paymentIntentRepository';
 import { getDb } from '../../db/postgres';
 import { newId } from '../../lib/ids';
+import { assertLiveMoneyAllowed } from '../money/chargeRouting';
 import { selectStoredProvider } from '../providers/environmentGuard';
 import {
   isSettlingProvider,
@@ -190,6 +192,13 @@ async function resolveSourceCharge(
  *
  * The lock is on the payment rather than on the transfer rows because the first
  * settlement of a payment has no transfer rows to lock.
+ *
+ * A live transfer moves a seller's funds out of the platform balance. It takes
+ * ADR 0015's release gate with no `firstParty` exemption — Mercaria is a
+ * first-party app and still collects for sellers — and the seller must already
+ * be payable. Test mode is never gated.
+ *
+ * @throws {ThirdPartyLiveGateError} live, behind the gate.
  */
 export async function createTransfer(input: CreateTransferInput): Promise<CreateTransferResult> {
   if (input.intent.status !== 'succeeded') {
@@ -248,9 +257,14 @@ export async function createTransfer(input: CreateTransferInput): Promise<Create
   const existing = await findTransferByExternalRef(db, input.merchantId, input.externalRef);
   if (existing && (existing.providerObjectId !== null || existing.status === 'failed')) {
     // Finished, one way or the other. History does not change because it was
-    // asked about again.
+    // asked about again. The gate is not applied to history: the money already
+    // moved, and a later closing of the gate must not make that unreadable.
     return { transfer: existing, created: false };
   }
+
+  const merchant = await findMerchantById(db, input.merchantId);
+  if (!merchant) throw new Error(`transfer for ${input.externalRef} names no merchant`);
+  assertLiveMoneyAllowed(merchant, 'a transfer', { exemptFirstParty: false });
 
   // The charge, resolved BEFORE the row is written. A payment the provider
   // cannot report a captured charge for is one no transfer should be recorded

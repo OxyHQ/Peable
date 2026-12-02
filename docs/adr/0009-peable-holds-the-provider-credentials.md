@@ -96,6 +96,17 @@ So this ADR records the SHAPE and names the decision as outstanding:
 changes the settlement account, the statement descriptor and the regulatory
 posture, and a cart that funds two sellers cannot carry two of them.
 
+**Amended by [ADR 0015](0015-orbit-funds-flow.md) (the live gate).** The
+marketplace row — a platform charge plus transfers — and a destination charge
+to a seller move third-party funds through the platform balance. In live mode
+those paths, and a live payout to a connected seller, are refused unless
+`ORBIT_THIRD_PARTY_LIVE_PAYMENTS` is on and the seller has an onboarded Connect
+account (`assertLiveMoneyAllowed`, 403 `live_payments_gated`).
+`merchants.first_party` exempts only Oxy's own sale (Mention Plus: a platform
+charge, Oxy merchant of record, no seller). It does not exempt a first-party
+marketplace such as Mercaria. Test mode is unchanged. The merchant-of-record
+decision in the table above stays open.
+
 ## Consequences
 
 - ADR 0001 D3's `provider_connections` design is withdrawn. Do not build it to

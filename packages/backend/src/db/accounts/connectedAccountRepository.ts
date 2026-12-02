@@ -356,6 +356,51 @@ export async function findMerchantAccount(
 }
 
 /**
+ * Whether this merchant collects for sellers.
+ *
+ * Any `role = 'seller'` row counts, card or FairCoin, ready or not. That is
+ * what separates a first-party marketplace (Mercaria) from Oxy's own sale
+ * (Mention Plus, no seller). The merchant's own account is not a seller.
+ */
+export async function merchantHasSeller(
+  db: DatabaseOrTransaction,
+  merchantId: string,
+): Promise<boolean> {
+  const [row] = await db
+    .select({ id: connectedAccounts.id })
+    .from(connectedAccounts)
+    .where(and(eq(connectedAccounts.merchantId, merchantId), IS_SELLER))
+    .limit(1);
+  return row !== undefined;
+}
+
+/**
+ * A seller that can receive a card settlement: a card half, transfers
+ * active, payouts enabled. The onboarded Connect account a live marketplace
+ * charge is allowed to settle to (ADR 0015).
+ */
+export async function findPayableSeller(
+  db: DatabaseOrTransaction,
+  merchantId: string,
+): Promise<CardConnectedAccountRow | null> {
+  const [row] = await db
+    .select(ACCOUNT_COLUMNS)
+    .from(connectedAccounts)
+    .where(
+      and(
+        eq(connectedAccounts.merchantId, merchantId),
+        IS_SELLER,
+        isNotNull(connectedAccounts.providerAccountId),
+        eq(connectedAccounts.payoutsEnabled, true),
+        eq(connectedAccounts.transfersCapability, 'active'),
+      ),
+    )
+    .limit(1);
+  const account = row ? toRow(row) : null;
+  return account && hasCardHalf(account) ? account : null;
+}
+
+/**
  * Record the merchant's own account, just opened at the provider.
  *
  * @returns the row, or `null` when the merchant already has one — a concurrent

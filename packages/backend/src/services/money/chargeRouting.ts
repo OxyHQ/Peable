@@ -3,7 +3,7 @@
  *
  * | Merchant | Charge | Merchant of record | Fee |
  * |---|---|---|---|
- * | Oxy first-party | platform charge | Oxy (the platform) | none |
+ * | Oxy's own sale (first-party, no seller) | platform charge | Oxy (the platform) | none |
  * | has its own onboarded account | destination charge, `on_behalf_of` its account | the merchant | its fee schedule |
  * | a marketplace with no own account | platform charge, separate transfers to sellers | the platform (ADR 0009, open) | none |
  * | a platform naming `transfer_data` / `on_behalf_of` | destination charge to that seller | the seller when `on_behalf_of` | `application_fee_amount` it names |
@@ -13,9 +13,13 @@
  *
  * ## The release gate
  *
- * A live destination charge for a merchant that is NOT one of Oxy's own
- * products is refused unless `ORBIT_THIRD_PARTY_LIVE_PAYMENTS=true` — ADR 0015's
- * legal gate in code. Test mode is never gated.
+ * `firstParty` exempts only Oxy's own sale: a platform charge with Oxy as
+ * merchant of record and no seller (Mention Plus). It does not exempt a
+ * first-party marketplace (Mercaria) moving seller funds. A live destination
+ * charge, a live platform charge that will settle to a seller, a live
+ * transfer and a live payout to a connected seller are refused unless
+ * `ORBIT_THIRD_PARTY_LIVE_PAYMENTS=true` — ADR 0015's legal gate in code —
+ * and the seller has an onboarded Connect account. Test mode is never gated.
  */
 import type { CurrencyCode } from '@peable.to/shared-types';
 import { config } from '../../config';
@@ -23,7 +27,9 @@ import {
   findAccountByPublicId,
   findAccountForOnboarding,
   findMerchantAccount,
+  findPayableSeller,
   hasCardHalf,
+  merchantHasSeller,
   type CardConnectedAccountRow,
 } from '../../db/accounts/connectedAccountRepository';
 import { findFeeSchedule } from '../../db/money/feeScheduleRepository';
@@ -36,7 +42,7 @@ import { getDb } from '../../db/postgres';
 export class ThirdPartyLiveGateError extends Error {
   constructor(what: string) {
     super(
-      `${what} for a merchant that is not an Oxy product is not enabled in live mode on this deployment (ADR 0015 release gate); test mode is available`,
+      `${what} is not enabled in live mode on this deployment (ADR 0015 release gate); test mode is available`,
     );
     this.name = 'ThirdPartyLiveGateError';
   }
@@ -58,17 +64,70 @@ export class ChargeRoutingError extends Error {
   }
 }
 
-/** Whether live money movement on the new model is open for this merchant. */
-export function liveMoneyAllowed(merchant: Pick<MerchantRow, 'livemode' | 'firstParty'>): boolean {
-  return !merchant.livemode || merchant.firstParty || config.orbit.thirdPartyLivePayments;
+/**
+ * How `firstParty` counts for one check.
+ *
+ * The default exempts a first-party merchant. That exemption is Oxy's own
+ * sale only (its own account, Terminal, a platform charge with no seller).
+ * Pass `exemptFirstParty: false` for money that belongs to a marketplace
+ * seller: a destination charge, a platform charge that will be transferred
+ * on, a transfer, a payout to a connected seller. Mercaria is first-party
+ * and is not exempt from those.
+ */
+export interface LiveMoneyAllowance {
+  readonly exemptFirstParty?: boolean;
 }
 
-/** @throws {ThirdPartyLiveGateError} */
+/** Whether live money movement on the new model is open for this merchant. */
+export function liveMoneyAllowed(
+  merchant: Pick<MerchantRow, 'livemode' | 'firstParty'>,
+  options: LiveMoneyAllowance = {},
+): boolean {
+  if (!merchant.livemode) return true;
+  if ((options.exemptFirstParty ?? true) && merchant.firstParty) return true;
+  return config.orbit.thirdPartyLivePayments;
+}
+
+/**
+ * @param options.exemptFirstParty `false` for seller funds. The default
+ *   keeps the own-sale exemption.
+ * @throws {ThirdPartyLiveGateError}
+ */
 export function assertLiveMoneyAllowed(
   merchant: Pick<MerchantRow, 'livemode' | 'firstParty'>,
   what: string,
+  options: LiveMoneyAllowance = {},
 ): void {
-  if (!liveMoneyAllowed(merchant)) throw new ThirdPartyLiveGateError(what);
+  if (!liveMoneyAllowed(merchant, options)) throw new ThirdPartyLiveGateError(what);
+}
+
+/** Seller funds and every destination charge: `firstParty` is not an exemption. */
+const NO_FIRST_PARTY_EXEMPTION: LiveMoneyAllowance = { exemptFirstParty: false };
+
+/**
+ * A live platform charge that will settle to sellers. Test mode is not gated.
+ * With the release gate open, a merchant that already has sellers still needs
+ * one onboarded Connect account to settle to.
+ *
+ * @throws {ThirdPartyLiveGateError} the release gate is closed.
+ * @throws {ChargeRoutingError} the gate is open and no seller is onboarded.
+ */
+async function assertMarketplacePlatformCharge(
+  merchant: MerchantRow,
+  sellsForSellers: boolean,
+): Promise<void> {
+  if (!merchant.livemode) return;
+  assertLiveMoneyAllowed(merchant, 'a platform charge', NO_FIRST_PARTY_EXEMPTION);
+  if (!sellsForSellers) return;
+  const seller = await findPayableSeller(getDb(), merchant.id);
+  if (seller) return;
+  throw new ChargeRoutingError(
+    'a live platform charge that settles to a seller needs an onboarded connected account ' +
+      '(transfers active and payouts enabled)',
+    'rail',
+    409,
+    'account_not_ready',
+  );
 }
 
 /**
@@ -142,8 +201,9 @@ function assertWithin(amount: string, of: string, param: string): void {
  * Decide the charge for a new card payment.
  *
  * @throws {ChargeRoutingError} for a parameter that names nothing this merchant
- *   holds, or an account that cannot take the charge yet.
- * @throws {ThirdPartyLiveGateError} for a live destination charge behind the gate.
+ *   holds, an account that cannot take the charge yet, or a live marketplace
+ *   charge with no onboarded seller.
+ * @throws {ThirdPartyLiveGateError} for live seller funds behind the gate.
  */
 export async function decideChargeRouting(
   merchant: MerchantRow,
@@ -191,7 +251,8 @@ export async function decideChargeRouting(
     if (request.transferData.amount !== undefined) {
       assertWithin(request.transferData.amount, request.amount, 'transfer_data[amount]');
     }
-    assertLiveMoneyAllowed(merchant, 'a destination charge');
+    // A named seller is third-party funds. firstParty does not exempt it.
+    assertLiveMoneyAllowed(merchant, 'a destination charge', NO_FIRST_PARTY_EXEMPTION);
     return {
       transferDestinationId: destination.id,
       transferAmount: request.transferData.amount ?? null,
@@ -200,13 +261,21 @@ export async function decideChargeRouting(
     };
   }
 
-  // Oxy's own products: a platform charge with Oxy as merchant of record.
-  if (merchant.firstParty) return null;
+  // A seller on the books means this merchant collects for someone else.
+  // Mention Plus has none; Mercaria does. The own-sale exemption is the
+  // first, and only the first.
+  const sellsForSellers = await merchantHasSeller(getDb(), merchant.id);
+  if (merchant.firstParty && !sellsForSellers) return null;
 
   const own = await findMerchantAccount(getDb(), merchant.id);
   // A marketplace (or a merchant not yet on the account model): the platform
-  // charge it always was — ADR 0009's open merchant-of-record decision.
-  if (!own) return null;
+  // charge it always was — ADR 0009's open merchant-of-record decision. In
+  // live mode that charge lands seller or third-party funds on the platform
+  // balance, so it takes the gate with no first-party exemption.
+  if (!own) {
+    await assertMarketplacePlatformCharge(merchant, sellsForSellers);
+    return null;
+  }
   if (!hasCardHalf(own) || !own.chargesEnabled) {
     // Falling back to a platform charge would make the platform the merchant of
     // record for a merchant that chose to be its own (ADR 0015) — refused.
@@ -217,7 +286,7 @@ export async function decideChargeRouting(
       'account_not_ready',
     );
   }
-  assertLiveMoneyAllowed(merchant, 'a destination charge');
+  assertLiveMoneyAllowed(merchant, 'a destination charge', NO_FIRST_PARTY_EXEMPTION);
   const fee = await computeApplicationFee(getDb(), merchant.id, request.currency, request.amount);
   return {
     transferDestinationId: own.id,
