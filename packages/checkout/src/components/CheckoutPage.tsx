@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { PEABLE_MERCHANT_TERMS_URLS } from '@peable.to/contracts/vocabulary/connect';
 import type { CheckoutSessionPublic } from '@peable.to/shared-types';
 import { type Translate, useI18n } from '../i18n';
 import { type FieldError, fieldErrorOf } from '../lib/apiError';
@@ -430,7 +431,23 @@ export function CheckoutPage({
           </div>
         </div>
       )}
-      <footer className="checkout-footer">{t('poweredBy')}</footer>
+      <footer className="checkout-footer">
+        <span>{t('poweredBy')}</span>
+        <a
+          href={PEABLE_MERCHANT_TERMS_URLS.merchant_terms}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {t('terms')}
+        </a>
+        <a
+          href={PEABLE_MERCHANT_TERMS_URLS.privacy_notice}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {t('privacy')}
+        </a>
+      </footer>
     </div>
   );
 }

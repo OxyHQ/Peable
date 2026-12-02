@@ -29,6 +29,7 @@ import { t } from '@/i18n';
 import { useDashboardPermissions } from '@/scope/useDashboardPermissions';
 import { FormField } from '@/ui/FormField';
 import { OrbitScreen, Section } from '@/ui/OrbitScreen';
+import { RefundTermsLink } from '@/ui/RefundTermsLink';
 import { PermissionNotice, PageSkeleton } from '@/ui/states';
 
 type Pending = { key: string; body: CreateContribution };
@@ -315,6 +316,7 @@ function ContributionsWorkspace({ scope }: { scope: ContributionScope }) {
 
       {selected ? (
         <Section title={t('contributions.payments')} description={t('contributions.refundHelp')}>
+          <RefundTermsLink />
           {!collections.data.length ? (
             <Text variant="body-2-regular" className="text-muted-foreground">
               {t('contributions.empty')}

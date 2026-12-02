@@ -8,6 +8,7 @@ import { useReviewPages } from '@/radar/useRadar';
 import { useDashboardPermissions } from '@/scope/useDashboardPermissions';
 import { Choice } from '@/ui/Choice';
 import { ErrorNotice, ListFooter, SetupPayments, OrbitScreen } from '@/ui/OrbitScreen';
+import { RefundTermsLink } from '@/ui/RefundTermsLink';
 import { PageSkeleton, PermissionNotice } from '@/ui/states';
 
 type QueueFilter = 'open' | 'closed';
@@ -57,14 +58,17 @@ export default function ReviewsScreen() {
       title={t('reviews.title')}
       description={t('reviews.description')}
       filters={
-        <View className="w-56">
-          <Choice
-            size="sm"
-            label={t('reviews.filter')}
-            value={filter}
-            options={options()}
-            onChange={(next) => setFilter(next === 'closed' ? 'closed' : 'open')}
-          />
+        <View className="gap-2">
+          <RefundTermsLink />
+          <View className="w-56">
+            <Choice
+              size="sm"
+              label={t('reviews.filter')}
+              value={filter}
+              options={options()}
+              onChange={(next) => setFilter(next === 'closed' ? 'closed' : 'open')}
+            />
+          </View>
         </View>
       }
     >

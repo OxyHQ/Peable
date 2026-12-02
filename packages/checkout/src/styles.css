@@ -208,9 +208,17 @@ input[readonly] {
 }
 
 .checkout-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space) calc(var(--space) * 3);
   color: var(--text-muted);
   font-size: 12px;
   text-align: center;
+}
+
+.checkout-footer a {
+  color: inherit;
 }
 
 /* ── Order summary ─────────────────────────────────────────────────────── */

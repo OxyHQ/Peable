@@ -188,6 +188,8 @@ await peable.reviews.refuse('prv_…', { reason: 'fraudulent' });
   refunded — by any succeeded refund, partial ones included, as on Stripe
   (`refunded`) — or disputed (`disputed`).
 
+See the [Peable refunds and buyer protection terms](https://oxy.so/transparency/legal/terms/#section-25-heading-5).
+
 `PaymentIntent.review` and `Charge.review` name the payment's review. The
 events are `review.opened` and `review.closed`, each carrying the Review.
 
