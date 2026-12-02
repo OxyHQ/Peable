@@ -22,7 +22,7 @@
  */
 
 import Stripe from 'stripe';
-import { selectStripeApiVersion } from './apiVersion';
+import { selectStripeApiVersion, STRIPE_CORE_V2_API_VERSION } from './apiVersion';
 import { config } from '../../../config';
 import {
   IDENTITY_UNAVAILABLE_CODE,
@@ -652,8 +652,9 @@ export function createStripeConnectedAccountV2(
 ): Promise<unknown> {
   return call(mode, 'account', (stripe) =>
     stripe.rawRequest('POST', '/v2/core/accounts', body, {
+      apiVersion: STRIPE_CORE_V2_API_VERSION,
       idempotencyKey,
-    } as Stripe.RequestOptions),
+    }),
   );
 }
 
