@@ -40,6 +40,18 @@ Opens the account for one seller (201), or answers the one this `external_ref` a
 | `external_ref` **required** | string | Your own id for the seller. Opening the same `external_ref` again answers that account (200). 1–255 characters. |
 | `country` | string | The card half: ISO 3166-1 alpha-2 (case-insensitive). With `business_type`. Exactly 2 characters. |
 | `business_type` | string | The card half: with `country`. One of `individual`, `company`. |
+| `email` | string (email) | The card half: the seller's contact email, prefilled into onboarding (from their Oxy profile, for example) so they are not asked again. At most 320 characters. |
+| `business_profile` | object | The card half: what onboarding is prefilled with. The seller can change it there. |
+| `business_profile[name]` | string | 1–200 characters. |
+| `business_profile[url]` | string (uri) | At most 2048 characters. |
+| `business_profile[product_description]` | string | At most 1000 characters. |
+| `business_profile[mcc]` | string | Matches `^[0-9]{4}$`. |
+| `tos_acceptance` | object | The card half: the seller's own acceptance of the agreements, collected by the platform (the Peable SDK's onboarding component does it). Required with `country`. |
+| `tos_acceptance[accepted]` **required** | `true` | The person actively ticked the unchecked box. |
+| `tos_acceptance[date]` | integer | Unix seconds. |
+| `tos_acceptance[ip]` | string (ipv4) \| string (ipv6) | The person's IP address. Stored only as a keyed hash. |
+| `tos_acceptance[user_agent]` | string | The person's browser user agent. 1–512 characters. |
+| `tos_acceptance[terms_version]` **required** | string | The agreement set the person was shown. Must be the current `PEABLE_MERCHANT_TERMS_VERSION`. 1–64 characters. |
 | `faircoin` | object | The FairCoin half (ADR 0012 D2): the chain the seller is paid on, and who they are. |
 | `faircoin[network]` **required** | string | One of `mainnet`, `testnet`. |
 | `faircoin[oxy_user_id]` **required** | string | The seller's Oxy account id — the only one that may confirm, and whose Peable wallet receives. 1–128 characters. |
@@ -80,6 +92,10 @@ Returns [ConnectedAccount](/reference/objects/connected-account).
   },
   "last_synced_at": 1793751060,
   "created": 1793750400,
+  "tos_acceptance": {
+    "date": 1793750990,
+    "terms_version": "2026-12-02"
+  },
   "updated_at": 1793751060
 }
 ```
@@ -157,6 +173,10 @@ A list (`object: "list"`) whose `data` holds [ConnectedAccount](/reference/objec
       },
       "last_synced_at": 1793751060,
       "created": 1793750400,
+      "tos_acceptance": {
+        "date": 1793750990,
+        "terms_version": "2026-12-02"
+      },
       "updated_at": 1793751060
     }
   ],
@@ -219,6 +239,10 @@ Returns [ConnectedAccount](/reference/objects/connected-account).
   },
   "last_synced_at": 1793751060,
   "created": 1793750400,
+  "tos_acceptance": {
+    "date": 1793750990,
+    "terms_version": "2026-12-02"
+  },
   "updated_at": 1793751060
 }
 ```
@@ -324,6 +348,10 @@ Returns [ConnectedAccount](/reference/objects/connected-account).
   },
   "last_synced_at": 1793751060,
   "created": 1793750400,
+  "tos_acceptance": {
+    "date": 1793750990,
+    "terms_version": "2026-12-02"
+  },
   "updated_at": 1793751060
 }
 ```
@@ -384,6 +412,10 @@ Returns [ConnectedAccount](/reference/objects/connected-account).
   },
   "last_synced_at": 1793751060,
   "created": 1793750400,
+  "tos_acceptance": {
+    "date": 1793750990,
+    "terms_version": "2026-12-02"
+  },
   "updated_at": 1793751060
 }
 ```

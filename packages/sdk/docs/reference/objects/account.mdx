@@ -27,6 +27,7 @@ Object type: `account`.
 | `charges_enabled` | boolean | Whether the account can take payments as merchant of record (`on_behalf_of`). |
 | `payouts_enabled` | boolean | Whether the provider will pay this account's balance out. |
 | `settings` | [AccountSettings](/reference/objects/account-settings) |  |
+| `tos_acceptance` | [AccountTosAcceptance](/reference/objects/account-tos-acceptance) \| null |  |
 | `last_synced_at` | integer \| null | The last provider read; `null` before the first one completed. |
 | `created` | integer | Unix seconds. |
 
@@ -78,6 +79,10 @@ Object type: `account`.
       "primary_color": "#1f2937",
       "secondary_color": null
     }
+  },
+  "tos_acceptance": {
+    "date": 1793750390,
+    "terms_version": "2026-12-02"
   },
   "last_synced_at": 1793750460,
   "created": 1793750400

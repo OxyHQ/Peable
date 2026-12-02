@@ -646,6 +646,13 @@ export function updateStripeAccount(
   return call(mode, 'account', (stripe) => stripe.accounts.update(id, params, { idempotencyKey }));
 }
 
+export function createStripeAccountSession(
+  mode: ProviderMode,
+  params: Stripe.AccountSessionCreateParams,
+): Promise<Stripe.AccountSession> {
+  return call(mode, 'account', (stripe) => stripe.accountSessions.create(params));
+}
+
 export function createStripeAccountLink(
   mode: ProviderMode,
   params: Stripe.AccountLinkCreateParams,

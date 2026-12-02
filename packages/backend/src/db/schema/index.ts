@@ -28,6 +28,7 @@ export { events } from './events';
 export { webhookDeliveries, webhookEndpoints } from './webhooks';
 export { providerEvents, providerEventsReceivedSeq } from './providerEvents';
 export { connectedAccountLinks, connectedAccounts } from './connectedAccounts';
+export { accountTermsAcceptances } from './termsAcceptances';
 export { transferReversals, transfers } from './transfers';
 export { refunds } from './refunds';
 export { disputeEvidenceFiles, disputes } from './disputes';

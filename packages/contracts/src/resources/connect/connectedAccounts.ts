@@ -11,7 +11,12 @@ import {
   CONNECTED_ACCOUNT_RAILS,
 } from '../../vocabulary/connect';
 import { NETWORK_TYPES } from '../../vocabulary/money';
-import { accountLinkSchema, accountRequirementsSchema } from './account';
+import {
+  accountLinkSchema,
+  accountRequirementsSchema,
+  accountTosAcceptanceSchema,
+  tosAcceptanceParams,
+} from './account';
 
 /**
  * Connected accounts (`ca_…`) — a marketplace's sellers (ADR 0012).
@@ -90,6 +95,12 @@ export const connectedAccountSchema = defineObject(
         .describe('`null`: never requested — a different fact from the provider declining it.'),
       card_payments_capability: capabilityStatus.nullable(),
       requirements: accountRequirementsSchema,
+      tos_acceptance: accountTosAcceptanceSchema
+        .nullable()
+        .optional()
+        .describe(
+          "The seller's acceptance of the agreements its card account needs; `null` on a FairCoin-only seller.",
+        ),
       last_synced_at: unixSeconds.nullable(),
       created: unixSeconds,
       updated_at: unixSeconds,
@@ -125,6 +136,7 @@ export const connectedAccountSchema = defineObject(
         },
         last_synced_at: 1793751060,
         created: 1793750400,
+        tos_acceptance: { date: 1793750990, terms_version: '2026-12-02' },
         updated_at: 1793751060,
       },
     ],
@@ -169,6 +181,33 @@ export const createConnectedAccountParams = z
       .enum(ACCOUNT_BUSINESS_TYPES)
       .optional()
       .describe('The card half: with `country`.'),
+    email: z
+      .email()
+      .max(320)
+      .optional()
+      .describe(
+        "The card half: the seller's contact email, prefilled into onboarding (from their Oxy profile, for example) so they are not asked again.",
+      ),
+    business_profile: z
+      .object({
+        name: z.string().min(1).max(200).optional(),
+        url: z.url().max(2048).optional(),
+        product_description: z.string().max(1000).optional(),
+        mcc: z
+          .string()
+          .regex(/^[0-9]{4}$/)
+          .optional(),
+      })
+      .strict()
+      .optional()
+      .describe(
+        'The card half: what onboarding is prefilled with. The seller can change it there.',
+      ),
+    tos_acceptance: tosAcceptanceParams
+      .optional()
+      .describe(
+        "The card half: the seller's own acceptance of the agreements, collected by the platform (the Peable SDK's onboarding component does it). Required with `country`.",
+      ),
     faircoin: z
       .object({
         network: z.enum(NETWORK_TYPES),

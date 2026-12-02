@@ -51,6 +51,7 @@ import {
   wrap,
   requireScope,
 } from '../lib/http';
+import { sendMoneyRefusal } from '../lib/moneyHttp';
 import { idempotent } from '../lib/idempotency';
 import { toUnix } from '../lib/time';
 import { answerList, parseQuery, type QuerySurface, surfaceQuery } from '../lib/list';
@@ -130,9 +131,23 @@ export async function createConnectedAccountCore(
     return;
   }
 
-  const { country, business_type: businessType } = parsed.data;
+  const {
+    country,
+    business_type: businessType,
+    email,
+    business_profile,
+    tos_acceptance,
+  } = parsed.data;
   const card =
-    country !== undefined && businessType !== undefined ? { country, businessType } : undefined;
+    country !== undefined && businessType !== undefined
+      ? {
+          country,
+          businessType,
+          ...(email ? { email } : {}),
+          ...(business_profile ? { businessProfile: business_profile } : {}),
+          ...(tos_acceptance ? { acceptance: tos_acceptance } : {}),
+        }
+      : undefined;
   const faircoin = parsed.data.faircoin
     ? { network: parsed.data.faircoin.network, oxyUserId: parsed.data.faircoin.oxy_user_id }
     : undefined;
@@ -157,7 +172,7 @@ export async function createConnectedAccountCore(
     const { account, created } = await ensureConnectedAccount(input);
     res.status(created ? 201 : 200).json(toConnectedAccountDTO(account));
   } catch (error) {
-    if (sendAccountRefusal(res, error)) return;
+    if (sendAccountRefusal(res, error) || sendMoneyRefusal(res, error)) return;
     throw error;
   }
 }

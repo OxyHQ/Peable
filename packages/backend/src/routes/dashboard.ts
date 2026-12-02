@@ -91,6 +91,7 @@ import {
   answerPayoutReconciliation,
   cancelPayoutCore,
   createAccountOnboardingLink,
+  createEmbeddedAccountSession,
   createPayoutCore,
   retrieveAccount,
   retrieveBalance,
@@ -498,6 +499,13 @@ export function createDashboardRouter(deps: {
     requireOxyUser,
     requestContextMiddleware,
     moneyWrite(createAccountOnboardingLink),
+  );
+  router.post(
+    `${base}/account_sessions`,
+    requireOxyUser,
+    gate('money', (req, res, merchant) =>
+      createEmbeddedAccountSession(req, res, merchant, 'dashboard'),
+    ),
   );
   router.get(`${base}/balance`, requireOxyUser, moneyRead(retrieveBalance));
   router.get(

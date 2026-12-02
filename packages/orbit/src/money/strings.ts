@@ -183,6 +183,12 @@ export const MONEY_EN: Readonly<Record<string, string>> = {
   'account.title': 'Account',
   'account.description':
     'Your own payments account at the provider, opened and onboarded through Peable. Everything here is what the provider last reported.',
+  'account.terms.accept': 'I agree to the payment terms below.',
+  'account.terms.merchant_terms': 'Peable Merchant Terms',
+  'account.terms.privacy_notice': 'Peable Privacy Notice',
+  'account.terms.stripe_connected_account_agreement': 'Stripe Connected Account Agreement',
+  'account.terms.continue': 'Continue',
+  'account.terms.unavailable': 'Open Orbit in a browser to manage your payments account.',
   'account.create.title': 'Open a payments account',
   'account.create.intro':
     'This merchant has no card payments account in {mode} mode. Opening one creates your own account at the provider: the money it takes is yours and never passes through a Peable account.',
@@ -458,6 +464,12 @@ export const MONEY_ES: Readonly<Record<string, string>> = {
   'account.title': 'Cuenta',
   'account.description':
     'Tu propia cuenta de pagos en el proveedor, abierta y verificada a través de Peable. Todo lo que ves aquí es lo último que informó el proveedor.',
+  'account.terms.accept': 'Acepto las condiciones de pago que se indican a continuación.',
+  'account.terms.merchant_terms': 'Condiciones de Peable para Comerciantes',
+  'account.terms.privacy_notice': 'Aviso de Privacidad de Peable',
+  'account.terms.stripe_connected_account_agreement': 'Contrato de Cuenta Conectada de Stripe',
+  'account.terms.continue': 'Continuar',
+  'account.terms.unavailable': 'Abre Orbit en un navegador para gestionar tu cuenta de pagos.',
   'account.create.title': 'Abrir una cuenta de pagos',
   'account.create.intro':
     'Este comercio no tiene una cuenta de pagos con tarjeta en modo {mode}. Abrirla crea tu propia cuenta en el proveedor: el dinero que recibe es tuyo y nunca pasa por una cuenta de Peable.',

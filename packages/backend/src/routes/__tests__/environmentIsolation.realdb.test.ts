@@ -21,6 +21,7 @@
  * A production credential is the mirror image. A mode with no key is a rail
  * that is off: 503, and nothing reaches either fake.
  */
+import { testAcceptance } from '../../__tests__/termsAcceptanceFixture';
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test';
 import type { ProviderMode } from '../../services/providers/provider';
 import type { AddressInfo } from 'node:net';
@@ -312,6 +313,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('test and live in one deployment', () =
         external_ref: 'seller-dev',
         country: 'ES',
         business_type: 'individual',
+        tos_acceptance: testAcceptance(),
       });
       expect(status).toBe(201);
       expect(body.livemode).toBe(false);

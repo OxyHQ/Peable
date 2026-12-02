@@ -17,13 +17,16 @@
  * is the platform's record whoever it pays, so the destination of a charge is
  * a body field (`transfer_data`), not a header. The dashboard never takes it.
  */
+import { getRequiredOxyUserId } from '@oxy.so/core/server';
 import { Router } from 'express';
 import type { Request, RequestHandler, Response } from 'express';
 import {
   type AccountLink,
+  type AccountSession,
   type Balance,
   cancelPayoutParams,
   createAccountLinkParams,
+  createAccountSessionParams,
   createPayoutParams,
   emptyQuery,
   expandOnlyQuery,
@@ -37,6 +40,7 @@ import {
   routes,
   updateAccountParams,
 } from '@peable.to/contracts';
+import { ACCOUNT_SESSION_COMPONENTS } from '@peable.to/contracts/vocabulary/connect';
 import { getDb } from '../db/postgres';
 import {
   findAccountByPublicId,
@@ -70,7 +74,17 @@ import {
   toProviderUpdate,
   updateAccountSettings,
 } from '../services/accounts/merchantAccount';
-import { createAccountLink } from '../services/accounts/connectedAccountService';
+import {
+  AccountsUnavailableError,
+  createAccountLink,
+  requireProviderFor,
+} from '../services/accounts/connectedAccountService';
+import {
+  assertCurrentAcceptance,
+  saveTermsEvidence,
+  termsEvidence,
+} from '../services/accounts/termsAcceptance';
+import { isEmbeddedAccountProvider } from '../services/providers/provider';
 import { readBalance } from '../services/money/ledger';
 import { merchantLedger } from '../services/money/ledgerScope';
 import { cancelPayout, createPayout } from '../services/money/payouts';
@@ -133,7 +147,7 @@ export const refuseMisplacedPeableAccount: RequestHandler = (req, res, next) => 
     res,
     400,
     'invalid_request_error',
-    'Peable-Account is accepted only on /v1/account, /v1/account_links, /v1/balance, /v1/balance_transactions, /v1/payouts and /v1/reports/payout_reconciliation',
+    'Peable-Account is accepted only on /v1/account, /v1/account_links, /v1/account_sessions, /v1/balance, /v1/balance_transactions, /v1/payouts and /v1/reports/payout_reconciliation',
     'parameter_invalid',
     PEABLE_ACCOUNT_HEADER,
   );
@@ -254,6 +268,10 @@ export async function updateAccount(
   }
   const body = parsed.data;
   try {
+    const dashboard =
+      surface === 'dashboard'
+        ? { userId: getRequiredOxyUserId(req), ip: req.ip, userAgent: req.get('user-agent') }
+        : undefined;
     const usesHeader = surface === 'api' && req.header(PEABLE_ACCOUNT_HEADER) !== undefined;
     const own = usesHeader ? null : await findMerchantAccount(getDb(), merchant.id);
     if (!usesHeader && !own) {
@@ -262,11 +280,11 @@ export async function updateAccount(
           'this merchant has no fiat account; open one with country and business_type',
         );
       }
-      const { account, created } = await openMerchantAccount(merchant, {
-        ...body,
-        country: body.country,
-        business_type: body.business_type,
-      });
+      const { account, created } = await openMerchantAccount(
+        merchant,
+        { ...body, country: body.country, business_type: body.business_type },
+        termsEvidence(body.tos_acceptance, dashboard),
+      );
       res.status(created ? 201 : 200).json(toAccountDTO(account));
       return;
     }
@@ -274,10 +292,13 @@ export async function updateAccount(
     if (body.business_type !== undefined) throw new AccountImmutableFieldError('business_type');
     const account = await resolveAccount(req, res, merchant, surface);
     if (!account) return;
+    const accepted = body.tos_acceptance
+      ? await saveTermsEvidence(getDb(), account, termsEvidence(body.tos_acceptance, dashboard))
+      : account;
     const update = toProviderUpdate(body);
     res
       .status(200)
-      .json(toAccountDTO(update ? await updateAccountSettings(account, update) : account));
+      .json(toAccountDTO(update ? await updateAccountSettings(accepted, update) : accepted));
   } catch (error) {
     if (sendMoneyRefusal(res, error)) return;
     throw error;
@@ -310,6 +331,51 @@ export async function createAccountOnboardingLink(
       livemode: account.livemode,
       url: link.url,
       expires_at: toUnix(link.expiresAt),
+    };
+    res.status(201).json(body);
+  } catch (error) {
+    if (sendMoneyRefusal(res, error)) return;
+    throw error;
+  }
+}
+
+/**
+ * A fresh, short-lived browser credential. It never goes through the
+ * idempotency response store, where a used credential could be replayed.
+ */
+export async function createEmbeddedAccountSession(
+  req: Request,
+  res: Response,
+  merchant: MerchantRow,
+  surface: QuerySurface,
+): Promise<void> {
+  res.setHeader('Cache-Control', 'no-store');
+  const parsed = createAccountSessionParams.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    sendValidationError(res, parsed.error);
+    return;
+  }
+  const account = await resolveAccount(req, res, merchant, surface);
+  if (!account) return;
+  try {
+    assertCurrentAcceptance(account);
+    const provider = requireProviderFor(account);
+    if (!isEmbeddedAccountProvider(provider)) {
+      throw new AccountsUnavailableError('Embedded account sessions are unavailable in this mode');
+    }
+    const components = [...new Set(parsed.data.components ?? ACCOUNT_SESSION_COMPONENTS)];
+    const session = await provider.accountSession({
+      providerAccountId: account.providerAccountId,
+      components,
+    });
+    const body: AccountSession = {
+      object: 'account_session',
+      livemode: account.livemode,
+      account: account.publicId,
+      client_secret: session.clientSecret,
+      publishable_key: session.publishableKey,
+      components,
+      expires_at: toUnix(session.expiresAt),
     };
     res.status(201).json(body);
   } catch (error) {
@@ -706,6 +772,13 @@ export function createMoneyRouter(deps: { requireMerchant: RequestHandler }): Ro
   router.get('/v1/account', ...read, api(retrieveAccount));
   router.post('/v1/account', ...write, api(updateAccount));
   router.post('/v1/account_links', ...write, api(createAccountOnboardingLink));
+  router.post(
+    '/v1/account_sessions',
+    requireMerchant,
+    requireAuthenticated,
+    requireScope('payments:write'),
+    api(createEmbeddedAccountSession),
+  );
   router.get('/v1/balance', ...read, api(retrieveBalance));
   router.get('/v1/balance_transactions', ...read, api(answerBalanceTransactionList));
   router.get('/v1/balance_transactions/:id', ...read, api(retrieveBalanceTransaction));

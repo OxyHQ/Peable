@@ -984,3 +984,32 @@ order binding, eligibility and expiry and make claims idempotent. The SDK has no
 reward service, persistence, fulfillment or entitlement side effects. A rejected
 claim never changes the order's payment status. `claiming` blocks dismissal until
 the host supplies a result. No reward is inferred for a successful payment.
+
+
+## Embed seller payments in a platform
+
+Put `mountMerchantTerms` from `@peable.to/sdk/connect` in the platform's store
+creation form. Read its `acceptance()` when the seller submits the form and send
+that value to the platform's server. The server verifies the signed-in seller
+and calls `peable.connectedAccounts.create` with its store ID as `external_ref`,
+the seller's `country` and `business_type`, and the `tos_acceptance` it collected.
+Use the Oxy profile to prefill the contact email and business profile when
+available. The store can open while Stripe verifies payment requirements.
+
+Run `mountEmbeddedAccount` in the seller dashboard with its `ca_…` and the
+components the page renders. The `createSession` callback calls the platform's
+own server. On every call the server authorizes the signed-in user for the
+seller and mints a fresh session with
+`peable.accountSessions.create({ components }, { peableAccount: seller.id })`.
+Keep the Peable service key on that server. Return the session with
+`Cache-Control: no-store`.
+
+Use `notification_banner` and `account_management` on the account page, with
+`account_onboarding` when Stripe requires more information. The onboarding
+component collects currently due requirements and accepts the Stripe agreement
+with the account holder directly. Use `payments`, `payouts`, and `balances`
+for seller financial views. Refund and dispute actions go through the platform's
+server. Pass Connect appearance options to match the platform's brand.
+
+Dispose the embedded UI on navigation and call its `logout()` when the seller
+signs out.

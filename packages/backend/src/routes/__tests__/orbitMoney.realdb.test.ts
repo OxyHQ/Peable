@@ -16,6 +16,7 @@
  *  - the daily reconciliation records a mismatch and never corrects it;
  *  - `Peable-Account` scoping, the third-party live gate, FairCoin entries.
  */
+import { testAcceptance } from '../../__tests__/termsAcceptanceFixture';
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
@@ -160,6 +161,14 @@ function fakeProviderFor(mode: ProviderMode) {
       const id = `acct_${mode}_${next()}`;
       accountState.set(id, { chargesEnabled: false, payoutsEnabled: false, interval: 'daily' });
       return snapshotOf(id);
+    },
+    accountSession: async (request: unknown) => {
+      record('accountSession', request);
+      return {
+        clientSecret: `session_${next()}`,
+        publishableKey: `pk_${mode}_fake`,
+        expiresAt: new Date(Date.now() + 300_000),
+      };
     },
     accountLink: async (request: unknown) => {
       record('accountLink', request);
@@ -360,7 +369,11 @@ async function onboardedMerchant(
 ) {
   as(appId, environment);
   const merchant = await seedMerchant({ oxyAppId: appId, environment });
-  const opened = await call('POST', '/v1/account', { country: 'es', business_type: 'company' });
+  const opened = await call('POST', '/v1/account', {
+    country: 'es',
+    business_type: 'company',
+    tos_acceptance: testAcceptance(),
+  });
   expect(opened.status).toBe(201);
   const account = must(await findMerchantAccount(gatewayDb(), merchant.id));
   accountState.set(must(account.providerAccountId), {
@@ -455,7 +468,11 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)("Orbit's money model (ADR 0015)", () =>
     test('opens with no provider dashboard, reads back Stripe-shaped, and writes settings', async () => {
       as('app_open');
       await seedMerchant({ oxyAppId: 'app_open' });
-      const opened = await call('POST', '/v1/account', { country: 'es', business_type: 'company' });
+      const opened = await call('POST', '/v1/account', {
+        country: 'es',
+        business_type: 'company',
+        tos_acceptance: testAcceptance(),
+      });
       expect(opened.status).toBe(201);
       expect(opened.json.object).toBe('account');
       expect(opened.json.type).toBe('merchant');
@@ -474,7 +491,11 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)("Orbit's money model (ADR 0015)", () =>
       });
 
       // A second open converges.
-      const again = await call('POST', '/v1/account', { country: 'es', business_type: 'company' });
+      const again = await call('POST', '/v1/account', {
+        country: 'es',
+        business_type: 'company',
+        tos_acceptance: testAcceptance(),
+      });
       expect(again.status).toBe(400);
       expect(again.json.error?.param).toBe('country');
 
@@ -492,6 +513,59 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)("Orbit's money model (ADR 0015)", () =>
       });
       expect(link.status).toBe(201);
       expect(link.json.object).toBe('account_link');
+    });
+  });
+
+  describe('embedded Connect sessions', () => {
+    test('requires affirmative acceptance before opening a seller and scopes each session to it', async () => {
+      as('app_embedded_platform');
+      const platform = await seedMerchant({ oxyAppId: 'app_embedded_platform' });
+      await seedMerchant({ oxyAppId: 'app_embedded_other' });
+      const seller = {
+        external_ref: 'store_embedded',
+        country: 'ES',
+        business_type: 'company',
+        email: 'owner@example.test',
+        business_profile: { name: 'Owner Store' },
+      };
+      const refused = await call('POST', '/v1/connected_accounts', seller);
+      expect(refused.status).toBe(409);
+      expect(calls.some((entry) => entry.name === 'test:createAccount')).toBe(false);
+
+      const terms = { ...testAcceptance(), ip: '192.0.2.1', user_agent: 'Test browser' };
+      const created = await call('POST', '/v1/connected_accounts', {
+        ...seller,
+        tos_acceptance: terms,
+      });
+      expect(created.status).toBe(201);
+      expect(created.json.tos_acceptance).toEqual({
+        date: terms.date,
+        terms_version: terms.terms_version,
+      });
+      expect(calls.find((entry) => entry.name === 'test:createAccount')?.request).toMatchObject({
+        email: seller.email,
+        businessProfile: seller.business_profile,
+      });
+      const account = must(
+        await findAccountByPublicId(gatewayDb(), platform.id, String(created.json.id)),
+      );
+      const headers = { 'Peable-Account': account.publicId, 'Idempotency-Key': 'embedded-fresh' };
+      const components = ['account_onboarding', 'notification_banner'];
+      const first = await call('POST', '/v1/account_sessions', { components }, headers);
+      expect(first.status).toBe(201);
+      expect(first.json).toMatchObject({ account: account.publicId, livemode: false, components });
+      const second = await call('POST', '/v1/account_sessions', { components }, headers);
+      expect(second.status).toBe(201);
+      expect(second.json.client_secret).not.toBe(first.json.client_secret);
+      expect(calls.filter((entry) => entry.name === 'test:accountSession')).toHaveLength(2);
+      expect(calls.find((entry) => entry.name === 'test:accountSession')?.request).toEqual({
+        providerAccountId: account.providerAccountId,
+        components,
+      });
+      as('app_embedded_other');
+      const foreign = await call('POST', '/v1/account_sessions', { components }, headers);
+      expect(foreign.status).toBe(403);
+      expect(calls.filter((entry) => entry.name === 'test:accountSession')).toHaveLength(2);
     });
   });
 
@@ -561,6 +635,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)("Orbit's money model (ADR 0015)", () =>
         external_ref: 'store_9',
         country: 'ES',
         business_type: 'individual',
+        tos_acceptance: testAcceptance(),
       });
       expect(seller.status).toBe(201);
       const sellerRow = must(
@@ -609,13 +684,18 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)("Orbit's money model (ADR 0015)", () =>
       const refused = await call('POST', '/v1/account', {
         country: 'ES',
         business_type: 'company',
+        tos_acceptance: testAcceptance(),
       });
       expect(refused.status).toBe(403);
       expect(refused.json.error?.code).toBe('live_payments_gated');
       expect(calls.some((c) => c.name === 'live:createAccount')).toBe(false);
 
       config.orbit.thirdPartyLivePayments = true;
-      const opened = await call('POST', '/v1/account', { country: 'ES', business_type: 'company' });
+      const opened = await call('POST', '/v1/account', {
+        country: 'ES',
+        business_type: 'company',
+        tos_acceptance: testAcceptance(),
+      });
       expect(opened.status).toBe(201);
       expect(opened.json.livemode).toBe(true);
     });
@@ -627,7 +707,11 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)("Orbit's money model (ADR 0015)", () =>
         environment: 'production',
         network: 'mainnet',
       });
-      const opened = await call('POST', '/v1/account', { country: 'ES', business_type: 'company' });
+      const opened = await call('POST', '/v1/account', {
+        country: 'ES',
+        business_type: 'company',
+        tos_acceptance: testAcceptance(),
+      });
       expect(opened.status).toBe(201);
     });
 
@@ -637,10 +721,15 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)("Orbit's money model (ADR 0015)", () =>
       externalRef: string,
       payable: boolean,
     ): Promise<string> {
+      const liveGate = config.orbit.thirdPartyLivePayments;
+      config.orbit.thirdPartyLivePayments = true;
       const created = await call('POST', '/v1/connected_accounts', {
         external_ref: externalRef,
         country: 'ES',
         business_type: 'individual',
+        tos_acceptance: testAcceptance(),
+      }).finally(() => {
+        config.orbit.thirdPartyLivePayments = liveGate;
       });
       expect(created.status).toBe(201);
       const sellerId = String(created.json.id);
@@ -1188,6 +1277,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)("Orbit's money model (ADR 0015)", () =>
         external_ref: 'seller_1',
         country: 'ES',
         business_type: 'individual',
+        tos_acceptance: testAcceptance(),
       });
       const sellerRow = must(
         await findAccountByPublicId(gatewayDb(), platform.id, String(seller.json.id)),

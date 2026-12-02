@@ -2303,7 +2303,7 @@ export interface AccountResource {
   /**
    * Open or update the account.
    *
-   * The first call, with `country` and `business_type`, opens the account (201); every later one writes its settings to the provider and answers the account read back (200).
+   * The first call, with `country`, `business_type` and `tos_acceptance`, opens the account (201); every later one writes its settings to the provider and answers the account read back (200).
    *
    * `POST /v1/account`
    */
@@ -2328,6 +2328,23 @@ export interface AccountLinksResource {
     params: BodyOf<Op<'createAccountLink'>>,
     options?: RequestOptions & IdempotencyOptions & AccountOptions,
   ): Promise<ResponseOf<Op<'createAccountLink'>>>;
+}
+
+/**
+ * Account: `peable.accountSessions`.
+ */
+export interface AccountSessionsResource {
+  /**
+   * Create an account session.
+   *
+   * A session for the embedded components: onboarding, account management, notifications, and the account's payments, payouts and balances. With `Peable-Account: ca_…` a platform opens one for its seller, to render the seller's onboarding inside its own site. The account must have accepted the current terms (409 `account_not_ready` otherwise).
+   *
+   * `POST /v1/account_sessions`
+   */
+  create(
+    params?: BodyOf<Op<'createAccountSession'>>,
+    options?: RequestOptions & IdempotencyOptions & AccountOptions,
+  ): Promise<ResponseOf<Op<'createAccountSession'>>>;
 }
 
 /**
@@ -3574,6 +3591,7 @@ export interface GeneratedResources {
   readonly connectedAccounts: ConnectedAccountsResource;
   readonly account: AccountResource;
   readonly accountLinks: AccountLinksResource;
+  readonly accountSessions: AccountSessionsResource;
   readonly balance: BalanceResource;
   readonly balanceTransactions: BalanceTransactionsResource;
   readonly payouts: PayoutsResource;
@@ -5686,6 +5704,17 @@ export const ROUTE_SPECS: readonly RouteSpec[] = [
     account: true,
   },
   {
+    sdk: 'accountSessions.create',
+    operationId: 'createAccountSession',
+    method: 'POST',
+    path: '/v1/account_sessions',
+    pathParams: [],
+    input: 'body',
+    encoding: 'json',
+    kind: 'json',
+    account: true,
+  },
+  {
     sdk: 'balance.retrieve',
     operationId: 'retrieveBalance',
     method: 'GET',
@@ -6815,6 +6844,7 @@ export class GeneratedClient implements GeneratedResources {
   readonly connectedAccounts: GeneratedResources['connectedAccounts'];
   readonly account: GeneratedResources['account'];
   readonly accountLinks: GeneratedResources['accountLinks'];
+  readonly accountSessions: GeneratedResources['accountSessions'];
   readonly balance: GeneratedResources['balance'];
   readonly balanceTransactions: GeneratedResources['balanceTransactions'];
   readonly payouts: GeneratedResources['payouts'];
@@ -6866,6 +6896,7 @@ export class GeneratedClient implements GeneratedResources {
     this.connectedAccounts = tree.connectedAccounts;
     this.account = tree.account;
     this.accountLinks = tree.accountLinks;
+    this.accountSessions = tree.accountSessions;
     this.balance = tree.balance;
     this.balanceTransactions = tree.balanceTransactions;
     this.payouts = tree.payouts;

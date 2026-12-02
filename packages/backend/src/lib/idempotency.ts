@@ -202,12 +202,13 @@ async function claimAndRun(
   next: () => void,
 ): Promise<void> {
   const db = getDb();
+  const account = req.header('Peable-Account');
   const request: IdempotentRequest = {
     merchantId,
     key,
     method: req.method,
     path: req.originalUrl.split('?')[0] ?? req.path,
-    requestHash: requestHashOf(req.body),
+    requestHash: requestHashOf(account === undefined ? req.body : { account, body: req.body }),
   };
 
   for (let attempt = 0; attempt < CLAIM_ATTEMPTS; attempt += 1) {

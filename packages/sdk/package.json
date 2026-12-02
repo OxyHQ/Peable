@@ -1,7 +1,7 @@
 {
   "name": "@peable.to/sdk",
   "version": "7.0.0",
-  "description": "Peable server SDK \u2014 resource methods generated from the API contracts (`@peable.to/contracts`), with automatic idempotency keys, retries, timeouts and typed errors; `@peable.to/sdk/checkout` is the anonymous payer-side browser client, `/checkout/ui` its optional Bloom sheet, `/display` read-only display rates.",
+  "description": "Peable server SDK — resource methods generated from the API contracts (`@peable.to/contracts`), with automatic idempotency keys, retries, timeouts and typed errors; `@peable.to/sdk/checkout` is the anonymous payer-side browser client, `/checkout/ui` its optional Bloom sheet, `/display` read-only display rates.",
   "main": "dist/cjs/index.js",
   "module": "dist/esm/index.js",
   "types": "dist/types/index.d.ts",
@@ -54,6 +54,17 @@
         "default": "./dist/esm/ui/index.js"
       },
       "default": "./dist/esm/ui/index.js"
+    },
+    "./connect": {
+      "import": {
+        "types": "./dist/types/connect.d.ts",
+        "default": "./dist/esm/connect.js"
+      },
+      "require": {
+        "types": "./dist/types/connect.d.ts",
+        "default": "./dist/cjs/connect.js"
+      },
+      "default": "./dist/esm/connect.js"
     }
   },
   "files": [
@@ -91,10 +102,11 @@
     "check:generated": "bun scripts/generate-resources.ts --check"
   },
   "dependencies": {
+    "@peable.to/contracts": "workspace:6.7.0",
     "@peable.to/shared-types": "workspace:6.7.0",
+    "@stripe/connect-js": "3.5.1",
     "qrcode-generator": "^2.0.4",
-    "socket.io-client": "^4.8.3",
-    "@peable.to/contracts": "workspace:6.7.0"
+    "socket.io-client": "^4.8.3"
   },
   "devDependencies": {
     "@fairco.in/core": "0.5.0",

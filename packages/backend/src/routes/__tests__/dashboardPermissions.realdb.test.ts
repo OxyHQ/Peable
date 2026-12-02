@@ -35,7 +35,7 @@ const WRITE_RULES: readonly (readonly [RegExp, DashboardAction])[] = [
   [/^\/tax\//, 'money'],
   // Who receives money, and the money itself.
   [
-    /^\/(merchant|account|account_links|payouts|connected_accounts|transfers|disputes)(\/|$)/,
+    /^\/(merchant|account|account_links|account_sessions|payouts|connected_accounts|transfers|disputes)(\/|$)/,
     'money',
   ],
   // The billing engine, including the features a product grants.

@@ -19,6 +19,7 @@ import {
   type CardConnectedAccountRow,
 } from '../../db/accounts/connectedAccountRepository';
 import type { MerchantRow } from '../../db/merchants/merchantRepository';
+import { saveTermsEvidence, type TermsEvidence } from './termsAcceptance';
 import { getDb } from '../../db/postgres';
 import { newId } from '../../lib/ids';
 import { assertLiveMoneyAllowed } from '../money/chargeRouting';
@@ -92,11 +93,14 @@ export function toProviderUpdate(params: UpdateAccountParams): ProviderAccountUp
 export async function openMerchantAccount(
   merchant: MerchantRow,
   params: UpdateAccountParams & { country: string; business_type: 'individual' | 'company' },
+  evidence: TermsEvidence,
 ): Promise<{ account: CardConnectedAccountRow; created: boolean }> {
   assertLiveMoneyAllowed(merchant, 'a fiat account');
   const db = getDb();
   const existing = await findMerchantAccount(db, merchant.id);
-  if (existing && hasCardHalf(existing)) return { account: existing, created: false };
+  if (existing && hasCardHalf(existing)) {
+    return { account: await saveTermsEvidence(db, existing, evidence), created: false };
+  }
 
   const provider = requireDefaultAccountProvider(merchant.environment);
   const country = params.country.toUpperCase();
@@ -109,22 +113,26 @@ export async function openMerchantAccount(
     idempotencyKey: `acct:merchant:${merchant.id}`,
     metadata: { peable_merchant_id: merchant.id },
     role: 'merchant',
+    ...(params.business_profile ? { businessProfile: params.business_profile } : {}),
   });
-  const inserted =
-    (await insertMerchantAccount(db, {
+  const { account: accepted, created } = await db.transaction(async (tx) => {
+    const inserted = await insertMerchantAccount(tx, {
       publicId: newId('ca'),
       merchantId: merchant.id,
       provider: provider.id,
       providerAccountId: snapshot.providerAccountId,
       country,
-    })) ?? (await findMerchantAccount(db, merchant.id));
-  if (!inserted || !hasCardHalf(inserted)) {
-    throw new Error(`merchant account for ${merchant.publicId} neither inserted nor found`);
-  }
-  const stored = await applyProviderSnapshot(inserted, snapshot);
+    });
+    const row = inserted ?? (await findMerchantAccount(tx, merchant.id));
+    if (!row || !hasCardHalf(row)) {
+      throw new Error(`merchant account for ${merchant.publicId} neither inserted nor found`);
+    }
+    return { account: await saveTermsEvidence(tx, row, evidence), created: inserted !== null };
+  });
+  const stored = await applyProviderSnapshot(accepted, snapshot);
   const update = toProviderUpdate(params);
   const account = update ? await updateAccountSettings(asCard(stored), update) : asCard(stored);
-  return { account, created: true };
+  return { account, created };
 }
 
 /** Write settings to the provider and store what it reads back (with its event). */

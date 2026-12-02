@@ -8,6 +8,7 @@
  * adding one convenient field, and impossible to take back once an integrator
  * depends on it.
  */
+import { testAcceptance } from '../../__tests__/termsAcceptanceFixture';
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test';
 import type { ProviderMode } from '../../services/providers/provider';
 import type { AddressInfo } from 'node:net';
@@ -311,6 +312,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('the settlement API', () => {
       external_ref: 'store_1',
       country: 'es',
       business_type: 'individual',
+      tos_acceptance: testAcceptance(),
     });
 
     expect(status).toBe(201);
@@ -335,6 +337,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('the settlement API', () => {
       external_ref: 'store_secret',
       country: 'ES',
       business_type: 'company',
+      tos_acceptance: testAcceptance(),
     });
     const listed = await call('GET', '/v1/connected_accounts');
     const fetched = await call('GET', '/v1/connected_accounts/by_ref/store_secret');
@@ -357,12 +360,14 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('the settlement API', () => {
       external_ref: 'store_repeat',
       country: 'ES',
       business_type: 'individual',
+      tos_acceptance: testAcceptance(),
     });
     providerCalls.length = 0;
     const second = await call('POST', '/v1/connected_accounts', {
       external_ref: 'store_repeat',
       country: 'ES',
       business_type: 'individual',
+      tos_acceptance: testAcceptance(),
     });
 
     expect(first.status).toBe(201);
@@ -379,6 +384,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('the settlement API', () => {
       external_ref: 'store_both_a',
       country: 'ES',
       business_type: 'individual',
+      tos_acceptance: testAcceptance(),
     });
     providerCalls.length = 0;
     const both = await call('POST', '/v1/connected_accounts', {
@@ -404,6 +410,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('the settlement API', () => {
       external_ref: 'store_both_b',
       country: 'pt',
       business_type: 'company',
+      tos_acceptance: testAcceptance(),
     });
     expect(both.status).toBe(200);
     expect(both.json.id).toBe(fair.json.id);
@@ -416,6 +423,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('the settlement API', () => {
       external_ref: 'store_both_b',
       country: 'PT',
       business_type: 'company',
+      tos_acceptance: testAcceptance(),
     });
     expect(providerCalls.filter((c) => c.fn === 'createAccount')).toHaveLength(1);
   });
@@ -450,6 +458,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('the settlement API', () => {
       external_ref: 'store_key',
       country: 'ES',
       business_type: 'individual',
+      tos_acceptance: testAcceptance(),
     });
     const call0 = providerCalls.find((entry) => entry.fn === 'createAccount');
     expect(call0?.request.idempotencyKey).toBe(`acct:${merchant.id}:store_key`);
@@ -460,6 +469,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('the settlement API', () => {
       external_ref: 'store_refresh',
       country: 'ES',
       business_type: 'individual',
+      tos_acceptance: testAcceptance(),
     });
     const refreshed = await call(
       'POST',
@@ -477,6 +487,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('the settlement API', () => {
       external_ref: 'store_link',
       country: 'ES',
       business_type: 'individual',
+      tos_acceptance: testAcceptance(),
     });
     const link = await call(
       'POST',
@@ -497,6 +508,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('the settlement API', () => {
       external_ref: 'store_private',
       country: 'ES',
       business_type: 'individual',
+      tos_acceptance: testAcceptance(),
     });
 
     actingApp = otherMerchant.oxyAppId;
@@ -555,6 +567,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('the settlement API', () => {
       external_ref: ref,
       country: 'ES',
       business_type: 'individual',
+      tos_acceptance: testAcceptance(),
     });
     await call('POST', `/v1/connected_accounts/${String(created.json.id)}/refresh`);
     return String(created.json.id);
@@ -616,6 +629,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('the settlement API', () => {
         external_ref: ref,
         country: 'ES',
         business_type: 'individual',
+        tos_acceptance: testAcceptance(),
       });
     }
 
@@ -645,6 +659,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('the settlement API', () => {
       external_ref: 'cursor_owner',
       country: 'ES',
       business_type: 'individual',
+      tos_acceptance: testAcceptance(),
     });
 
     actingApp = otherMerchant.oxyAppId;
@@ -699,7 +714,10 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('the settlement API', () => {
     actingApp = live.oxyAppId;
     actingEnvironment = 'production';
     actingFirstParty = true;
-    const liveSeller = await payableAccount('store_fp_live');
+    config.orbit.thirdPartyLivePayments = true;
+    const liveSeller = await payableAccount('store_fp_live').finally(() => {
+      config.orbit.thirdPartyLivePayments = false;
+    });
     await settledCardIntent('pi_fp_live_transfer', '8000', live);
     providerCalls.length = 0;
     const refused = await call('POST', '/v1/transfers', {
@@ -1042,6 +1060,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('the settlement API', () => {
       external_ref: 'store_t_unready',
       country: 'ES',
       business_type: 'individual',
+      tos_acceptance: testAcceptance(),
     });
     const { status, json } = await call('POST', '/v1/transfers', {
       payment_intent: 'pi_settled_for_transfers',

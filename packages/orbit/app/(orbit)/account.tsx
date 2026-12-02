@@ -2,6 +2,11 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { Account } from '@peable.to/shared-types';
+import {
+  PEABLE_MERCHANT_TERMS_URLS,
+  PEABLE_MERCHANT_TERMS_VERSION,
+} from '@peable.to/contracts/vocabulary/connect';
+import { Checkbox } from '@oxy.so/bloom/checkbox';
 import { Button } from '@oxy.so/bloom/button';
 import { openHref } from '@oxy.so/bloom/hooks';
 import {
@@ -20,20 +25,18 @@ import {
   buildCreateAccountBody,
   type CreateAccountForm,
   EMPTY_CREATE_ACCOUNT_FORM,
-  onboardingLinkBody,
 } from '@/money/forms';
 import {
   disabledReasonLabel,
-  onboardingAction,
   REQUIREMENT_GROUPS,
   requirementLabels,
   requirementsClear,
 } from '@/money/requirements';
+import { EmbeddedAccount } from '@/money/EmbeddedAccount';
 import { moneyKeys, useAccount } from '@/money/useMoney';
 import { modeForEnvironment } from '@/scope/scope';
 import { useDashboardPermissions } from '@/scope/useDashboardPermissions';
 import { FormField } from '@/ui/FormField';
-import { orbitOrigin } from '@/ui/origin';
 import { PermissionNotice, PageSkeleton } from '@/ui/states';
 import { ErrorNotice, Field, SetupPayments, OrbitScreen, Section } from '@/ui/OrbitScreen';
 import { CapabilityBadge, EnabledBadge } from '@/ui/StatusBadge';
@@ -41,11 +44,47 @@ import { CapabilityBadge, EnabledBadge } from '@/ui/StatusBadge';
 const modeLabel = (scope: DashboardScope) =>
   t(modeForEnvironment(scope.environment) === 'live' ? 'scope.live' : 'scope.test');
 
+const CURRENT_TERMS = { accepted: true, terms_version: PEABLE_MERCHANT_TERMS_VERSION } as const;
+
+function MerchantTerms({
+  checked,
+  onChange,
+  disabled,
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  disabled: boolean;
+}) {
+  return (
+    <View className="gap-2">
+      <Checkbox
+        checked={checked}
+        onCheckedChange={(value) => onChange(value === true)}
+        label={t('account.terms.accept')}
+        disabled={disabled}
+      />
+      <View className="flex-row flex-wrap gap-3">
+        {Object.entries(PEABLE_MERCHANT_TERMS_URLS).map(([name, url]) => (
+          <Text
+            key={name}
+            className="underline"
+            accessibilityRole="link"
+            onPress={() => openHref(url)}
+          >
+            {t(`account.terms.${name}`)}
+          </Text>
+        ))}
+      </View>
+    </View>
+  );
+}
+
 function CreateAccount({ scope }: { scope: DashboardScope }) {
   const queryClient = useQueryClient();
   const { can } = useDashboardPermissions();
   const [form, setForm] = useState<CreateAccountForm>(EMPTY_CREATE_ACCOUNT_FORM);
   const [invalid, setInvalid] = useState(false);
+  const [accepted, setAccepted] = useState(false);
   const create = useMutation({
     mutationFn: (body: Parameters<typeof dashboardApi.account.update>[1]) =>
       dashboardApi.account.update(scope, body),
@@ -60,7 +99,7 @@ function CreateAccount({ scope }: { scope: DashboardScope }) {
   const submit = () => {
     const result = buildCreateAccountBody(form);
     setInvalid(!result.ok);
-    if (result.ok) create.mutate(result.body);
+    if (result.ok && accepted) create.mutate({ ...result.body, tos_acceptance: CURRENT_TERMS });
   };
   const busy = create.isPending || !can('money');
   return (
@@ -99,12 +138,13 @@ function CreateAccount({ scope }: { scope: DashboardScope }) {
           </SegmentedControlItem>
         </SegmentedControl>
       </View>
+      <MerchantTerms checked={accepted} onChange={setAccepted} disabled={busy} />
       <View className="flex-row justify-end">
         <Button
           appearance="solid"
           tone="accent"
           loading={create.isPending}
-          disabled={busy}
+          disabled={busy || !accepted}
           onPress={submit}
         >
           {t('account.create.submit')}
@@ -115,29 +155,39 @@ function CreateAccount({ scope }: { scope: DashboardScope }) {
 }
 
 function Onboarding({ scope, account }: { scope: DashboardScope; account: Account }) {
-  const action = onboardingAction(account);
   const { can } = useDashboardPermissions();
-  const link = useMutation({
-    // Minted on the click and opened at once: a stored link is one that expired.
-    mutationFn: () => dashboardApi.account.createLink(scope, onboardingLinkBody(orbitOrigin())),
-    // The hosted page replaces Orbit in a browser; elsewhere it opens in the system browser.
-    onSuccess: (created) => openHref(created.url),
+  const queryClient = useQueryClient();
+  const [accepted, setAccepted] = useState(false);
+  const acceptance = useMutation({
+    mutationFn: () => dashboardApi.account.update(scope, { tos_acceptance: CURRENT_TERMS }),
+    onSuccess: (updated) => queryClient.setQueryData(moneyKeys.account(scope), updated),
     onError: (error) => toast.error(describeError(error, t('error.generic'))),
   });
+  const hasAcceptedTerms = account.tos_acceptance?.terms_version === PEABLE_MERCHANT_TERMS_VERSION;
   return (
     <Section title={t('account.onboarding')} description={t('account.onboarding.help')}>
       <PermissionNotice action="money" />
-      <View className="flex-row">
-        <Button
-          appearance={action === 'update' ? 'outline' : 'solid'}
-          tone="accent"
-          loading={link.isPending}
-          disabled={!can('money')}
-          onPress={() => link.mutate()}
-        >
-          {t(`account.onboarding.${action}`)}
-        </Button>
-      </View>
+      {can('money') &&
+        (hasAcceptedTerms ? (
+          <EmbeddedAccount scope={scope} account={account} />
+        ) : (
+          <>
+            <MerchantTerms
+              checked={accepted}
+              onChange={setAccepted}
+              disabled={acceptance.isPending}
+            />
+            <Button
+              appearance="solid"
+              tone="accent"
+              loading={acceptance.isPending}
+              disabled={!accepted}
+              onPress={() => acceptance.mutate()}
+            >
+              {t('account.terms.continue')}
+            </Button>
+          </>
+        ))}
     </Section>
   );
 }

@@ -14,6 +14,7 @@ import { connectedAccounts } from '../schema';
 import { keyset, type KeysetPage } from '../keyset';
 import type { DatabaseOrTransaction } from '../postgres';
 import { merchantLivemodeOf } from '../merchants/merchantLivemode';
+import { latestTosAcceptanceOf, type TosAcceptanceSummary } from './termsAcceptanceRepository';
 import type { ProviderId } from '../../services/providers/provider';
 import type { AccountBusinessProfile, AccountSettings } from '@peable.to/shared-types';
 import type { ConnectedAccountRole } from '../schema/valueSets';
@@ -66,6 +67,11 @@ export interface ConnectedAccountRow {
   readonly network: NetworkType | null;
   readonly faircoinOxyUserId: string | null;
   readonly faircoinRegisteredAt: Date | null;
+  /**
+   * The holder's latest acceptance of the merchant terms (ADR 0015 §1), read in
+   * the row's own statement; `null` before one was recorded.
+   */
+  readonly tosAcceptance: TosAcceptanceSummary | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }
@@ -117,12 +123,20 @@ const ACCOUNT_COLUMNS = {
   network: connectedAccounts.network,
   faircoinOxyUserId: connectedAccounts.faircoinOxyUserId,
   faircoinRegisteredAt: connectedAccounts.faircoinRegisteredAt,
+  tosAcceptance: latestTosAcceptanceOf(),
   createdAt: connectedAccounts.createdAt,
   updatedAt: connectedAccounts.updatedAt,
 } as const;
 
 function toRow(row: Record<string, unknown>): ConnectedAccountRow {
-  return row as unknown as ConnectedAccountRow;
+  const acceptance = row.tosAcceptance as { date: number | string; termsVersion: string } | null;
+  return {
+    ...row,
+    // `json_build_object` answers a bigint as a JSON number; normalise anyway.
+    tosAcceptance: acceptance
+      ? { date: Number(acceptance.date), termsVersion: acceptance.termsVersion }
+      : null,
+  } as unknown as ConnectedAccountRow;
 }
 
 /** The card half as the create path writes it — read off a provider response, never a request. */

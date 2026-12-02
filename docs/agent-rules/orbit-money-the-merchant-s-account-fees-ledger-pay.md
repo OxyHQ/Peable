@@ -13,6 +13,15 @@ could represent one — a design that adds one supersedes ADR 0015 first.
   (`IS_SELLER` in the repository); `toConnectedAccountDTO` throws on a merchant
   row rather than serialize it as a seller. `/v1/merchants/me` is the
   registration and stays separate.
+- **Embedded accounts and sessions.** New card accounts use Accounts v2 with
+  `dashboard: none` and Stripe as the fee, loss, and onboarding requirements
+  collector. A platform owns its sellers' `role = 'seller'` rows. The seller's
+  explicit acceptance of the current agreements is recorded before an embedded
+  session may be issued. Orbit records the authenticated Oxy user and request
+  context. The platform relays its seller's acceptance for API calls. Stripe
+  collects its agreement in embedded onboarding. `POST /v1/account_sessions`
+  checks merchant ownership and mode, returns a fresh browser credential with
+  `Cache-Control: no-store`, and skips the idempotency response store.
 - **The charge is decided once, at create, and replayed from the row**
   (`services/money/chargeRouting.ts`, `providerRoutingFor`): Oxy's own sale
   (first-party and no seller account) → platform charge, no fee; own onboarded

@@ -33,6 +33,7 @@ import {
   retrieveStripeSetupIntent,
   createStripeCustomer,
   createStripeAccountLink,
+  createStripeAccountSession,
   createStripeConnectedAccountV2,
   createStripePaymentIntent,
   createStripeRefund,
@@ -123,6 +124,8 @@ import {
   UNKNOWN_SETTLEMENT,
   type SettlementReportingProvider,
   type AccountLinkRequest,
+  type AccountSessionRequest,
+  type EmbeddedAccountProvider,
   type CreateAccountRequest,
   type CreatePaymentRequest,
   type CreateTransferRequest,
@@ -436,6 +439,7 @@ export class StripePaymentProvider
   implements
     SettlingPaymentProvider,
     AccountConfiguringProvider,
+    EmbeddedAccountProvider,
     DisputeHandlingProvider,
     SettlementReportingProvider,
     ChargeReadingProvider,
@@ -1411,42 +1415,31 @@ export class StripePaymentProvider
   // Connected accounts
   // -------------------------------------------------------------------------
 
-  /**
-   * Create a connected account (Mercaria ADR 0008 D2-A, D2-C, D2-D).
-   *
-   * **`card_payments` is requested alongside transfers and that is ONE decision
-   * with the readiness path, not two.** Stripe refuses `stripe_transfers`
-   * without `card_payments` outside the US (measured, `country: es`) — and a v2
-   * account with only a `recipient` configuration NEVER emits `account.updated`,
-   * which is the only readiness trigger there is. So the forced `merchant`
-   * configuration is also what makes readiness work. Removing the "unnecessary"
-   * capability breaks onboarding in a way a demo passes: the staleness sweep
-   * still gets every seller to ready, up to six hours late, each raising a drift
-   * row that reads like a flaky provider.
-   */
   async createAccount(request: CreateAccountRequest): Promise<ProviderAccountSnapshot> {
+    const profile = request.businessProfile;
     const created = (await createStripeConnectedAccountV2(
       this.mode,
       {
-        // Derived, not sent: a v2 account created this way reads back through
-        // the v1 API carrying `requirement_collection: stripe` — the property
-        // that keeps identity documents out of this database, obtained by
-        // construction rather than by assertion.
-        // A marketplace seller keeps the express dashboard it always had; a
-        // merchant's OWN account has none — Orbit is the only dashboard the
-        // merchant sees (ADR 0015 §1).
-        dashboard: request.role === 'merchant' ? 'none' : 'express',
+        dashboard: 'none',
+        ...(request.email ? { contact_email: request.email } : {}),
+        ...(profile?.name ? { display_name: profile.name } : {}),
         identity: { country: request.country, entity_type: request.businessType },
         defaults: {
-          responsibilities: {
-            losses_collector: 'application',
-            fees_collector: 'application',
-          },
+          responsibilities: { losses_collector: 'stripe', fees_collector: 'stripe' },
+          ...(profile
+            ? {
+                profile: {
+                  doing_business_as: profile.name ?? undefined,
+                  business_url: profile.url ?? undefined,
+                  product_description: profile.product_description ?? undefined,
+                },
+              }
+            : {}),
         },
         configuration: {
-          merchant: { capabilities: { card_payments: { requested: true } } },
-          recipient: {
-            capabilities: { stripe_balance: { stripe_transfers: { requested: true } } },
+          merchant: {
+            capabilities: { card_payments: { requested: true } },
+            ...(profile?.mcc ? { mcc: profile.mcc } : {}),
           },
         },
         metadata: { ...request.metadata, peable_account_id: request.accountId },
@@ -1468,6 +1461,53 @@ export class StripePaymentProvider
     // account with no capabilities and no requirements — indistinguishable from
     // one that is genuinely blocked.
     return this.getAccount(created.id);
+  }
+
+  async accountSession(request: AccountSessionRequest): Promise<{
+    clientSecret: string;
+    publishableKey: string;
+    expiresAt: Date;
+  }> {
+    const publishableKey = config.stripe[this.mode]?.publishableKey;
+    if (!publishableKey) {
+      throw new ProviderError({
+        provider: 'stripe',
+        stage: 'account',
+        message: 'Embedded account sessions are unavailable in this mode',
+        retryable: false,
+      });
+    }
+    const enabled = { enabled: true };
+    const payouts = {
+      enabled: true,
+      features: { edit_payout_schedule: false, instant_payouts: false, standard_payouts: false },
+    };
+    const configuration = {
+      account_onboarding: enabled,
+      account_management: enabled,
+      notification_banner: enabled,
+      payments: {
+        enabled: true,
+        features: {
+          capture_payments: false,
+          refund_management: false,
+          dispute_management: false,
+        },
+      },
+      payouts,
+      balances: payouts,
+    } satisfies Stripe.AccountSessionCreateParams.Components;
+    const session = await createStripeAccountSession(this.mode, {
+      account: request.providerAccountId,
+      components: Object.fromEntries(
+        request.components.map((component) => [component, configuration[component]]),
+      ),
+    });
+    return {
+      clientSecret: session.client_secret,
+      publishableKey,
+      expiresAt: new Date(session.expires_at * 1000),
+    };
   }
 
   async accountLink(request: AccountLinkRequest): Promise<{ url: string; expiresAt: Date }> {
