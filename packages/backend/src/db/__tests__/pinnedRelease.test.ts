@@ -18,8 +18,11 @@ def emit(v):
  p.write_text(json.dumps(s));print(json.dumps(v));sys.exit(0)
 s['calls'].append(op)
 if op=='describe-services':emit({'services':[s['service']]})
-if op=='list-tasks':emit({'taskArns':[v['taskArn'] for v in s['tasks']]})
-if op=='describe-tasks':emit({'tasks':s['tasks']})
+if op=='list-tasks':
+ desired=arg('--desired-status') if '--desired-status' in a else 'RUNNING'
+ aged=s.get('aged',{}).get(desired,[])
+ emit({'taskArns':[v['taskArn'] for v in s['tasks']]+aged})
+if op=='describe-tasks':emit({'tasks':s['tasks'],'failures':s.get('taskFailures',[])})
 if op=='describe-task-definition':emit(s['definitions'][arg('--task-definition')])
 if op=='deregister-task-definition':
  s['definitions'][arg('--task-definition')]['taskDefinition']['status']='INACTIVE';emit(s['definitions'][arg('--task-definition')])
@@ -397,6 +400,50 @@ describe('pinned ECS release', () => {
       f.remove();
     }
   });
+  // ECS drops a stopped task about an hour after it stops, and list-tasks can
+  // still name it then: a release an hour after the previous one failed here.
+  test('cleans up past a stopped task ECS has already forgotten', () => {
+    const f = fixture();
+    try {
+      expect(f.run('prepare').exitCode).toBe(0);
+      const out = f.outputs();
+      f.setState({
+        ...f.state(),
+        aged: { STOPPED: ['arn:task:aged'] },
+        taskFailures: [{ arn: 'arn:task:aged', reason: 'MISSING' }],
+      });
+      expect(f.run('cleanup').exitCode).toBe(0);
+      expect(f.state().definitions[must(out.task_definition)].taskDefinition.status).toBe(
+        'INACTIVE',
+      );
+      expect(f.state().definitions['arn:td:old'].taskDefinition.status).toBe('ACTIVE');
+    } finally {
+      f.remove();
+    }
+  });
+  for (const [label, listedAs, reason] of [
+    ['a running task cannot be described', 'RUNNING', 'MISSING'],
+    ['a stopped task fails for another reason', 'STOPPED', 'ACCESS_DENIED'],
+  ] as const) {
+    test(`deregisters nothing when ${label}`, () => {
+      const f = fixture();
+      try {
+        expect(f.run('prepare').exitCode).toBe(0);
+        f.setState({
+          ...f.state(),
+          aged: { [listedAs]: ['arn:task:unknown'] },
+          taskFailures: [{ arn: 'arn:task:unknown', reason }],
+        });
+        const result = f.run('cleanup');
+        expect(result.exitCode).toBe(1);
+        expect(result.stderr.toString()).toContain(`Cleanup task lookup failed: ${reason}`);
+        expect(f.state().calls).not.toContain('deregister-task-definition');
+      } finally {
+        f.remove();
+      }
+    });
+  }
+
   test('zero capacity repoints a known pinned revision without a runtime claim', () => {
     const f = fixture('success', true);
     try {
