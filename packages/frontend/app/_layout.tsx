@@ -4,7 +4,7 @@
  * Theme loading strategy (same pattern as Alia):
  * 1. SplashScreen.preventAutoHideAsync() at module level
  * 2. Load persisted theme mode from async storage
- * 3. Mount BloomThemeProvider with correct mode (applies native color scheme
+ * 3. Mount BloomProvider with correct mode (applies native color scheme
  *    synchronously during render via Bloom 0.1.31)
  * 4. Hide splash screen once ready
  *
@@ -26,7 +26,8 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { OxyProvider } from '@oxy.so/services/ui/client';
-import { BloomThemeProvider, useBloomTheme } from '@oxy.so/bloom/theme';
+import { BloomProvider } from '@oxy.so/bloom/provider';
+import { useBloomTheme } from '@oxy.so/bloom/theme';
 import { OverlayInertBoundary, PortalOutlet, PortalProvider } from '@oxy.so/bloom/portal';
 import { ToastOutlet } from '@oxy.so/bloom/toast';
 import type { ThemeMode } from '@oxy.so/bloom/theme';
@@ -313,7 +314,8 @@ export default function RootLayout() {
           took the native keyboard events, so every keyboard hook under OxyProvider read
           a closed keyboard. */}
       <SafeAreaProvider>
-        <BloomThemeProvider
+        <BloomProvider
+          locale={language}
           mode={mode}
           colorPreset="blue"
           onModeChange={handleModeChange}
@@ -362,7 +364,7 @@ export default function RootLayout() {
               </BottomSheetModalProvider>
             </ImageResolverProvider>
           </OxyProvider>
-        </BloomThemeProvider>
+        </BloomProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );

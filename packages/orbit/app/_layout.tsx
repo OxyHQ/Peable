@@ -3,7 +3,7 @@
  * `(orbit)/_layout.tsx`, the ONE place that decides what a signed-out visitor
  * sees, so no screen makes that decision a second time.
  *
- * `BloomThemeProvider` sits above everything that could call `useTheme`
+ * `BloomProvider` sits above everything that could call `useTheme`
  * (including the sign-in screen), as Bloom requires. No `ToastOutlet` here:
  * `OxyProvider` already renders one, and a second makes every toast render
  * twice, one over the other.
@@ -16,7 +16,7 @@ import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { OxyProvider } from '@oxy.so/services/ui/client';
-import { BloomThemeProvider } from '@oxy.so/bloom/theme';
+import { BloomProvider } from '@oxy.so/bloom/provider';
 import { OverlayInertBoundary, PortalOutlet, PortalProvider } from '@oxy.so/bloom/portal';
 import { ImageResolverProvider } from '@oxy.so/bloom/image-resolver';
 import { oxyServices } from '@/api/client';
@@ -41,10 +41,11 @@ function LocalizedSlot() {
 }
 
 export default function RootLayout() {
+  const locale = useLocale();
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
-        <BloomThemeProvider defaultMode="system" defaultColorPreset="blue">
+        <BloomProvider locale={locale} defaultMode="system" defaultColorPreset="blue">
           <StatusBar style="auto" />
           <OxyProvider
             oxyServices={oxyServices}
@@ -71,7 +72,7 @@ export default function RootLayout() {
               </PortalProvider>
             </ImageResolverProvider>
           </OxyProvider>
-        </BloomThemeProvider>
+        </BloomProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );
