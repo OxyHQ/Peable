@@ -155,9 +155,9 @@ Configuration (`src/config.ts`), each with a production default:
 client), `EXPO_PUBLIC_GATEWAY_API_URL`, `EXPO_PUBLIC_OXY_CONSOLE_URL` (where Team links
 for member changes).
 
-For local development against a local gateway, `http://localhost:8082` must be in the
-backend's `PEABLE_ALLOWED_ORIGINS` (it is in `packages/backend/.env.example`);
-`https://orbit.peable.to` is built into `config.ts`.
+For local development against a local gateway, run the backend with `NODE_ENV=development`:
+it then admits `http://localhost:8082` (and `:8081`). `https://orbit.peable.to` is a
+constant in `config.ts`.
 
 ## Deploy
 

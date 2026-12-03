@@ -100,3 +100,12 @@ not run.
   approved Peable Tax settings. Every Checkout Session with `automatic_tax`
   is refused (`tax_settings_not_active`) until the merchant's owner approves
   them in Orbit.
+
+## Amendment (2026-12-03): no switch, no unsuffixed account id
+
+`STRIPE_ENABLED` is retired. A mode's card rail runs when the mode holds its
+secret key and both endpoint secrets, which is what the switch already required
+in production. The unsuffixed `STRIPE_ACCOUNT_ID` fallback is gone as well: the
+account pin is `STRIPE_ACCOUNT_ID_{TEST,LIVE}` only. Production carries
+`STRIPE_ACCOUNT_ID_LIVE` and the `STRIPE_*_LIVE` secrets, and nothing else for
+Stripe.

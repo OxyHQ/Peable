@@ -34,14 +34,8 @@ export function assertLocalStripeTestEnvironment(env: Record<string, string | un
   if (live.some((value) => value !== undefined && value.trim() !== '')) {
     throw new Error('Local test refuses any Stripe live-mode setting');
   }
-  if (
-    env.STRIPE_ENABLED !== 'true' ||
-    !env.STRIPE_WEBHOOK_SECRET_TEST ||
-    !env.STRIPE_CONNECT_WEBHOOK_SECRET_TEST
-  ) {
-    throw new Error(
-      'Local test requires the enabled provider and both test webhook signing secrets',
-    );
+  if (!env.STRIPE_WEBHOOK_SECRET_TEST || !env.STRIPE_CONNECT_WEBHOOK_SECRET_TEST) {
+    throw new Error('Local test requires both test webhook signing secrets');
   }
   if (!/^acct_[A-Za-z0-9]+$/.test(env.PEABLE_TEST_STRIPE_ACCOUNT ?? '')) {
     throw new Error('Local test requires the explicitly approved Stripe account id');

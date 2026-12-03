@@ -157,3 +157,12 @@ reports what moved and attributes the cost to nobody.
   seller payout, including on an Oxy-operated marketplace.
 - Provider expansion is recorded as proposed work in
   [ADR 0026](0026-payment-orchestration.md).
+
+## Amendment (2026-12-03): the gate and the default fee are constants
+
+`ORBIT_THIRD_PARTY_LIVE_PAYMENTS`, `ORBIT_FEE_PERCENT_BPS` and `ORBIT_FEE_FIXED`
+are retired. The owner had opened the gate in production (`true`) and the default
+fee was never set (zero), so `config.orbit` now holds the constants
+`thirdPartyLivePayments: true`, `defaultFeePercentBps: 0` and
+`defaultFeeFixed: {}`. A fee that an agreement names belongs in `fee_schedules`.
+To close the gate again, change the constant and deploy.

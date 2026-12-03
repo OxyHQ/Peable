@@ -9,7 +9,7 @@ import { createTaxService, type TaxService } from './taxService';
 /**
  * The deployment's tax providers: Stripe Tax once for each mode whose key the
  * deployment holds (ADR 0017) — the Tax Calculation API needs no card rail, so
- * this does not depend on `STRIPE_ENABLED`. A merchant is calculated only by
+ * this does not depend on the card rail being complete. A merchant is calculated only by
  * the one in its own mode; with none for that mode, every sale a registration
  * covers fails closed.
  */

@@ -47,7 +47,7 @@ const SETTLEMENT_CURRENCY_PATTERN = '^[A-Z]{3,4}$';
  *
  * Operator data — a merchant never writes its own fee. A merchant with no row
  * for a (method, currency) is charged the deployment default
- * (`ORBIT_FEE_PERCENT_BPS` / `ORBIT_FEE_FIXED`); an Oxy first-party merchant is
+ * (`config.orbit.defaultFeePercentBps` / `defaultFeeFixed`, both zero); an Oxy first-party merchant is
  * charged nothing whatever this table says (platform charges carry no fee).
  */
 export const feeSchedules = pgTable(

@@ -32,7 +32,8 @@ could represent one — a design that adds one supersedes ADR 0015 first.
   account and mode. Historical destination charges retain their stored
   routing. New direct charges and Oxy own sales cannot fund seller transfers.
 - **The live gate is `config.orbit.thirdPartyLivePayments`.**
-  `ORBIT_THIRD_PARTY_LIVE_PAYMENTS` defaults to false. Third-party direct
+  It is the constant `true` in `config.ts` (the owner opened it; the environment
+  no longer sets it), and a test closes it by assigning the field. Third-party direct
   charges and connected seller payouts take the gate even for a first-party
   marketplace such as Mercaria. The test mode path uses the same account
   readiness checks.

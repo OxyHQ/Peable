@@ -65,8 +65,8 @@ export function faircoinRecipientOf(
 }
 
 /**
- * ADR 0002's deployment gate: `testnet` always mints; `mainnet` only where the
- * deployment says `PEABLE_SOCIAL_PAY_NETWORK=mainnet`. The SAME gate as
+ * ADR 0002's deployment gate: `testnet` always mints; `mainnet` only where
+ * `config.socialPayNetwork` is `mainnet` (a constant, open since 2026-11-07). The SAME gate as
  * `@username` payments, because they are the same addresses.
  */
 export function identityNetworkOpen(network: NetworkType): boolean {

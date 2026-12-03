@@ -6,8 +6,8 @@ export async function verifyStripeAccountIdentity(input: {
 }): Promise<void> {
   if (!input.enabled) return;
   if (!/^acct_[A-Za-z0-9]+$/.test(input.expectedAccountId ?? ''))
-    throw new Error('STRIPE_ACCOUNT_ID is required before enabling the card rail');
+    throw new Error('STRIPE_ACCOUNT_ID_<MODE> is required before enabling the card rail');
   const account = await input.readAccount();
   if (account.id !== input.expectedAccountId)
-    throw new Error('Stripe credential does not match the configured STRIPE_ACCOUNT_ID');
+    throw new Error('Stripe credential does not match the configured STRIPE_ACCOUNT_ID_<MODE>');
 }

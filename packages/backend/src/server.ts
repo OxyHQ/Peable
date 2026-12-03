@@ -268,7 +268,7 @@ export function createGateway(deps: GatewayDeps = {}): Gateway {
   // `appOrigins`: `createOxyCors`'s built-in Oxy-family allowlist only trusts
   // ONE-LABEL `*.oxy.so` subdomains, so a two-label host like the F2.5
   // dashboard (`dashboard.peable.to`) must be listed explicitly via
-  // `config.allowedOrigins` (`PEABLE_ALLOWED_ORIGINS`) — the SAME list the
+  // `config.allowedOrigins` (constants in `config.ts`) — the SAME list the
   // Socket.IO's `createOxySocketCors` below reads.
   // A browser reading a response may see which request it was and whether it
   // is a replay of an earlier one (ADR 0014 D1, D3).
@@ -441,7 +441,9 @@ export function createGateway(deps: GatewayDeps = {}): Gateway {
  * own — and both are deliberately started per PROCESS, so N tasks share the
  * queue through `SKIP LOCKED` rather than needing a leader.
  */
-export async function start(options: { listenHost?: string } = {}): Promise<Gateway> {
+export async function start(
+  options: { listenHost?: string; listenPort?: number } = {},
+): Promise<Gateway> {
   const database = await connectPostgres();
   for (const mode of ['test', 'live'] as const) {
     const providerConfig = config.stripe[mode];
@@ -547,7 +549,7 @@ export async function start(options: { listenHost?: string } = {}): Promise<Gate
   if (config.oxyFiles.reconciliationMode !== 'off') {
     startReferenceReconciliation({ dryRun: config.oxyFiles.reconciliationMode === 'dry-run' });
   }
-  gateway.httpServer.listen(config.port, options.listenHost);
+  gateway.httpServer.listen(options.listenPort ?? config.port, options.listenHost);
   return gateway;
 }
 

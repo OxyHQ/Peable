@@ -23,7 +23,7 @@ evidence, the merchant's `business_logo`) uses the row, never the Oxy file. Rule
 - **Every use writes its reference sync in the same transaction**
   (`enqueueReferenceSync`, called only from `db/merchants/merchantRepository.ts`
   and `db/files/fileRepository.ts`); `services/oxyFiles/referenceSync.ts` makes
-  Oxy agree, and the daily reconciliation (`OXY_FILE_RECONCILIATION_MODE`, `bun
+  Oxy agree, and the daily reconciliation (always `apply`; `bun
   run oxy-files:reconcile`) repairs the rest, one run per entity type. A new
   kind of file use is a new `OXY_FILE_ENTITY_TYPES` member, and the exhaustive
   switches (`isReferenceWanted`, `inventoryFor`, `fileEvents.ts`) will not

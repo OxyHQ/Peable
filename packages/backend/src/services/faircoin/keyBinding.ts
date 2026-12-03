@@ -36,8 +36,8 @@
  * settlement to its next poll.
  *
  * The same retire path closes ADR 0002's network gate again: while the
- * deployment does not open a payment's network (`PEABLE_SOCIAL_PAY_NETWORK`
- * back at `testnet`), an identity payment on it still waiting for the payer is
+ * deployment does not open a payment's network (`config.socialPayNetwork`
+ * narrowed to `testnet`), an identity payment on it still waiting for the payer is
  * canceled `faircoin_network_closed` — by the payer surfaces before they
  * answer and by the sweep — with no Oxy read, and its order stays open. A
  * broadcast one is left to settle: the coins are already on chain.
