@@ -12,6 +12,7 @@ import {
 import { t } from '../i18n';
 import { modeForEnvironment } from '../scope/scope';
 import { useOrbitScope } from '../scope/ScopeProvider';
+import { TermsNoticeBanner } from '../termsNotice/TermsNoticeBanner';
 import { CommandPalette } from './CommandPalette';
 import { activeDestination, groupOf, navModel, type NavModel, type NavRow } from './destinations';
 import { orbitIcon } from './icons';
@@ -182,7 +183,12 @@ export function OrbitShell({ children }: { children: ReactNode }) {
         drawerOpenLabel={t('shell.sidebar.open')}
         drawerCloseLabel={t('shell.sidebar.close')}
         sidebar={sidebar}
-        header={<TopBar onSearch={openSearch} />}
+        header={
+          <>
+            <TopBar onSearch={openSearch} />
+            <TermsNoticeBanner />
+          </>
+        }
         topBar={test ? <TestModeStrip /> : undefined}
         topBarVisibility="always"
       >

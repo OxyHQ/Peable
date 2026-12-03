@@ -51,6 +51,11 @@ export const SHELL_EN: Record<string, string> = {
   'shell.help.sidebar': 'Collapse or expand the sidebar',
   'shell.help.close': 'Close',
   'shell.notifications': 'Notifications',
+  'shell.termsNotice.body':
+    "We're updating our Terms and Privacy Policy. Changes take effect on {date}.",
+  'shell.termsNotice.terms': 'Terms',
+  'shell.termsNotice.privacy': 'Privacy Policy',
+  'shell.termsNotice.dismiss': 'Dismiss',
 
   'shell.breadcrumb': 'Breadcrumb',
   'shell.list.count': '{count} shown',
@@ -103,6 +108,11 @@ export const SHELL_ES: Record<string, string> = {
   'shell.help.sidebar': 'Contraer o expandir la barra lateral',
   'shell.help.close': 'Cerrar',
   'shell.notifications': 'Notificaciones',
+  'shell.termsNotice.body':
+    'Estamos actualizando nuestros Términos y la Política de privacidad. Los cambios se aplican a partir del {date}.',
+  'shell.termsNotice.terms': 'Términos',
+  'shell.termsNotice.privacy': 'Política de privacidad',
+  'shell.termsNotice.dismiss': 'Cerrar aviso',
 
   'shell.breadcrumb': 'Ruta de navegación',
   'shell.list.count': '{count} mostrados',
