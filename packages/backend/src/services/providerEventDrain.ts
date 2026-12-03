@@ -22,8 +22,58 @@ import { processProviderEvent } from './providers/eventProcessor';
 const DEFAULT_POLL_INTERVAL_MS = 5_000;
 const DEFAULT_BATCH_SIZE = 50;
 
+/** How long a failed or unmatched event is left alone, doubling per retry up to the cap. */
+const DEFER_INITIAL_MS = 10_000;
+const DEFER_MAX_MS = 10 * 60_000;
+/** A ledger never grows past this: the oldest entries are forgotten first. */
+const DEFER_MAX_ENTRIES = 5_000;
+
+/**
+ * The events the drain is backing off from.
+ *
+ * An event that fails or names an object nobody claims stays unprocessed, on
+ * purpose (an operator sees it; an unlinked create may still commit). But it
+ * is also the OLDEST unprocessed row, and the drain reads oldest first: a
+ * batch's worth of such rows was fetched on every pass and nothing behind it
+ * was ever examined. The first live card payment settled nothing for exactly
+ * that reason — fifty unrelated `capability.updated` rows held the batch.
+ *
+ * In memory, on purpose: a restart simply tries them all again, and no
+ * migration stands between this and a settled payment.
+ */
+export class DrainDeferrals {
+  private readonly entries = new Map<string, { until: number; delayMs: number }>();
+
+  constructor(private readonly now: () => number = Date.now) {}
+
+  /** The ids to leave out of this pass's batch. */
+  active(): string[] {
+    const at = this.now();
+    const ids: string[] = [];
+    for (const [id, entry] of this.entries) if (entry.until > at) ids.push(id);
+    return ids;
+  }
+
+  defer(id: string): void {
+    const previous = this.entries.get(id);
+    const delayMs = previous ? Math.min(previous.delayMs * 2, DEFER_MAX_MS) : DEFER_INITIAL_MS;
+    this.entries.delete(id);
+    this.entries.set(id, { until: this.now() + delayMs, delayMs });
+    if (this.entries.size > DEFER_MAX_ENTRIES) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest !== undefined) this.entries.delete(oldest);
+    }
+  }
+
+  settle(id: string): void {
+    this.entries.delete(id);
+  }
+}
+
 export interface DrainPassOptions {
   readonly batchSize?: number;
+  /** Back off from events that fail or match nothing, so they never starve newer ones. */
+  readonly deferrals?: DrainDeferrals;
 }
 
 export interface DrainPassResult {
@@ -56,6 +106,7 @@ export async function runProviderEventDrainPass(
   const events = await findUnprocessedProviderEvents(
     getDb(),
     options.batchSize ?? DEFAULT_BATCH_SIZE,
+    options.deferrals?.active() ?? [],
   );
 
   let applied = 0;
@@ -66,6 +117,11 @@ export async function runProviderEventDrainPass(
 
   for (const event of events) {
     const outcome = await processProviderEvent(event);
+    if (outcome.kind === 'failed' || outcome.kind === 'unmatched') {
+      options.deferrals?.defer(event.id);
+    } else {
+      options.deferrals?.settle(event.id);
+    }
     switch (outcome.kind) {
       case 'applied':
         applied += 1;
@@ -98,10 +154,11 @@ export interface StartDrainOptions extends DrainPassOptions {
 export function startProviderEventDrain(options: StartDrainOptions = {}): void {
   if (timer !== null) return;
   let running = false;
+  const deferrals = options.deferrals ?? new DrainDeferrals();
   timer = setInterval(() => {
     if (running) return;
     running = true;
-    void runProviderEventDrainPass(options)
+    void runProviderEventDrainPass({ ...options, deferrals })
       .catch((error: unknown) => {
         process.emitWarning(
           `Peable provider event drain tick failed: ${

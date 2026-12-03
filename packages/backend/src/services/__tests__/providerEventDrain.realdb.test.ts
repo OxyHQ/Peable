@@ -18,7 +18,7 @@ import {
   linkProviderObject,
 } from '../../db/payments/paymentIntentRepository';
 import { events } from '../../db/schema';
-import { runProviderEventDrainPass } from '../providerEventDrain';
+import { DrainDeferrals, runProviderEventDrainPass } from '../providerEventDrain';
 import {
   gatewayDb,
   seedIntent,
@@ -263,6 +263,56 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('the provider event drain', () => {
     expect(result.failed).toBeGreaterThanOrEqual(1);
     expect(result.applied).toBeGreaterThanOrEqual(1);
     expect((await findIntentByPublicId(gatewayDb(), intent.publicId))?.status).toBe('succeeded');
+  });
+
+  /**
+   * The first live card payment settled nothing: fifty events that fail on
+   * every pass were the OLDEST unprocessed rows, so the drain fetched exactly
+   * them, batch after batch, and never reached the payment behind them. A
+   * failed or unmatched event now backs off, and the rows behind it get their
+   * turn.
+   */
+  it('does not let events that keep failing starve the payment behind them', async () => {
+    const intent = await linkedCardIntent('pi_stripe_behind_poison');
+    // More poison than one batch holds, all older than the payment's event.
+    for (let i = 0; i < 4; i += 1) await storeEvent('payment_intent.succeeded', null);
+    await storeEvent('payment_intent.succeeded', 'pi_stripe_behind_poison');
+
+    const deferrals = new DrainDeferrals();
+    for (let pass = 0; pass < 30; pass += 1) {
+      await runProviderEventDrainPass({ batchSize: 2, deferrals });
+      const row = await findIntentByPublicId(gatewayDb(), intent.publicId);
+      if (row?.status === 'succeeded') break;
+    }
+    expect((await findIntentByPublicId(gatewayDb(), intent.publicId))?.status).toBe('succeeded');
+  });
+
+  it('retries a deferred event once its back-off has passed', async () => {
+    let clock = 1_000_000;
+    const deferrals = new DrainDeferrals(() => clock);
+    deferrals.defer('evt-a');
+    expect(deferrals.active()).toEqual(['evt-a']);
+    clock += 10_001;
+    expect(deferrals.active()).toEqual([]);
+    // Failing again doubles the wait; settling forgets it.
+    deferrals.defer('evt-a');
+    clock += 10_001;
+    expect(deferrals.active()).toEqual(['evt-a']);
+    deferrals.settle('evt-a');
+    expect(deferrals.active()).toEqual([]);
+  });
+
+  /**
+   * The platform's own account changing (a capability, say) names no
+   * connected account: there is nothing to refresh, and retrying it forever
+   * is what filled the batch.
+   */
+  it('marks an account event of the platform itself handled', async () => {
+    const eventId = await storeEvent('capability.updated', null);
+    await runProviderEventDrainPass();
+    const stored = await findProviderEventById(gatewayDb(), eventId);
+    expect(stored?.processedAt).not.toBeNull();
+    expect(stored?.processingError).toBeNull();
   });
 
   /**
