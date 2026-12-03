@@ -204,6 +204,30 @@ def rollout():
     print('Pinned rollout verified (zero capacity explicitly recorded without runtime claim)')
 
 
+def live_task_definitions():
+    """The definitions that tasks of this family which are not STOPPED still use."""
+    listed = {}
+    # RUNNING desired status includes pending tasks; STOPPED includes tasks
+    # still draining. Inspect lastStatus so neither loses its definition.
+    for desired in ['RUNNING', 'STOPPED']:
+        listed[desired] = set(aws('ecs', 'list-tasks', '--cluster', required('CLUSTER'), '--family', required('TASK_FAMILY'), '--desired-status', desired)['taskArns'])
+    # ECS forgets a stopped task about an hour after it stops, and list-tasks
+    # can still name it then while describe-tasks answers MISSING. Such a task
+    # runs nothing, so it holds no definition. Any other failure, and a MISSING
+    # task that should be running, is unknown and stops the cleanup.
+    forgettable = listed['STOPPED'] - listed['RUNNING']
+    tasks = sorted(listed['RUNNING'] | listed['STOPPED'])
+    found = set()
+    for offset in range(0, len(tasks), 100):
+        data = aws('ecs', 'describe-tasks', '--cluster', required('CLUSTER'), '--tasks', *tasks[offset:offset + 100])
+        unknown = [failure for failure in data.get('failures', []) if not (failure.get('reason') == 'MISSING' and failure.get('arn') in forgettable)]
+        # Only ECS's bounded reason code is printed, never the payload.
+        reasons = sorted({reason if re.fullmatch(r'[A-Za-z_]{1,40}', reason := str(failure.get('reason'))) else 'unknown' for failure in unknown})
+        check(not unknown, 'Cleanup task lookup failed: ' + ','.join(reasons))
+        found.update(task['taskDefinitionArn'] for task in data['tasks'] if task['lastStatus'] != 'STOPPED')
+    return found
+
+
 def cleanup():
     directory = Path(required('RELEASE_RECEIPT_DIR'))
     if not (directory / 'registered.json').exists():
@@ -217,17 +241,7 @@ def cleanup():
     for arn in owned:
         svc = service()
         referenced = {svc['taskDefinition'], *(d['taskDefinition'] for d in svc['deployments'])}
-        tasks = set()
-        # RUNNING desired status includes pending tasks; STOPPED includes tasks
-        # still draining. Inspect lastStatus so neither loses its definition.
-        for desired in ['RUNNING', 'STOPPED']:
-            tasks.update(aws('ecs', 'list-tasks', '--cluster', required('CLUSTER'), '--family', required('TASK_FAMILY'), '--desired-status', desired)['taskArns'])
-        tasks = sorted(tasks)
-        if tasks:
-            for offset in range(0, len(tasks), 100):
-                data = aws('ecs', 'describe-tasks', '--cluster', required('CLUSTER'), '--tasks', *tasks[offset:offset + 100])
-                check(not data.get('failures'), 'Cleanup task lookup failed')
-                referenced.update(task['taskDefinitionArn'] for task in data['tasks'] if task['lastStatus'] != 'STOPPED')
+        referenced.update(live_task_definitions())
         if arn in retained or arn in referenced:
             outcomes.append({'taskDefinition': arn, 'action': 'retained'})
         else:
@@ -235,7 +249,6 @@ def cleanup():
             check(result['taskDefinition']['status'] == 'INACTIVE', 'Task definition cleanup was not confirmed')
             outcomes.append({'taskDefinition': arn, 'action': 'deregistered'})
         receipt('cleanup', outcomes)
-
 
 
 try:
