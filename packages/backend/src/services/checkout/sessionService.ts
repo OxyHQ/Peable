@@ -140,13 +140,15 @@ import {
   storedCustomFieldsOf,
 } from './params';
 import { subscriptionCheckoutFulfiller } from './subscriptionFulfiller';
-import { checkoutTax, type CheckoutTaxResult } from './tax';
+import { checkoutTax, type CheckoutTaxResult, type PayerSignals } from './tax';
 import { orderTotals, type TotalsDiscount, type TotalsLine, taxBases } from './totals';
 
 export interface CheckoutDeps {
   /** Peable Tax — required for `automatic_tax`; a session without it never calls it. */
   readonly tax?: TaxService | undefined;
   readonly now?: () => Date;
+  /** The payer's connection (the request), when the edge placed it: tax's second kind of evidence. */
+  readonly payer?: PayerSignals | undefined;
 }
 
 const DAY_SECONDS = 24 * 3600;
@@ -899,6 +901,7 @@ async function priceOrder(
     currency: session.currency,
     address: details.address,
     lines: taxLinesOf(lines, totalsLines, bases.bases),
+    payer: deps.payer,
   });
   const priced = orderTotals(totalsLines, discount, context, tax.taxes);
   if (!priced.ok) throw discountError(priced.reason, discountParam);
@@ -1356,6 +1359,75 @@ export async function sessionForPayer(session: CheckoutSessionRow): Promise<Chec
   return (await findSessionById(db, session.id)) ?? session;
 }
 
+/** A committed calculation is trusted only while this much of its life is left. */
+const CALCULATION_MIN_REMAINING_MS = 120_000;
+
+/**
+ * Whether the order already carries a tax calculation that is complete and has
+ * time left, so confirm can commit the price the payer saw as it stands.
+ */
+async function committedTaxStands(
+  session: CheckoutSessionRow,
+  merchant: MerchantRow,
+  deps: CheckoutDeps,
+  now: Date,
+): Promise<boolean> {
+  if (!session.automaticTax) return false;
+  if (session.automaticTaxStatus !== 'complete' || session.taxCalculationId === null) return false;
+  if (!deps.tax) return false;
+  try {
+    const calculation = await deps.tax.retrieveCalculation(merchant, session.taxCalculationId);
+    return calculation.expires_at * 1000 - now.getTime() > CALCULATION_MIN_REMAINING_MS;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The tax of an open order, priced BEFORE the payer is shown a price and a
+ * button — on load, and again whenever the country changes (the payer's edit
+ * re-prices through {@link updateSessionAsPayer}). An order that is not yet
+ * complete is priced with the country the payer already gave or, for a payer
+ * who gave none, the one their connection is in (what Stripe Checkout
+ * pre-selects); the payer can change it. Best effort: the order is shown as
+ * it stands when this cannot be done, and the payer's own edit retries it.
+ */
+export async function primeSessionTax(
+  session: CheckoutSessionRow,
+  merchant: MerchantRow,
+  deps: CheckoutDeps = {},
+): Promise<CheckoutSessionRow> {
+  const now = deps.now?.() ?? new Date();
+  if (session.status !== 'open' || session.mode === 'setup' || !session.automaticTax) {
+    return session;
+  }
+  if (session.paymentIntentId !== null || session.setupIntentId !== null) return session;
+  if (session.automaticTaxStatus === 'complete') return session;
+  // A refusal is retried at most every few seconds: a provider outage is not hammered.
+  if (
+    session.automaticTaxStatus === 'failed' &&
+    now.getTime() - session.updatedAt.getTime() < PRIME_RETRY_MS
+  ) {
+    return session;
+  }
+  const known = session.customerDetails?.address?.country ?? null;
+  const country = known ?? deps.payer?.ipCountry ?? null;
+  if (!country) return session;
+  try {
+    return await updateSessionAsPayer(
+      session,
+      merchant,
+      known ? {} : { customer_details: { address: { country } } },
+      deps,
+    );
+  } catch {
+    return session;
+  }
+}
+
+/** How long a failed order's tax waits before a load tries it again. */
+const PRIME_RETRY_MS = 5_000;
+
 /**
  * `POST /v1/checkout_sessions/:id/public/confirm` — lock the order and create
  * its payment (or setup), in the method the payer chose (ADR 0021 D3).
@@ -1383,10 +1455,12 @@ export async function confirmSessionAsPayer(
   const missing = missingField(session, lines);
   if (missing) throw missing;
 
-  // Re-price with a FRESH tax calculation: the one the payer last saw may have
-  // expired, and the amount the payment is created for is the one committed.
+  // Re-price with a FRESH tax calculation when the one the payer last saw has
+  // expired: the amount the payment is created for is the one committed. A
+  // calculation still in force IS the committed price, and confirm then needs
+  // no tax provider at all — a confirm never fails on tax the payer already saw.
   let current = session;
-  if (session.mode !== 'setup') {
+  if (session.mode !== 'setup' && !(await committedTaxStands(session, merchant, deps, now))) {
     const discount = await sessionDiscount(session);
     const { totals, tax } = await priceOrder(
       merchant,

@@ -47,6 +47,8 @@ export default {
   selectOption: '请选择',
   consentPrefix: '我同意',
   termsLink: '服务条款',
+  taxCalculating: '正在计算税费…',
+  taxRetry: '重试',
   taxNeedsAddress: '请输入你的账单地址以计算税费。',
   taxFailed: '无法为此地址计算税费，因此无法支付此订单。请检查地址或联系商家。',
   pay: '付款',

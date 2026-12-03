@@ -421,7 +421,7 @@ test('the cancel link is offered before payment and gone once the order is locke
   expect(screen.queryByRole('link', { name: /Back to Test Merchant/ })).toBeNull();
 });
 
-test('tax that cannot be calculated fails closed: no payment', () => {
+test('tax that cannot be calculated fails closed: no payment, and the payer can try again', async () => {
   render(
     <CheckoutPage
       initialSession={sessionFixture({ automatic_tax: { enabled: true, status: 'failed' } })}
@@ -429,9 +429,110 @@ test('tax that cannot be calculated fails closed: no payment', () => {
     />,
   );
   expect(screen.getByRole('alert').textContent).toContain('Tax cannot be calculated');
-  expect((screen.getByRole('button', { name: 'Pay €20.00' }) as HTMLButtonElement).disabled).toBe(
-    true,
+  // No price is promised before the tax is known, and the button cannot be pressed.
+  expect(screen.getByTestId('amount-total').textContent).toBe('—');
+  expect(
+    (screen.getByRole('button', { name: 'Calculating tax…' }) as HTMLButtonElement).disabled,
+  ).toBe(true);
+  mocks.updateCheckoutSession.mockImplementation(async () =>
+    sessionFixture({
+      automatic_tax: { enabled: true, status: 'complete' },
+      customer_details: {
+        email: null,
+        name: null,
+        phone: null,
+        address: {
+          country: 'ES',
+          line1: null,
+          line2: null,
+          city: null,
+          state: null,
+          postal_code: null,
+        },
+        tax_ids: [],
+      },
+    }),
   );
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Pay €20.00' })).toBeTruthy());
+  expect(screen.getByTestId('amount-total').textContent).toBe('€20.00');
+});
+
+test('the price and the button wait for a country, then follow it', async () => {
+  render(
+    <CheckoutPage
+      initialSession={sessionFixture({
+        automatic_tax: { enabled: true, status: 'requires_location_inputs' },
+      })}
+      clientSecret={SECRET}
+    />,
+  );
+  expect(screen.getByTestId('amount-total').textContent).toBe('—');
+  expect(
+    (screen.getByRole('button', { name: 'Calculating tax…' }) as HTMLButtonElement).disabled,
+  ).toBe(true);
+  // Country only: a digital good asks for no street address.
+  expect(screen.queryByLabelText('Address line 1')).toBeNull();
+  mocks.updateCheckoutSession.mockImplementation(async () =>
+    sessionFixture({
+      automatic_tax: { enabled: true, status: 'complete' },
+      total_details: { amount_discount: '0', amount_tax: '347', amount_shipping: '0' },
+      customer_details: {
+        email: null,
+        name: null,
+        phone: null,
+        address: {
+          country: 'ES',
+          line1: null,
+          line2: null,
+          city: null,
+          state: null,
+          postal_code: null,
+        },
+        tax_ids: [],
+      },
+    }),
+  );
+  fireEvent.change(screen.getByLabelText('Country'), { target: { value: 'ES' } });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Pay €20.00' })).toBeTruthy());
+  expect(mocks.updateCheckoutSession.mock.calls[0]?.[2]).toEqual({
+    customer_details: { address: { country: 'ES' } },
+  });
+  expect(screen.getByTestId('amount-total').textContent).toBe('€20.00');
+});
+
+test('a double click on pay confirms once', async () => {
+  let release: (() => void) | undefined;
+  mocks.updateCheckoutSession.mockImplementation(async () => sessionFixture());
+  mocks.confirmCheckoutSession.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        release = () =>
+          resolve(sessionFixture({ payment_intent: intentFixture({ rail: 'card' }) }));
+      }),
+  );
+  render(
+    <CheckoutPage
+      initialSession={sessionFixture({
+        customer_details: {
+          email: 'p@example.com',
+          name: null,
+          phone: null,
+          address: null,
+          tax_ids: [],
+        },
+      })}
+      clientSecret={SECRET}
+    />,
+  );
+  const pay = screen.getByRole('button', { name: 'Pay €20.00' });
+  fireEvent.click(pay);
+  fireEvent.click(pay);
+  fireEvent.submit(pay.closest('form') as HTMLFormElement);
+  await waitFor(() => expect(mocks.confirmCheckoutSession).toHaveBeenCalledTimes(1));
+  release?.();
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'Payment' })).toBeTruthy());
+  expect(mocks.confirmCheckoutSession).toHaveBeenCalledTimes(1);
 });
 
 test("the merchant's branding becomes the page's CSS variables and the provider's appearance", async () => {

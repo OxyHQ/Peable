@@ -186,9 +186,12 @@ export function OrderSummary({
   errors,
   onQuantity,
   onPromotionCode,
+  taxReady = true,
 }: {
   session: CheckoutSessionPublic;
   editable: boolean;
+  /** False while the order's tax is not known: no tax or total is shown until it is. */
+  taxReady?: boolean;
   /** Field errors, keyed by `line:<id>` for a line and `promotion_code` for the code. */
   errors: Readonly<Record<string, string>>;
   onQuantity: (lineId: string, quantity: number) => void;
@@ -262,12 +265,12 @@ export function OrderSummary({
         {(session.automatic_tax.enabled || !isZero(details.amount_tax)) && (
           <div className="totals__row">
             <dt>{t('tax')}</dt>
-            <dd>{money(details.amount_tax)}</dd>
+            <dd>{taxReady ? money(details.amount_tax) : '—'}</dd>
           </div>
         )}
         <div className="totals__row totals__row--total">
           <dt>{t('total')}</dt>
-          <dd data-testid="amount-total">{money(session.amount_total)}</dd>
+          <dd data-testid="amount-total">{taxReady ? money(session.amount_total) : '—'}</dd>
         </div>
       </dl>
     </section>

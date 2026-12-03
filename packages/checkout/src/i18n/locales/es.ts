@@ -46,6 +46,8 @@ export default {
   selectOption: 'Elige una opción',
   consentPrefix: 'Acepto las',
   termsLink: 'condiciones del servicio',
+  taxCalculating: 'Calculando impuestos…',
+  taxRetry: 'Reintentar',
   taxNeedsAddress: 'Introduce tu dirección de facturación para calcular los impuestos.',
   taxFailed:
     'No se pueden calcular los impuestos para esta dirección, así que este pedido no se puede pagar. Revisa la dirección o contacta con el comercio.',

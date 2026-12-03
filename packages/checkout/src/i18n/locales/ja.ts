@@ -46,6 +46,8 @@ export default {
   selectOption: '選択してください',
   consentPrefix: '次の内容に同意します：',
   termsLink: '利用規約',
+  taxCalculating: '税額を計算中…',
+  taxRetry: '再試行',
   taxNeedsAddress: '税額を計算するには請求先住所を入力してください。',
   taxFailed:
     'この住所では税額を計算できないため、このご注文はお支払いいただけません。住所をご確認いただくか、販売者にお問い合わせください。',

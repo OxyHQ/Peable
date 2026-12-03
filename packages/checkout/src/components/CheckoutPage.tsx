@@ -14,6 +14,7 @@ import {
 import { BrandHeader } from './BrandHeader';
 import { CheckoutView } from './CheckoutView';
 import {
+  addressParams,
   DetailsForm,
   type DetailsDraft,
   detailsFieldNames,
@@ -94,6 +95,12 @@ export function CheckoutPage({
     initialSession.payment_intent?.rail ?? (methods.includes('card') ? 'card' : 'faircoin'),
   );
   const faircoinUnavailable = useFaircoinUnavailableText(session.faircoin);
+  // In-flight locks. A ref, not state: two clicks in the same tick both see the
+  // state as false, and only a ref is read synchronously.
+  const submitting = useRef(false);
+  const [pricing, setPricing] = useState(false);
+  const pricingRequest = useRef(0);
+  const lastPriced = useRef('');
 
   useEffect(() => {
     setSession(initialSession);
@@ -175,6 +182,54 @@ export function CheckoutPage({
     headingRef.current?.focus();
   }, [step]);
 
+  // The price follows the country: tax is computed as soon as the payer picks
+  // (or changes) it, before they are shown a total and a button to pay.
+  const taxOn = session.automatic_tax.enabled && session.mode !== 'setup';
+  const draftCountry = draft.address.country.trim().toUpperCase();
+  const draftPostal = draft.address.postal_code.trim();
+  const draftState = draft.address.state.trim();
+  const priced = session.customer_details.address;
+  useEffect(() => {
+    if (!taxOn || step !== 'details' || !/^[A-Z]{2}$/.test(draftCountry)) return;
+    const signature = `${draftCountry}|${draftPostal}|${draftState}`;
+    const known = `${priced?.country ?? ''}|${priced?.postal_code ?? ''}|${priced?.state ?? ''}`;
+    if (signature === lastPriced.current || signature === known) return;
+    const request = ++pricingRequest.current;
+    const timer = setTimeout(() => {
+      lastPriced.current = signature;
+      setPricing(true);
+      updateCheckoutSession(session.id, clientSecret, {
+        customer_details: { address: addressParams(draft.address) ?? {} },
+      })
+        .then((next) => {
+          if (request === pricingRequest.current) {
+            setSession(next);
+            setFieldError(null);
+          }
+        })
+        .catch((error: unknown) => {
+          if (request !== pricingRequest.current) return;
+          lastPriced.current = '';
+          setFieldError(fieldErrorOf(error, t('loadFailed')));
+        })
+        .finally(() => {
+          if (request === pricingRequest.current) setPricing(false);
+        });
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [
+    taxOn,
+    step,
+    draftCountry,
+    draftPostal,
+    draftState,
+    draft.address,
+    priced,
+    session.id,
+    clientSecret,
+    t,
+  ]);
+
   const knownFields = useMemo(() => new Set(detailsFieldNames(session)), [session]);
   const errorFor = (param: string): string | null =>
     fieldError?.param === param ? fieldError.message : null;
@@ -215,6 +270,8 @@ export function CheckoutPage({
   }
 
   async function submit() {
+    if (submitting.current) return;
+    submitting.current = true;
     setBusy(true);
     setFieldError(null);
     const { params, customKeys } = paramsFromDraft(draft, session);
@@ -237,7 +294,28 @@ export function CheckoutPage({
       const key = indexed?.[1] !== undefined ? customKeys[Number(indexed[1])] : undefined;
       setFieldError(key ? { param: `custom_fields.${key}`, message: refused.message } : refused);
     } finally {
+      submitting.current = false;
       setBusy(false);
+    }
+  }
+
+  /** Price the order again — what the payer does after a tax failure that was not theirs. */
+  async function retryTax() {
+    if (submitting.current) return;
+    submitting.current = true;
+    setPricing(true);
+    try {
+      setSession(
+        await updateCheckoutSession(session.id, clientSecret, {
+          customer_details: { address: addressParams(draft.address) ?? {} },
+        }),
+      );
+      setFieldError(null);
+    } catch (error) {
+      setFieldError(fieldErrorOf(error, t('loadFailed')));
+    } finally {
+      submitting.current = false;
+      setPricing(false);
     }
   }
 
@@ -269,7 +347,9 @@ export function CheckoutPage({
       : null;
   const label = submitLabel(session, t, locale);
   const appearance = providerAppearance(session.branding, appearanceOverride);
-  const taxFailed = session.automatic_tax.enabled && session.automatic_tax.status === 'failed';
+  const taxFailed = taxOn && session.automatic_tax.status === 'failed';
+  // The price and the button wait for the tax: never shown before it is known.
+  const taxReady = !taxOn || (session.automatic_tax.status === 'complete' && !pricing);
   const cancelLink = session.cancel_url ? (
     <a className="back-link" href={session.cancel_url} target={embedded ? '_top' : undefined}>
       ← {t('backTo', { merchant: session.merchant.name })}
@@ -324,6 +404,7 @@ export function CheckoutPage({
             <OrderSummary
               session={session}
               editable={step === 'details' && !busy}
+              taxReady={taxReady}
               errors={
                 fieldError?.param
                   ? { [fieldError.param]: fieldError.message }
@@ -342,7 +423,7 @@ export function CheckoutPage({
                 noValidate
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (!taxFailed) void submit();
+                  if (taxReady) void submit();
                 }}
               >
                 <DetailsForm
@@ -375,8 +456,20 @@ export function CheckoutPage({
                     {generalError}
                   </p>
                 )}
-                <button type="submit" className="checkout-button" disabled={busy || taxFailed}>
-                  {busy ? t('submitting') : label}
+                {taxFailed && (
+                  <button
+                    type="button"
+                    className="checkout-link-button"
+                    disabled={pricing || busy}
+                    onClick={() => {
+                      void retryTax();
+                    }}
+                  >
+                    {t('taxRetry')}
+                  </button>
+                )}
+                <button type="submit" className="checkout-button" disabled={busy || !taxReady}>
+                  {busy ? t('submitting') : taxReady ? label : t('taxCalculating')}
                 </button>
               </form>
             ) : (

@@ -800,6 +800,27 @@ describe('invoices', () => {
     expect(byReference).toEqual({ [invoice.id]: null, [note.id]: '-600' });
   });
 
+  test('a first invoice for a payer with only a declared country, and no card yet, is priced', async () => {
+    await approveTax();
+    // A subscription's first invoice is raised before a card is on file: the
+    // billing country alone must place an EU payer (the registration is IE's).
+    const buyer = await customer(null, { card: false, country: 'IE' });
+    const invoice = await ok('POST', '/v1/invoices', {
+      customer: buyer.id,
+      currency: 'EUR',
+      automatic_tax: { enabled: true },
+    });
+    await ok('POST', '/v1/invoiceitems', {
+      customer: buyer.id,
+      invoice: invoice.id,
+      amount: '1000',
+      currency: 'EUR',
+    });
+    const final = await ok('POST', `/v1/invoices/${invoice.id}/finalize`, {});
+    expect(final.automatic_tax.status).toBe('complete');
+    expect(final.tax).not.toBe('0');
+  });
+
   test('tax before finalize: uncovered is not_registered (zero); a covered sale fails closed', async () => {
     await approveTax();
     const abroad = await customer(null, { country: 'US' });

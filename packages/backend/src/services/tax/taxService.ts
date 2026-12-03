@@ -42,7 +42,7 @@ import { keyset, type KeysetPage } from '../../db/keyset';
 import { newId } from '../../lib/ids';
 import { paramFromPath } from '../../lib/http';
 import { fromUnix, toUnix, toUnixOrNull } from '../../lib/time';
-import { evaluateEvidence } from './evidence';
+import { type EvidenceOptions, evaluateEvidence } from './evidence';
 import {
   registrationCovers,
   stripeRegistrationOptions,
@@ -584,9 +584,14 @@ export function createTaxService(options: TaxServiceOptions) {
         registrations: await service.listRegistrations(merchant),
       };
     },
-    async recordEvidence(merchant: MerchantRow, raw: unknown): Promise<TaxLocationEvidence> {
+    async recordEvidence(
+      merchant: MerchantRow,
+      raw: unknown,
+      /** Internal callers only (the checkout); a route's body never carries these. */
+      evidenceOptions?: EvidenceOptions,
+    ): Promise<TaxLocationEvidence> {
       const input = parseTaxRequest(createTaxLocationEvidenceParams, raw);
-      const judged = evaluateEvidence(input.evidence, options.ipHashSalt);
+      const judged = evaluateEvidence(input.evidence, options.ipHashSalt, evidenceOptions);
       const observedAt = now();
       const [row] = await db
         .insert(taxLocationEvidence)

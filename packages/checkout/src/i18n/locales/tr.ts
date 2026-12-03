@@ -46,6 +46,8 @@ export default {
   selectOption: 'Bir seçenek seç',
   consentPrefix: 'Şunu kabul ediyorum:',
   termsLink: 'hizmet şartları',
+  taxCalculating: 'Vergi hesaplanıyor…',
+  taxRetry: 'Tekrar dene',
   taxNeedsAddress: 'Vergiyi hesaplamak için fatura adresini gir.',
   taxFailed:
     'Bu adres için vergi hesaplanamıyor, bu yüzden bu sipariş ödenemez. Adresi kontrol et veya satıcıyla iletişime geç.',

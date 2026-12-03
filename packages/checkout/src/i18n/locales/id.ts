@@ -46,6 +46,8 @@ export default {
   selectOption: 'Pilih opsi',
   consentPrefix: 'Saya menyetujui',
   termsLink: 'ketentuan layanan',
+  taxCalculating: 'Menghitung pajak…',
+  taxRetry: 'Coba lagi',
   taxNeedsAddress: 'Masukkan alamat penagihan untuk menghitung pajak.',
   taxFailed:
     'Pajak tidak dapat dihitung untuk alamat ini, sehingga pesanan ini tidak dapat dibayar. Periksa alamatnya atau hubungi penjual.',

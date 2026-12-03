@@ -24,6 +24,16 @@ export interface TaxableLine {
   readonly taxBehavior: 'inclusive' | 'exclusive' | 'unspecified';
 }
 
+/**
+ * What the payer's connection says about where they are. Only a country the
+ * edge resolved from the connection's address: it is the second kind of
+ * evidence an EU or UK sale needs beside the billing address.
+ */
+export interface PayerSignals {
+  readonly ip: string;
+  readonly ipCountry: string;
+}
+
 export type CheckoutTaxResult =
   | { readonly status: null; readonly taxes: LineTaxes; readonly calculationId: null }
   | {
@@ -54,6 +64,8 @@ export async function checkoutTax(
     readonly currency: CurrencyCode;
     readonly address: Address | null | undefined;
     readonly lines: readonly TaxableLine[];
+    /** The payer's connection, when the edge could place it. */
+    readonly payer?: PayerSignals | undefined;
   },
 ): Promise<CheckoutTaxResult> {
   if (!input.enabled) return { status: null, taxes: NONE, calculationId: null };
@@ -65,22 +77,35 @@ export async function checkoutTax(
   const priced = input.lines.filter((line) => line.quantity > 0);
   if (priced.length === 0) return { status: null, taxes: NONE, calculationId: null };
   try {
-    const evidence = await tax.recordEvidence(merchant, {
-      customer_ref: input.sessionPublicId,
-      evidence: [
-        {
-          type: 'billing_address',
-          address: {
-            country: address.country,
-            ...(address.state ? { state: address.state } : {}),
-            ...(address.postal_code ? { postal_code: address.postal_code } : {}),
-            ...(address.city ? { city: address.city } : {}),
-            ...(address.line1 ? { line1: address.line1 } : {}),
-            ...(address.line2 ? { line2: address.line2 } : {}),
+    const evidence = await tax.recordEvidence(
+      merchant,
+      {
+        customer_ref: input.sessionPublicId,
+        evidence: [
+          {
+            type: 'billing_address',
+            address: {
+              country: address.country,
+              ...(address.state ? { state: address.state } : {}),
+              ...(address.postal_code ? { postal_code: address.postal_code } : {}),
+              ...(address.city ? { city: address.city } : {}),
+              ...(address.line1 ? { line1: address.line1 } : {}),
+              ...(address.line2 ? { line2: address.line2 } : {}),
+            },
           },
-        },
-      ],
-    });
+          ...(input.payer
+            ? [
+                {
+                  type: 'ip_address' as const,
+                  ip_address: input.payer.ip,
+                  country: input.payer.ipCountry,
+                },
+              ]
+            : []),
+        ],
+      },
+      { declaredCountryIsEnough: true },
+    );
     const calculation = await tax.calculate(
       merchant,
       {
@@ -105,6 +130,11 @@ export async function checkoutTax(
     return { status: 'complete', taxes, calculationId: calculation.id };
   } catch (error) {
     if (error instanceof TaxError) {
+      // Never silent: the reason is what an operator needs to see, and it is
+      // not secret (a code and, for a provider refusal, its short cause).
+      console.warn(
+        `checkout tax failed for ${input.sessionPublicId}: ${error.code}${error.detail ? ` (${error.detail})` : ''}`,
+      );
       return { status: 'failed', taxes: NONE, calculationId: null, reason: error.code };
     }
     throw error;

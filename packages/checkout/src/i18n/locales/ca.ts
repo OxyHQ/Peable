@@ -46,6 +46,8 @@ export default {
   selectOption: 'Tria una opció',
   consentPrefix: 'Accepto les',
   termsLink: 'condicions del servei',
+  taxCalculating: 'Calculant els impostos…',
+  taxRetry: 'Torna-ho a provar',
   taxNeedsAddress: 'Introdueix l’adreça de facturació per calcular els impostos.',
   taxFailed:
     'No es poden calcular els impostos per a aquesta adreça, així que aquesta comanda no es pot pagar. Revisa l’adreça o contacta amb el comerç.',
