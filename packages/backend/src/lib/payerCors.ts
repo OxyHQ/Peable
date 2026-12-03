@@ -132,7 +132,8 @@ function payerRequest(req: Request): 'preflight' | 'request' | null {
  * without credentials.
  */
 export function payerAwareCors(oxyCors: RequestHandler): RequestHandler {
-  const exposed = [REQUEST_ID_HEADER, IDEMPOTENT_REPLAYED_HEADER].join(', ');
+  // `Retry-After` so a payer page can wait out a 429 instead of polling into it.
+  const exposed = [REQUEST_ID_HEADER, IDEMPOTENT_REPLAYED_HEADER, 'Retry-After'].join(', ');
   const allowed = PAYER_ALLOWED_HEADERS.join(', ');
   return (req, res, next) => {
     const kind = payerRequest(req);

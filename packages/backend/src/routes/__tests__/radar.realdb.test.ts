@@ -296,7 +296,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('risk rules and reviews (ADR 0022)', ()
     );
     app.use(createChargesRouter({ requireMerchant: stubAuth }));
     app.use(
-      createCheckoutSessionsRouter({ requireMerchant: stubAuth, publicRateLimit: passThrough }),
+      createCheckoutSessionsRouter({ requireMerchant: stubAuth, sessionPayerLimit: passThrough }),
     );
     app.use(createCatalogApiRouter(RADAR_ROUTES, { requireMerchant: stubAuth }));
     app.use(createBillingEngineRouter({ requireMerchant: stubAuth }));

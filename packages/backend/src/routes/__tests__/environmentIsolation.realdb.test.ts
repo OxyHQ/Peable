@@ -237,7 +237,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('test and live in one deployment', () =
     app.use(
       createCheckoutSessionsRouter({
         requireMerchant: stubRequireMerchant,
-        publicRateLimit: passthrough,
+        sessionPayerLimit: passthrough,
       }),
     );
     // A thrown error answers as JSON naming it, so a failure reads as a cause

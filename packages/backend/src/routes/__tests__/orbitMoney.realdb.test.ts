@@ -439,7 +439,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)("Orbit's money model (ADR 0015)", () =>
     app.use(
       createCheckoutSessionsRouter({
         requireMerchant: stubRequireMerchant,
-        publicRateLimit: passthrough,
+        sessionPayerLimit: passthrough,
       }),
     );
     app.use(

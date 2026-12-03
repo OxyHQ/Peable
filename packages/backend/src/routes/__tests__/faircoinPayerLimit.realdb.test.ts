@@ -73,7 +73,7 @@ beforeAll(async () => {
   app.use(
     createCheckoutSessionsRouter({
       requireMerchant: stubRequireMerchant,
-      publicRateLimit: passthrough,
+      sessionPayerLimit: passthrough,
       faircoinPayerLimit: exhausted,
     }),
   );

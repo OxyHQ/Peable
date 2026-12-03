@@ -181,7 +181,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('lists, expand[] and metadata', () => {
     app.use(
       createCheckoutSessionsRouter({
         requireMerchant: stubMerchantAuth,
-        publicRateLimit: passthrough,
+        sessionPayerLimit: passthrough,
       }),
     );
     app.use(createRefundsRouter({ requireMerchant: stubMerchantAuth }));

@@ -199,7 +199,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('FairCoin connected accounts over HTTP'
     app.use(
       createCheckoutSessionsRouter({
         requireMerchant: stubMerchantAuth,
-        publicRateLimit: passThrough,
+        sessionPayerLimit: passThrough,
       }),
     );
     server = app.listen(0);
