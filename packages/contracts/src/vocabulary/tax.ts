@@ -107,6 +107,12 @@ export const TAX_CODES = Object.freeze([
     description: 'Hosted software accessed online, sold to businesses for business use.',
   },
   {
+    id: 'txcd_10105001',
+    name: 'Artificial Intelligence as a Service (AIaaS) - cloud based - personal use',
+    description:
+      'Access to artificial intelligence tools hosted on the seller’s servers, for personal use.',
+  },
+  {
     id: 'txcd_10202000',
     name: 'Downloadable Software - personal use',
     description: 'Software downloaded to the customer’s device, for personal use.',

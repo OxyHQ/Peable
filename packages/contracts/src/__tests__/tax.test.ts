@@ -22,6 +22,8 @@ describe('Peable Tax contracts', () => {
       expect(taxCodeSchema.safeParse(code).success).toBe(true);
       expect(isKnownTaxCode(code.id)).toBe(true);
     }
+    // Prepaid AI credits (Gemies) are sold under Stripe's AIaaS personal-use code.
+    expect(isKnownTaxCode('txcd_10105001')).toBe(true);
     expect(isKnownTaxCode('txcd_99999999')).toBe(false);
   });
 
