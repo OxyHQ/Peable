@@ -30,6 +30,7 @@ import {
 import { findIntentById, findIntentForMerchant } from '../db/payments/paymentIntentRepository';
 import { findLinkForMerchant } from '../db/payments/paymentLinkRepository';
 import { getDb } from '../db/postgres';
+import { createCheckoutSessionPayerLimit } from '../lib/checkoutSessionPayerLimit';
 import { expandObjects, parseExpand } from '../lib/expand';
 import { sendError, sendValidationError, wrap } from '../lib/http';
 import { answerList, dashboardQuery, parseQuery, resolveListReference } from '../lib/list';
@@ -354,13 +355,15 @@ function answerPayer(res: Response, body: CheckoutSessionPublic): void {
 /** Build the checkout-session router: merchant API + payer routes. */
 export function createCheckoutSessionsRouter(deps: {
   requireMerchant: RequestHandler;
-  publicRateLimit: RequestHandler;
+  /** The bound on the anonymous payer routes of one session (`lib/checkoutSessionPayerLimit.ts`); one per router by default. */
+  sessionPayerLimit?: RequestHandler;
   /** The per-payer bound on FairCoin confirms (`lib/faircoinPayerLimit.ts`); one per router by default. */
   faircoinPayerLimit?: RequestHandler;
   checkout?: CheckoutDeps;
 }): Router {
   const checkoutDeps = deps.checkout ?? {};
   const faircoinPayerLimit = deps.faircoinPayerLimit ?? createFaircoinPayerLimit();
+  const sessionPayerLimit = deps.sessionPayerLimit ?? createCheckoutSessionPayerLimit();
   const router = Router();
   router.use(
     createCatalogApiRouter(checkoutSessionRoutes(checkoutDeps), {
@@ -370,7 +373,7 @@ export function createCheckoutSessionsRouter(deps: {
 
   router.get(
     '/v1/checkout_sessions/:id/public',
-    deps.publicRateLimit,
+    sessionPayerLimit,
     wrap(async (req, res) => {
       const found = await payerSession(req, res);
       if (!found) return;
@@ -380,7 +383,7 @@ export function createCheckoutSessionsRouter(deps: {
 
   router.post(
     '/v1/checkout_sessions/:id/public',
-    deps.publicRateLimit,
+    sessionPayerLimit,
     wrap(async (req, res) => {
       const found = await payerSession(req, res);
       if (!found) return;
@@ -405,7 +408,7 @@ export function createCheckoutSessionsRouter(deps: {
 
   router.post(
     '/v1/checkout_sessions/:id/public/confirm',
-    deps.publicRateLimit,
+    sessionPayerLimit,
     wrap(async (req, res) => {
       const found = await payerSession(req, res);
       if (!found) return;

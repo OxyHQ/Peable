@@ -54,7 +54,7 @@ beforeAll(async () => {
   app.use(
     createCheckoutSessionsRouter({
       requireMerchant: auth,
-      publicRateLimit: (_req, _res, next) => next(),
+      sessionPayerLimit: (_req, _res, next) => next(),
     }),
   );
   app.use(

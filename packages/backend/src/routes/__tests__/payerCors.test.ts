@@ -125,9 +125,10 @@ describe('a foreign origin', () => {
     });
     expect(response.headers.get('Access-Control-Allow-Origin')).toBe('*');
     expect(response.headers.get('Access-Control-Allow-Credentials')).toBeNull();
-    expect((response.headers.get('Access-Control-Expose-Headers') ?? '').toLowerCase()).toContain(
-      'request-id',
-    );
+    const exposed = (response.headers.get('Access-Control-Expose-Headers') ?? '').toLowerCase();
+    expect(exposed).toContain('request-id');
+    // A page that is refused must be able to read how long to wait.
+    expect(exposed).toContain('retry-after');
   });
 });
 

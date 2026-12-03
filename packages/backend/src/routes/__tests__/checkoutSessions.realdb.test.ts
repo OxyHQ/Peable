@@ -209,7 +209,7 @@ beforeAll(async () => {
   app.use(
     createCheckoutSessionsRouter({
       requireMerchant: stubRequireMerchant,
-      publicRateLimit: passthrough,
+      sessionPayerLimit: passthrough,
       faircoinPayerLimit: (req, res, next) => payerLimit(req, res, next),
       checkout: { tax: fakeTax },
     }),

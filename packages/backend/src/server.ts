@@ -34,6 +34,7 @@ import {
 import { config } from './config';
 import { connectPostgres, disconnectPostgres, isPostgresReady } from './db/postgres';
 import { createPaymentIntentsRouter } from './routes/paymentIntents';
+import { isCheckoutSessionPayerRoute } from './lib/checkoutSessionPayerLimit';
 import { oxyGuard, requireOxyUser as oxyUserAuth } from './lib/http';
 import { payerAwareCors } from './lib/payerCors';
 import { createMerchantsRouter } from './routes/merchants';
@@ -123,8 +124,9 @@ import { IDEMPOTENT_REPLAYED_HEADER } from './lib/idempotency';
 import { PEABLE_API_VERSION } from '@peable.to/shared-types';
 
 /**
- * Flat per-window cap for the IDENTITY-AGNOSTIC public payer routes
- * (payment-link/checkout-session public display + public intent mint) —
+ * Flat per-window cap for the IDENTITY-AGNOSTIC public payer routes that mint
+ * (payment-link public display + public intent mint; the checkout-session
+ * payer routes are bounded by `lib/checkoutSessionPayerLimit.ts`) —
  * deliberately tighter than the global limiter's `anonymousMax` default
  * (600/15min): the mint route derives a fresh watch-only address per call, so
  * an unthrottled caller could churn `Merchant.nextDerivationIndex`
@@ -149,10 +151,12 @@ export interface GatewayDeps {
   /** Optional service-auth middleware for the dual-auth payer/merchant GET route. */
   optionalServiceAuth?: RequestHandler;
   /**
-   * Rate limiter for the UNAUTHENTICATED payment-link/checkout-session payer
-   * routes (default a dedicated `createOxyRateLimit` instance — see
+   * Rate limiter for the UNAUTHENTICATED payer routes that MINT something per
+   * call (default a dedicated `createOxyRateLimit` instance — see
    * `PUBLIC_RATE_LIMIT_*` above — separate from the global limiter mounted
-   * below so its tighter anonymous budget applies ONLY to those four routes).
+   * below so its tighter anonymous budget applies ONLY to those routes). The
+   * checkout-session payer routes mint nothing and have their own bound,
+   * `lib/checkoutSessionPayerLimit.ts`.
    */
   publicRateLimit?: RequestHandler;
   /** End-user Oxy auth for every user-authenticated router (default `requireOxyUser` from `lib/http.ts`). */
@@ -300,7 +304,10 @@ export function createGateway(deps: GatewayDeps = {}): Gateway {
   // `routes/__tests__/oxyFileEvents.realdb.test.ts` asserts the order.
   app.use(createOxyFileEventsRouter());
 
-  app.use(createOxyRateLimit(oxy));
+  // The session payer routes answer to their own limiter
+  // (`lib/checkoutSessionPayerLimit.ts`). Counted in this one-bucket-per-client
+  // limiter as well, a single open sheet would spend half of it.
+  app.use(createOxyRateLimit(oxy, { exempt: isCheckoutSessionPayerRoute }));
   app.use(express.json());
   // Before every router: it records each answered merchant `/v1` request on
   // the response's `finish` (`lib/requestLog.ts`).
@@ -377,7 +384,7 @@ export function createGateway(deps: GatewayDeps = {}): Gateway {
   // Checkout (Orbit Phase 3): sessions price with Peable Tax when asked to.
   const checkout = { tax: deps.taxService };
   app.use(createPaymentLinksRouter({ requireMerchant, publicRateLimit, checkout }));
-  app.use(createCheckoutSessionsRouter({ requireMerchant, publicRateLimit, checkout }));
+  app.use(createCheckoutSessionsRouter({ requireMerchant, checkout }));
   app.use(createBrandingRouter({ requireMerchant, files: deps.oxyFiles }));
   app.use(createTaxRouter({ requireMerchant, tax: deps.taxService }));
   app.use(createDashboardTaxRouter({ tax: deps.taxService, requireOxyUser, access: deps.access }));

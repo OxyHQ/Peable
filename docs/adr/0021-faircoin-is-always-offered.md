@@ -390,8 +390,8 @@ reserved, froze past 150 000. The rules now:
   FairCoin pay take at most **20 per client network per hour** — an IPv4
   address, or an IPv6 **/56** as `@oxy.so/core`'s rate limiter buckets it, so
   a host rotating through its IPv6 allocation is one payer
-  (`lib/faircoinPayerLimit.ts`, beside the public limiter's 30 requests per
-  15 minutes); an Oxy account is handed at most **30 fresh `@username`
+  (`lib/faircoinPayerLimit.ts`, beside each route's own bound: a session's
+  writes at 120 per 15 minutes, an invoice's the public limiter's 30); an Oxy account is handed at most **30 fresh `@username`
   addresses an hour** across all recipients and asks about one recipient at
   most 6 times in 10 minutes, holding at most one unpaid address per
   recipient. Those three per-payer limits are in-memory, so per ECS task; the

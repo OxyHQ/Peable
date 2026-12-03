@@ -13,7 +13,8 @@ import { sendError } from './http';
  * daily bound (`services/faircoin/addressPool.ts`) is what no number of
  * payers can pass, and this keeps one payer from spending it alone.
  *
- * In front of the general public limiter (30 requests per 15 minutes per
+ * In front of the route's own bound (a session's writes are 120 per 15 minutes,
+ * `checkoutSessionPayerLimit.ts`; an invoice's the public limiter's 30 per
  * client), counted only for FairCoin. In memory, so per task.
  *
  * Keyed by {@link payerNetworkKey}: an IPv6 client is one /56, as in
