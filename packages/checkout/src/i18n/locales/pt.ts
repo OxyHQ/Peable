@@ -47,6 +47,8 @@ export default {
   selectOption: 'Selecione uma opção',
   consentPrefix: 'Eu aceito os',
   termsLink: 'termos de serviço',
+  taxCalculating: 'A calcular o imposto…',
+  taxRetry: 'Tentar novamente',
   taxNeedsAddress: 'Informe seu endereço de cobrança para calcular os impostos.',
   taxFailed:
     'Não é possível calcular os impostos para este endereço, então este pedido não pode ser pago. Confira o endereço ou entre em contato com o vendedor.',

@@ -46,6 +46,8 @@ export default {
   selectOption: 'اختر خيارًا',
   consentPrefix: 'أوافق على',
   termsLink: 'شروط الخدمة',
+  taxCalculating: 'جارٍ احتساب الضريبة…',
+  taxRetry: 'حاول مرة أخرى',
   taxNeedsAddress: 'أدخل عنوان الفوترة لحساب الضريبة.',
   taxFailed:
     'تعذّر حساب الضريبة لهذا العنوان، لذا لا يمكن دفع هذا الطلب. تحقّق من العنوان أو تواصل مع التاجر.',

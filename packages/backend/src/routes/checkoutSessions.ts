@@ -45,6 +45,7 @@ import { refuseUnknownTaxCodes } from '../services/checkout/params';
 import {
   type CheckoutDeps,
   confirmSessionAsPayer,
+  primeSessionTax,
   faircoinAvailabilityOf,
   createCheckoutSession,
   payerMethodOf,
@@ -58,6 +59,7 @@ import {
 import { resolveMerchantDisplay } from '../services/merchantDisplay';
 import { type CatalogRoute, createCatalogApiRouter } from './catalogRoutes';
 import { createFaircoinPayerLimit, passesLimit } from '../lib/faircoinPayerLimit';
+import { payerSignalsOf } from '../lib/payerLocation';
 
 // The contract's queries on the API; the dashboard's twin adds its environment.
 const listSessionsQuery = {
@@ -360,6 +362,11 @@ export function createCheckoutSessionsRouter(deps: {
   checkout?: CheckoutDeps;
 }): Router {
   const checkoutDeps = deps.checkout ?? {};
+  /** The checkout's dependencies for this payer's request: where their connection is. */
+  const payerDeps = (req: Request): CheckoutDeps => ({
+    ...checkoutDeps,
+    payer: payerSignalsOf(req),
+  });
   const faircoinPayerLimit = deps.faircoinPayerLimit ?? createFaircoinPayerLimit();
   const router = Router();
   router.use(
@@ -374,7 +381,9 @@ export function createCheckoutSessionsRouter(deps: {
     wrap(async (req, res) => {
       const found = await payerSession(req, res);
       if (!found) return;
-      answerPayer(res, await publicSessionDTO(found.session, found.merchant));
+      // Tax is priced before the payer is shown a price and a button.
+      const primed = await primeSessionTax(found.session, found.merchant, payerDeps(req));
+      answerPayer(res, await publicSessionDTO(primed, found.merchant));
     }),
   );
 
@@ -394,7 +403,7 @@ export function createCheckoutSessionsRouter(deps: {
           found.session,
           found.merchant,
           parsed.data,
-          checkoutDeps,
+          payerDeps(req),
         );
         answerPayer(res, await publicSessionDTO(row, found.merchant));
       } catch (error) {
@@ -423,7 +432,7 @@ export function createCheckoutSessionsRouter(deps: {
         return;
       }
       try {
-        const row = await confirmSessionAsPayer(found.session, found.merchant, checkoutDeps, {
+        const row = await confirmSessionAsPayer(found.session, found.merchant, payerDeps(req), {
           paymentMethodType: parsed.data.payment_method_type,
           locale: parsed.data.locale,
         });

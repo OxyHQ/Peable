@@ -41,6 +41,42 @@ describe('customer location evidence', () => {
     ).toMatchObject({ status: 'sufficient', country: 'FR' });
   });
 
+  it('with the declared country accepted, a lone or contradicted billing country places an EU payer', () => {
+    const declared = { declaredCountryIsEnough: true };
+    expect(
+      evaluateEvidence([billing('ES', { postal_code: '08004' })], undefined, declared),
+    ).toMatchObject({
+      status: 'sufficient',
+      rule: 'declared_country',
+      country: 'ES',
+    });
+    // A connection in another country does not stop the payer paying: tax follows the declaration.
+    expect(
+      evaluateEvidence(
+        [billing('ES'), { type: 'ip_address', ip_address: '203.0.113.7', country: 'US' }],
+        undefined,
+        declared,
+      ),
+    ).toMatchObject({ status: 'sufficient', rule: 'declared_country', country: 'ES' });
+    // Two agreeing kinds are still judged by the jurisdiction's own rule.
+    expect(
+      evaluateEvidence(
+        [billing('ES'), { type: 'ip_address', ip_address: '203.0.113.7', country: 'ES' }],
+        undefined,
+        declared,
+      ),
+    ).toMatchObject({ status: 'sufficient', rule: 'eu_digital_two_items', country: 'ES' });
+    // Never without a billing address, and never for the tax API's own default.
+    expect(
+      evaluateEvidence(
+        [{ type: 'ip_address', ip_address: '203.0.113.7', country: 'ES' }],
+        undefined,
+        declared,
+      ).status,
+    ).toBe('insufficient');
+    expect(evaluateEvidence([billing('DE')], undefined).status).toBe('insufficient');
+  });
+
   it('places a US customer only by a billing address with state and postal code', () => {
     expect(
       evaluateEvidence(

@@ -46,6 +46,8 @@ export default {
   selectOption: 'Option wählen',
   consentPrefix: 'Ich akzeptiere die',
   termsLink: 'Nutzungsbedingungen',
+  taxCalculating: 'Steuer wird berechnet…',
+  taxRetry: 'Erneut versuchen',
   taxNeedsAddress: 'Gib deine Rechnungsadresse ein, um die Steuern zu berechnen.',
   taxFailed:
     'Für diese Adresse können keine Steuern berechnet werden, daher kann diese Bestellung nicht bezahlt werden. Prüfe die Adresse oder kontaktiere den Händler.',

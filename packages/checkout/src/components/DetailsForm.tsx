@@ -78,7 +78,63 @@ export function collectsBillingAddress(session: CheckoutSessionPublic): boolean 
   return session.billing_address_collection === 'required' || session.automatic_tax.enabled;
 }
 
-function addressParams(draft: AddressDraft): AddressParams | undefined {
+/**
+ * Whether the billing address is only what tax needs: a country (and, where a
+ * country's tax follows it, a state and postal code). Tax on a digital good is
+ * decided by where the payer is, so no street address is asked for; a merchant
+ * that requires the billing address gets the whole form.
+ */
+export function billingAddressIsMinimal(session: CheckoutSessionPublic): boolean {
+  return session.automatic_tax.enabled && session.billing_address_collection !== 'required';
+}
+
+/** The countries whose sales tax follows a state or province. */
+const STATE_TAXED = new Set(['US', 'CA']);
+
+/** The 2-letter regions a browser can name, once: a payer picks theirs from a list. */
+let regionCodes: readonly string[] | undefined;
+function allRegionCodes(locale: string): readonly string[] {
+  if (regionCodes) return regionCodes;
+  const found: string[] = [];
+  try {
+    const names = new Intl.DisplayNames([locale], { type: 'region' });
+    // Not countries: reserved, exceptional and grouping codes the display names know.
+    const notCountries = new Set([
+      'AC',
+      'CP',
+      'DG',
+      'EA',
+      'EU',
+      'EZ',
+      'IC',
+      'QO',
+      'TA',
+      'UN',
+      'XA',
+      'XB',
+      'ZZ',
+    ]);
+    for (let a = 65; a <= 90; a++) {
+      for (let b = 65; b <= 90; b++) {
+        const code = String.fromCharCode(a, b);
+        if (notCountries.has(code)) continue;
+        let name: string | undefined;
+        try {
+          name = names.of(code);
+        } catch {
+          continue;
+        }
+        if (name && name !== code) found.push(code);
+      }
+    }
+  } catch {
+    // Older engines: the payer types the code.
+  }
+  regionCodes = found;
+  return found;
+}
+
+export function addressParams(draft: AddressDraft): AddressParams | undefined {
   const params: AddressParams = {};
   for (const key of Object.keys(draft) as (keyof AddressDraft)[]) {
     const value = draft[key].trim();
@@ -212,6 +268,7 @@ function AddressFields({
   onChange,
   errorFor,
   countries,
+  minimal = false,
   disabled,
 }: {
   prefix: string;
@@ -220,6 +277,8 @@ function AddressFields({
   errorFor: (param: string) => string | null;
   /** Restricts the country to a list (shipping); free 2-letter code otherwise. */
   countries?: readonly string[] | undefined;
+  /** Only what tax needs: the country, and a state and postal code where tax follows them. */
+  minimal?: boolean;
   disabled: boolean;
 }) {
   const { t, locale } = useI18n();
@@ -244,9 +303,11 @@ function AddressFields({
       )}
     </Field>
   );
+  const countryList = countries ?? (minimal ? allRegionCodes(locale) : []);
+  const askState = !minimal || STATE_TAXED.has(value.country.toUpperCase());
   return (
     <div className="address">
-      {countries ? (
+      {countryList.length > 0 ? (
         <Field label={t('countrySelect')} error={errorFor(`${prefix}.country`)}>
           {(props) => (
             <select
@@ -257,7 +318,7 @@ function AddressFields({
               onChange={(event) => set('country')(event.target.value)}
             >
               <option value="">{t('selectOption')}</option>
-              {countries.map((code) => (
+              {countryList.map((code) => (
                 <option key={code} value={code}>
                   {regionName(code)}
                 </option>
@@ -279,13 +340,13 @@ function AddressFields({
           )}
         </Field>
       )}
-      {text('line1', t('line1'), 'address-line1')}
-      {text('line2', t('line2'), 'address-line2', true)}
+      {!minimal && text('line1', t('line1'), 'address-line1')}
+      {!minimal && text('line2', t('line2'), 'address-line2', true)}
       <div className="address__row">
-        {text('postal_code', t('postalCode'), 'postal-code')}
-        {text('city', t('city'), 'address-level2')}
+        {text('postal_code', t('postalCode'), 'postal-code', minimal)}
+        {!minimal && text('city', t('city'), 'address-level2')}
       </div>
-      {text('state', t('state'), 'address-level1', true)}
+      {askState && text('state', t('state'), 'address-level1', true)}
     </div>
   );
 }
@@ -411,6 +472,7 @@ export function DetailsForm({
             value={draft.address}
             onChange={(next) => set('address', next)}
             errorFor={errorFor}
+            minimal={billingAddressIsMinimal(session)}
             disabled={disabled}
           />
         </section>

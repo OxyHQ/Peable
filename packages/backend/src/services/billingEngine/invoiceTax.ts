@@ -213,10 +213,14 @@ export async function taxInvoiceLines(
   }
   let calculation: TaxCalculation;
   try {
-    const recorded = await tax.recordEvidence(input.merchant, {
-      customer_ref: input.customer.publicId,
-      evidence,
-    });
+    // The customer's declared country is enough where a second kind of
+    // evidence (a card's country) does not exist yet — a subscription's first
+    // invoice is raised before any card is on file. Same rule as the checkout.
+    const recorded = await tax.recordEvidence(
+      input.merchant,
+      { customer_ref: input.customer.publicId, evidence },
+      { declaredCountryIsEnough: true },
+    );
     calculation = await tax.calculate(
       input.merchant,
       {

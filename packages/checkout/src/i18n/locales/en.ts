@@ -48,6 +48,8 @@ const en = {
   selectOption: 'Select an option',
   consentPrefix: 'I agree to the',
   termsLink: 'terms of service',
+  taxCalculating: 'Calculating tax…',
+  taxRetry: 'Try again',
   taxNeedsAddress: 'Enter your billing address to calculate tax.',
   taxFailed:
     'Tax cannot be calculated for this address, so this order cannot be paid. Check the address or contact the merchant.',

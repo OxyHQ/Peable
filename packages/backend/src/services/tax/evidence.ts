@@ -9,11 +9,26 @@ import { locationRuleFor, type TaxLocationRule } from './jurisdictions';
 
 export interface EvaluatedEvidence {
   status: 'sufficient' | 'insufficient' | 'conflicting';
-  rule: TaxLocationRule | 'none';
+  rule: TaxLocationRule | typeof DECLARED_COUNTRY_RULE | 'none';
   country: string | null;
   state: string | null;
   items: StoredTaxEvidenceItem[];
 }
+
+export interface EvidenceOptions {
+  /**
+   * Accept the payer's declared billing country when a two-item jurisdiction
+   * (EU, GB) has only one kind of evidence, or evidence that contradicts. The
+   * checkout sets it: it records the billing address and the IP country, and a
+   * payer on a VPN or abroad must still be able to pay — the sale is then
+   * taxed where the payer says they are, recorded as `declared_country`, and
+   * the card's own country is added as evidence once a card exists.
+   */
+  readonly declaredCountryIsEnough?: boolean;
+}
+
+/** The rule recorded when {@link EvidenceOptions.declaredCountryIsEnough} decided. */
+export const DECLARED_COUNTRY_RULE = 'declared_country';
 
 /**
  * Judge evidence against the customer's jurisdiction's rule.
@@ -25,6 +40,7 @@ export interface EvaluatedEvidence {
 export function evaluateEvidence(
   raw: CreateTaxLocationEvidenceParams['evidence'],
   ipHashSalt: string | undefined,
+  options: EvidenceOptions = {},
 ): EvaluatedEvidence {
   const parsed = taxLocationEvidenceItemsParam.parse(raw);
   const items: StoredTaxEvidenceItem[] = parsed.map((item) => {
@@ -84,16 +100,28 @@ export function evaluateEvidence(
     case 'gb_digital_two_items': {
       // Two agreeing kinds are enough even beside a contradicting one; a
       // contradiction that is equally supported is not resolvable.
+      const declared = (): EvaluatedEvidence | null =>
+        options.declaredCountryIsEnough && billing
+          ? {
+              status: 'sufficient',
+              rule: DECLARED_COUNTRY_RULE,
+              country: billing.country,
+              state: null,
+              items,
+            }
+          : null;
       if (top[1].size < 2)
-        return {
-          status: ranked.length > 1 ? 'conflicting' : 'insufficient',
-          rule,
-          country: null,
-          state: null,
-          items,
-        };
+        return (
+          declared() ?? {
+            status: ranked.length > 1 ? 'conflicting' : 'insufficient',
+            rule,
+            country: null,
+            state: null,
+            items,
+          }
+        );
       if (second && second[1].size >= 2)
-        return { status: 'conflicting', rule, country: null, state: null, items };
+        return declared() ?? { status: 'conflicting', rule, country: null, state: null, items };
       return { status: 'sufficient', rule, country: target, state: null, items };
     }
     case 'us_billing_address':

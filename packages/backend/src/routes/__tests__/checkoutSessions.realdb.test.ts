@@ -83,7 +83,11 @@ let payerLimit = createFaircoinPayerLimit();
  * address sufficient, 21% exclusive on every taxable line — except a payer in
  * `XX`, whom the provider cannot price (fail closed).
  */
+let taxProviderDown = false;
 const fakeTax = {
+  async retrieveCalculation() {
+    return { expires_at: Math.floor(Date.now() / 1000) + 3600 };
+  },
   async getSettings() {
     return { status: 'active' };
   },
@@ -97,7 +101,7 @@ const fakeTax = {
       line_items: { reference: string; amount: string; tax_behavior?: string }[];
     },
   ) {
-    if (raw.customer_location_evidence_id === 'taxloc_XX') {
+    if (taxProviderDown || raw.customer_location_evidence_id === 'taxloc_XX') {
       const { TaxError } = await import('../../services/tax/taxService');
       throw new TaxError('tax_calculation_unavailable', 'provider_failed');
     }
@@ -617,6 +621,78 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('the payer', () => {
     const refused = await payer(session, 'POST', '/confirm', {});
     expect(refused.status).toBe(400);
     expect(refused.body.error.code).toBe('tax_calculation_failed');
+  });
+
+  test('prices the order when it loads, with the country the connection is in', async () => {
+    const price = await seedPrice(merchant, { currency: 'FAIR', unitAmount: '1000' });
+    const { body: session } = await createSession({
+      line_items: [{ price: price.publicId, quantity: 1 }],
+      automatic_tax: { enabled: true },
+    });
+    // A connection the edge cannot place leaves the order waiting for a country.
+    const unplaced = await payer(session, 'GET');
+    expect(unplaced.body.automatic_tax.status).toBe('requires_location_inputs');
+    expect(unplaced.body.customer_details.address).toBeNull();
+    // A forwarded country that no edge vouched for is not believed.
+    const forged = await call('GET', `/v1/checkout_sessions/${session.id}/public`, undefined, {
+      'X-Peable-Client-Secret': secretOf(session),
+      'CF-IPCountry': 'ES',
+    });
+    expect(forged.body.automatic_tax.status).toBe('requires_location_inputs');
+    const loaded = await call('GET', `/v1/checkout_sessions/${session.id}/public`, undefined, {
+      'X-Peable-Client-Secret': secretOf(session),
+      'CF-IPCountry': 'ES',
+      'CF-Connecting-IP': '127.0.0.1',
+    });
+    expect(loaded.body.automatic_tax.status).toBe('complete');
+    expect(loaded.body.customer_details.address.country).toBe('ES');
+    expect(loaded.body.total_details.amount_tax).toBe('210');
+    // The payer's own country wins over the connection's, and re-prices.
+    const changed = await payer(session, 'POST', '', {
+      customer_details: { address: { country: 'FR' } },
+    });
+    expect(changed.body.customer_details.address.country).toBe('FR');
+    expect(changed.body.automatic_tax.status).toBe('complete');
+  });
+
+  test('an order whose tax once failed is priced again on load, and confirm needs no provider', async () => {
+    const price = await seedPrice(merchant, { currency: 'FAIR', unitAmount: '1000' });
+    const { body: session } = await createSession({
+      line_items: [{ price: price.publicId, quantity: 1 }],
+      automatic_tax: { enabled: true },
+    });
+    await payer(session, 'POST', '', {
+      customer_details: { email: 'p@example.com', address: { country: 'ES' } },
+    });
+    taxProviderDown = true;
+    try {
+      // The provider is down: the order is seen as it stands, not lost.
+      await gatewayDb()
+        .update(checkoutSessions)
+        .set({ automaticTaxStatus: 'failed', updatedAt: new Date(Date.now() - 60_000) })
+        .where(eq(checkoutSessions.publicId, session.id));
+      expect((await payer(session, 'GET')).body.automatic_tax.status).toBe('failed');
+    } finally {
+      taxProviderDown = false;
+    }
+    // Held back for a few seconds so an outage is not hammered, then tried again.
+    expect((await payer(session, 'GET')).body.automatic_tax.status).toBe('failed');
+    await gatewayDb()
+      .update(checkoutSessions)
+      .set({ updatedAt: new Date(Date.now() - 60_000) })
+      .where(eq(checkoutSessions.publicId, session.id));
+    const recovered = await payer(session, 'GET');
+    expect(recovered.body.automatic_tax.status).toBe('complete');
+    // The price was committed while the provider answered; it is down at confirm.
+    taxProviderDown = true;
+    try {
+      const confirmed = await payer(session, 'POST', '/confirm', {});
+      expect(confirmed.status).toBe(200);
+      expect(confirmed.body.payment_intent).not.toBeNull();
+      expect(confirmed.body.amount_total).toBe('1210');
+    } finally {
+      taxProviderDown = false;
+    }
   });
 });
 

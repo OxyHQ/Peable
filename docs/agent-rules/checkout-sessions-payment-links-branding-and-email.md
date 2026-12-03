@@ -55,6 +55,21 @@ rules, each of which is easy to undo:
   discount is the order's, a percentage rounded per line, an amount off
   allocated in proportion; tax is priced on the discounted line. Tax fails
   CLOSED: `automatic_tax.status: failed` blocks confirm, never zero.
+- **Tax is priced BEFORE the payer sees a total and a button, from the country
+  alone.** The public GET prices an unpriced order (`primeSessionTax`) with the
+  billing country the payer gave, else the one the edge places the connection
+  in (`CF-IPCountry`, believed only when `CF-Connecting-IP` matches `req.ip`;
+  `lib/payerLocation.ts`); a country change re-prices through the payer's edit.
+  The checkout records the billing address AND the IP country as evidence, and
+  passes `declaredCountryIsEnough` so an EU/GB payer with one kind, or a
+  contradicting one (VPN, travel), is taxed where they declared (rule
+  `declared_country`) instead of being refused. A digital good asks for a country
+  (state and postal code only where tax follows them), never a street address.
+  Confirm reuses a calculation that is still in force, so a provider outage
+  cannot fail a payer who already saw their price. The tax API's own
+  `/v1/tax/location_evidence` still enforces the strict two-item rule; the
+  billing engine's invoices use the same declared-country option, because a
+  subscription's first invoice precedes any card.
 - **A promotion code's redemption is reserved at confirm and counted at
   completion.** The confirm links the payment in ONE transaction under the
   code's (and coupon's) row lock, counting the open sessions already holding
