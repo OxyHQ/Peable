@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { fieldErrorOf, normalizeParam } from '../apiError';
+import { fieldErrorOf, loadFailureOf, normalizeParam } from '../apiError';
 import { formatAmount, formatBillingAmount, formatDate } from '../money';
 
 test('base units are formatted in the page locale, exactly', () => {
@@ -36,4 +36,28 @@ test('formats base units by the currency’s decimals, keeping the sign', () => 
 test('formats a Unix instant as a UTC date', () => {
   expect(formatDate(1_800_000_000)).toBe('2027-01-15');
   expect(formatDate(null)).toBe('—');
+});
+
+test("a load failure keeps a gateway refusal's words, and nothing else of the provider's", () => {
+  const limited = Object.assign(new Error('Peable request failed with status 429'), {
+    statusCode: 429,
+  });
+  const down = Object.assign(new Error('Peable request failed with status 502'), {
+    statusCode: 502,
+  });
+  const unreadable = Object.assign(new Error('Peable request failed with status 400'), {
+    statusCode: 400,
+  });
+  const gone = Object.assign(new Error('checkout session not found'), { statusCode: 404 });
+  expect(loadFailureOf(limited)).toEqual({ message: '', rateLimited: true });
+  expect(loadFailureOf(down)).toEqual({ message: '', rateLimited: false });
+  expect(loadFailureOf(unreadable)).toEqual({ message: '', rateLimited: false });
+  expect(loadFailureOf(gone)).toEqual({
+    message: 'checkout session not found',
+    rateLimited: false,
+  });
+  expect(loadFailureOf(new TypeError('Failed to fetch'))).toEqual({
+    message: '',
+    rateLimited: false,
+  });
 });

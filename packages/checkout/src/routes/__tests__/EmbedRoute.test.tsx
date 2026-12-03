@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { installCheckoutMocks, mocks, resetMocks } from '../../__tests__/checkoutMocks';
-import { sessionFixture } from '../../__tests__/sessionFixture';
+import { refusal, sessionFixture } from '../../__tests__/sessionFixture';
 
 installCheckoutMocks();
 const { EmbedRoute } = await import('../EmbedRoute');
@@ -136,7 +136,7 @@ test('posts expired for an expired session', async () => {
 
 test('reports a load failure to the host', async () => {
   mocks.getCheckoutSession.mockImplementation(async () => {
-    throw new Error('invalid client_secret');
+    throw refusal('invalid client_secret');
   });
   renderEmbed(fragment);
   await waitFor(() => {

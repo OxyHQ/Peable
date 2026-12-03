@@ -1,3 +1,4 @@
+import { PeableError } from '../core/errors';
 import { validBillingRegion } from './countries';
 import type {
   CheckoutSessionPublic,
@@ -445,4 +446,30 @@ export function shippingDetailsParams(shipping: {
   const country = shipping.country.trim().toUpperCase();
   if (!name || !line1 || !city || !postal || !/^[A-Z]{2}$/.test(country)) return null;
   return { name, address: { line1, city, postal_code: postal, country } };
+}
+
+/**
+ * What the payer reads when a gateway call fails. The gateway's own refusal of a
+ * request (a field and what it needs) is shown as it is; a rate limit, an
+ * outage, an auth refusal or an answer that is not the gateway's is NEVER shown
+ * as its provider text (`Peable request failed with status 429`) but as the
+ * sheet's own localized words, the provider text staying in the error for logs.
+ */
+export function failureMessage(
+  failure: unknown,
+  t: (key: string, values?: Record<string, string | number>) => string,
+  merchant: string,
+): string {
+  if (failure instanceof PeableError) {
+    const reason = faircoinRefusal(failure.code);
+    if (reason) return t(`faircoin.unavailable.${reason}`, { merchant });
+    if (failure.type === 'api_connection_error') return t('error.connection');
+    if (failure.type === 'rate_limit_error' || failure.statusCode === 429)
+      return t('error.rateLimited');
+    const refusal =
+      failure.raw !== undefined &&
+      (failure.type === 'invalid_request_error' || failure.type === 'card_error');
+    return refusal && failure.message ? failure.message : t('error.unavailable');
+  }
+  return t('error.connection');
 }

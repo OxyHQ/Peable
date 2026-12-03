@@ -208,6 +208,7 @@ export default {
     'Cette commande nécessite des informations que seule la page sécurisée de Peable recueille',
   'hosted.description':
     'La page sécurisée de Peable s’ouvre pour finaliser cette commande, par carte ou en FairCoin.',
+  'error.rateLimited': 'Trop de tentatives en ce moment. Patientez un instant, puis réessayez.',
   'error.connection': 'Impossible de joindre Peable. Vérifiez votre connexion et réessayez.',
   'error.unavailable':
     'Peable ne peut pas accepter ce paiement pour le moment. Réessayez dans une minute.',

@@ -67,3 +67,40 @@ export function fieldErrorOf(error: unknown, fallback: string, t?: Translate): F
   }
   return { param: null, message: fallback };
 }
+
+/** How a failed page load reads: the gateway's own refusal, the rate-limit words, or the page's generic failure. */
+export interface LoadFailure {
+  /** The gateway's refusal text, or empty for the page's own words. */
+  readonly message: string;
+  readonly rateLimited: boolean;
+}
+
+/**
+ * The provider's fallback text (`Peable request failed with status N`) and any
+ * answer that is not a gateway refusal of a request are never shown: they are
+ * for logs. A rate limit asks for the page's retry words; a 4xx refusal keeps
+ * its own sentence.
+ */
+export function loadFailureOf(error: unknown): LoadFailure {
+  const { code, status } = describe(error);
+  if (status === 429 || code === 'rate_limit' || code === 'rate_limited')
+    return { message: '', rateLimited: true };
+  const refusal =
+    error instanceof Error &&
+    status !== undefined &&
+    status >= 400 &&
+    status < 500 &&
+    status !== 401 &&
+    status !== 403 &&
+    !error.message.startsWith('Peable request failed with status');
+  return { message: refusal ? error.message : '', rateLimited: false };
+}
+
+/** What a payer reads for a failed action, in the page's own words unless the gateway refused a field. */
+export function failureText(error: unknown, fallback: string, t: Translate): string {
+  // Rate limit, offline and known codes are localized; the rest is the refusal's words or the fallback.
+  const localized = payerMessageOf(error, '', t);
+  if (localized) return localized;
+  const { message } = loadFailureOf(error);
+  return message || fallback;
+}

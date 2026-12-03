@@ -10,14 +10,14 @@ import type { CheckoutSessionPublic } from '@peable.to/shared-types';
 import { CheckoutPage } from '../components/CheckoutPage';
 import { browserLanguages, I18nProvider, resolveLocale, useI18n } from '../i18n';
 import type { Appearance } from '../lib/branding';
-import type { LoadState } from '../lib/loadState';
+import { type LoadState, loadFailure } from '../lib/loadState';
 import { getCheckoutSession } from '../lib/sessionClient';
 
 function Message({
   messageKey,
   text,
 }: {
-  messageKey: 'loading' | 'missingParams' | 'loadFailed';
+  messageKey: 'loading' | 'missingParams' | 'loadFailed' | 'errRateLimited';
   text?: string;
 }) {
   const { t } = useI18n();
@@ -68,9 +68,14 @@ export function EmbedRoute() {
       })
       .catch((error: unknown) => {
         if (cancelled) return;
-        const message = error instanceof Error ? error.message : '';
-        setState({ status: 'error', message });
-        post({ type: 'error', session_id: sessionId, message: message || 'load_failed' });
+        const failure = loadFailure(error);
+        setState(failure);
+        // The host reads a code, never the provider's text.
+        post({
+          type: 'error',
+          session_id: sessionId,
+          message: failure.rateLimited ? 'rate_limited' : failure.message || 'load_failed',
+        });
       });
     return () => {
       cancelled = true;
@@ -117,7 +122,10 @@ export function EmbedRoute() {
         ) : state.status === 'loading' ? (
           <Message messageKey="loading" />
         ) : state.status === 'error' ? (
-          <Message messageKey="loadFailed" text={state.message} />
+          <Message
+            messageKey={state.rateLimited ? 'errRateLimited' : 'loadFailed'}
+            text={state.message}
+          />
         ) : (
           <CheckoutPage
             initialSession={state.data}

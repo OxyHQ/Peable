@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { PeableAPIError, PeableRateLimitError } from '@peable.to/sdk';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { installCheckoutMocks, mocks, resetMocks } from '../../__tests__/checkoutMocks';
-import { sessionFixture } from '../../__tests__/sessionFixture';
+import { refusal, sessionFixture } from '../../__tests__/sessionFixture';
 
 installCheckoutMocks();
 const { SessionRoute } = await import('../SessionRoute');
@@ -63,10 +64,28 @@ test('a ?locale= override wins over the merchant locale', async () => {
 
 test('a load failure is shown', async () => {
   mocks.getCheckoutSession.mockImplementation(async () => {
-    throw new Error('checkout session not found');
+    throw refusal('checkout session not found');
   });
   renderAt(`/c/cs_0123456789abcdef01234567#cs=${SECRET}`);
   expect((await screen.findByRole('alert')).textContent).toBe('checkout session not found');
+});
+
+test("a rate limit is shown in the page's own words, never the provider's text", async () => {
+  mocks.getCheckoutSession.mockImplementation(async () => {
+    throw new PeableRateLimitError('Peable request failed with status 429', { statusCode: 429 });
+  });
+  renderAt(`/c/cs_0123456789abcdef01234567#cs=${SECRET}`);
+  const alert = await screen.findByRole('alert');
+  expect(alert.textContent).toBe('Too many requests. Wait a moment and try again.');
+  expect(document.body.textContent).not.toContain('Peable request failed');
+});
+
+test("an outage reads as the page's generic failure, not the provider's text", async () => {
+  mocks.getCheckoutSession.mockImplementation(async () => {
+    throw new PeableAPIError('Peable request failed with status 502', { statusCode: 502 });
+  });
+  renderAt(`/c/cs_0123456789abcdef01234567#cs=${SECRET}`);
+  expect((await screen.findByRole('alert')).textContent).toBe('This checkout could not be loaded.');
 });
 
 test('merchant account contact omits email without removing required billing details', async () => {

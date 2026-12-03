@@ -57,7 +57,6 @@ export type { PreparedCardAuthorization, ProviderCardPreparation } from './prepa
 
 export {
   PeableSheetCheckout,
-  SHEET_POLL_MS,
   type PeableSheetCheckoutProps,
 } from './PeableSheetCheckout';
 export {

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import { cleanup, render, screen } from '@testing-library/react';
 import { intentFixture } from './intentFixture';
+import { refusal } from './sessionFixture';
 import type { PaymentIntent } from '@peable.to/shared-types';
 
 // App renders IntentRoute for `/i/:intentId`, which touches
@@ -82,7 +83,7 @@ test('renders the payment intent route shell, then the CheckoutView once the cli
 
 test('shows the error state once the client rejects', async () => {
   getPaymentIntentMock.mockImplementation(async () => {
-    throw new Error('Payment intent not found.');
+    throw refusal('Payment intent not found.');
   });
 
   window.history.pushState({}, '', '/i/pi_test123#client_secret=pi_test123_secret_abc');

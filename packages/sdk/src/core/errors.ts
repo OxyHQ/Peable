@@ -38,6 +38,8 @@ export interface PeableErrorDetails {
   requestId?: string;
   /** The parsed response body, or the underlying failure of a connection error. */
   raw?: unknown;
+  /** Seconds the gateway asks a caller to wait (`Retry-After`), on a 429 or 503. */
+  retryAfterSeconds?: number;
 }
 
 export class PeableError extends Error {
@@ -49,6 +51,7 @@ export class PeableError extends Error {
   readonly docUrl?: string;
   readonly requestId?: string;
   readonly raw?: unknown;
+  readonly retryAfterSeconds?: number;
 
   constructor(type: PeableErrorType, message: string, details: PeableErrorDetails = {}) {
     super(message);
@@ -61,6 +64,7 @@ export class PeableError extends Error {
     if (details.docUrl !== undefined) this.docUrl = details.docUrl;
     if (details.requestId !== undefined) this.requestId = details.requestId;
     if (details.raw !== undefined) this.raw = details.raw;
+    if (details.retryAfterSeconds !== undefined) this.retryAfterSeconds = details.retryAfterSeconds;
     Object.setPrototypeOf(this, PeableError.prototype);
   }
 }
@@ -195,6 +199,36 @@ function isNestedErrorBody(body: unknown): body is NestedErrorBody {
   return typeof nested.type === 'string' && typeof nested.message === 'string';
 }
 
+/**
+ * `@oxy.so/core`'s rate limiter: `{ error: { code, message, details: { retryAfterSeconds } } }`
+ * with no `type`, so the status picks the class and the body keeps its words.
+ */
+interface UntypedErrorBody {
+  error: { code?: unknown; message: string; details?: unknown };
+}
+
+function isUntypedErrorBody(body: unknown): body is UntypedErrorBody {
+  if (typeof body !== 'object' || body === null || !('error' in body)) return false;
+  const { error } = body as { error: unknown };
+  if (typeof error !== 'object' || error === null) return false;
+  const nested = error as { type?: unknown; message?: unknown };
+  return nested.type === undefined && typeof nested.message === 'string';
+}
+
+/** Whole seconds from a `Retry-After` header (delta-seconds) or the limiter body's `details`. */
+function retryAfterSecondsOf(header: string | null | undefined, body: unknown): number | undefined {
+  const fromHeader = header === null || header === undefined ? Number.NaN : Number(header);
+  if (Number.isFinite(fromHeader) && fromHeader > 0) return Math.ceil(fromHeader);
+  const details = isUntypedErrorBody(body) ? body.error.details : undefined;
+  const fromBody =
+    typeof details === 'object' && details !== null
+      ? (details as { retryAfterSeconds?: unknown }).retryAfterSeconds
+      : undefined;
+  return typeof fromBody === 'number' && Number.isFinite(fromBody) && fromBody > 0
+    ? Math.ceil(fromBody)
+    : undefined;
+}
+
 function isFlatErrorBody(body: unknown): body is FlatErrorBody {
   if (typeof body !== 'object' || body === null || !('error' in body)) return false;
   return typeof (body as { error: unknown }).error === 'string';
@@ -249,9 +283,12 @@ export function errorFromResponse(
   status: number,
   body: unknown,
   headerRequestId?: string | null,
+  retryAfterHeader?: string | null,
 ): PeableError {
   const fallbackMessage = `Peable request failed with status ${status}`;
   const headerId = headerRequestId ?? undefined;
+  const retryAfterSeconds = retryAfterSecondsOf(retryAfterHeader, body);
+  const retry = retryAfterSeconds === undefined ? {} : { retryAfterSeconds };
   if (isNestedErrorBody(body)) {
     const { error } = body;
     const code = stringOf(error.code);
@@ -267,6 +304,7 @@ export function errorFromResponse(
         : { declineCode: stringOf(error.decline_code) }),
       ...(stringOf(error.param) === undefined ? {} : { param: stringOf(error.param) }),
       ...(docUrl === undefined ? {} : { docUrl }),
+      ...retry,
       ...((stringOf(error.request_id) ?? headerId) === undefined
         ? {}
         : { requestId: stringOf(error.request_id) ?? headerId }),
@@ -281,12 +319,23 @@ export function errorFromResponse(
     const ErrorClass = CLASS_OF_TYPE.get(error.type) ?? classOfStatus(status);
     return new ErrorClass(message, details);
   }
-  const flat = isFlatErrorBody(body) ? body : undefined;
   const ErrorClass = classOfStatus(status);
+  if (isUntypedErrorBody(body)) {
+    const code = stringOf(body.error.code);
+    return new ErrorClass(stringOf(body.error.message) ?? fallbackMessage, {
+      statusCode: status,
+      raw: body,
+      ...(code === undefined ? {} : { code }),
+      ...retry,
+      ...(headerId === undefined ? {} : { requestId: headerId }),
+    });
+  }
+  const flat = isFlatErrorBody(body) ? body : undefined;
   return new ErrorClass(stringOf(flat?.message) ?? fallbackMessage, {
     statusCode: status,
     ...(body === undefined ? {} : { raw: body }),
     ...(flat === undefined ? {} : { code: flat.error }),
+    ...retry,
     ...(headerId === undefined ? {} : { requestId: headerId }),
   });
 }

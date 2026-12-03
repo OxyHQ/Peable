@@ -203,6 +203,8 @@ export default {
   'hosted.detail': 'Aquesta comanda necessita dades que només recull la pàgina segura de Peable',
   'hosted.description':
     "S'obre la pàgina segura de Peable per completar aquesta comanda, amb targeta o FairCoin.",
+  'error.rateLimited':
+    'Hi ha massa intents en aquest moment. Espera un moment i torna-ho a provar.',
   'error.connection':
     "No s'ha pogut connectar amb Peable. Comprova la connexió i torna-ho a provar.",
   'error.unavailable':

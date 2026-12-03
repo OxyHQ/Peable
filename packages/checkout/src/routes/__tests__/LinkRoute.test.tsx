@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { installCheckoutMocks, mocks, resetMocks } from '../../__tests__/checkoutMocks';
-import { linkFixture, sessionFixture } from '../../__tests__/sessionFixture';
+import { linkFixture, refusal, sessionFixture } from '../../__tests__/sessionFixture';
 
 installCheckoutMocks();
 const { LinkRoute } = await import('../LinkRoute');
@@ -118,7 +118,7 @@ test('a free contribution waits for the amount and starts with a durable operati
 test('a failed start can be retried', async () => {
   mocks.getPaymentLink.mockImplementation(async () => linkFixture());
   mocks.startPaymentLinkSession.mockImplementation(async () => {
-    throw new Error('payment link is no longer active');
+    throw refusal('payment link is no longer active');
   });
   renderLink();
   expect((await screen.findByRole('alert')).textContent).toBe('payment link is no longer active');

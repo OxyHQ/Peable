@@ -205,6 +205,7 @@ export default {
   'hosted.detail': 'この注文には、Peable の安全なページでのみ入力できる情報が必要です',
   'hosted.description':
     'Peable の安全なページが開き、カードまたは FairCoin でこの注文を完了できます。',
+  'error.rateLimited': '現在、試行回数が多すぎます。少し待ってから、もう一度お試しください。',
   'error.connection': 'Peable に接続できませんでした。接続を確認して、もう一度お試しください。',
   'error.unavailable':
     '現在 Peable でこの支払いを受け付けられません。しばらくしてからお試しください。',

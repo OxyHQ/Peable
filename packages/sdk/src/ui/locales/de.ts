@@ -206,6 +206,8 @@ export default {
   'hosted.detail': 'Diese Bestellung braucht Angaben, die nur die sichere Seite von Peable erfasst',
   'hosted.description':
     'Die sichere Seite von Peable öffnet sich, um diese Bestellung abzuschließen – mit Karte oder FairCoin.',
+  'error.rateLimited':
+    'Im Moment gab es zu viele Versuche. Warte einen Moment und versuche es dann erneut.',
   'error.connection': 'Peable ist nicht erreichbar. Prüfe deine Verbindung und versuche es erneut.',
   'error.unavailable':
     'Peable kann diese Zahlung gerade nicht annehmen. Versuche es in einer Minute erneut.',

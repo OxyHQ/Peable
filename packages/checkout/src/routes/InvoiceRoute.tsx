@@ -1,3 +1,4 @@
+import { failureText } from '../lib/apiError';
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import type { PublicInvoice } from '@peable.to/shared-types';
@@ -75,7 +76,7 @@ function InvoicePage() {
       });
     } catch (error) {
       setPaying(false);
-      setPayError(error instanceof Error ? error.message : t('invoicePayFailed'));
+      setPayError(failureText(error, t('invoicePayFailed'), t));
     }
   }
 

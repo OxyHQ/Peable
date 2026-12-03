@@ -4,7 +4,7 @@ import type { PaymentIntent } from '@peable.to/shared-types';
 import { CheckoutView } from '../components/CheckoutView';
 import { browserLanguages, I18nProvider, queryLocale, resolveLocale, useI18n } from '../i18n';
 import { getPaymentIntent } from '../lib/intentClient';
-import type { LoadState } from '../lib/loadState';
+import { type LoadState, loadFailure } from '../lib/loadState';
 
 function IntentPage({ intentId }: { intentId: string | undefined }) {
   const { t } = useI18n();
@@ -25,7 +25,7 @@ function IntentPage({ intentId }: { intentId: string | undefined }) {
       })
       .catch((error: unknown) => {
         if (cancelled) return;
-        setState({ status: 'error', message: error instanceof Error ? error.message : '' });
+        setState(loadFailure(error));
       });
     return () => {
       cancelled = true;
@@ -41,7 +41,11 @@ function IntentPage({ intentId }: { intentId: string | undefined }) {
       )}
       {state.status === 'error' && (
         <p className="checkout-page__pending" role="alert">
-          {!intentId || !clientSecret ? t('missingIntentParams') : state.message || t('loadFailed')}
+          {!intentId || !clientSecret
+            ? t('missingIntentParams')
+            : state.rateLimited
+              ? t('errRateLimited')
+              : state.message || t('loadFailed')}
         </p>
       )}
       {state.status === 'ready' && <CheckoutView intent={state.data} />}

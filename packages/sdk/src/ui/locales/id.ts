@@ -204,6 +204,7 @@ export default {
   'hosted.detail': 'Pesanan ini memerlukan data yang hanya bisa diisi di halaman aman Peable',
   'hosted.description':
     'Halaman aman Peable akan terbuka untuk menyelesaikan pesanan ini, dengan kartu atau FairCoin.',
+  'error.rateLimited': 'Terlalu banyak percobaan saat ini. Tunggu sebentar, lalu coba lagi.',
   'error.connection': 'Peable tidak dapat dihubungi. Periksa koneksimu dan coba lagi.',
   'error.unavailable':
     'Peable tidak dapat menerima pembayaran ini sekarang. Coba lagi sebentar lagi.',
