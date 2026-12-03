@@ -211,7 +211,9 @@ test('says so when the credential cannot be obtained', async () => {
   render(<CardPayment intent={cardIntent()} />);
 
   const alert = await screen.findByRole('alert');
-  expect(alert.textContent).toContain('succeeded');
+  // What the gateway or provider wrote is not shown: the payer reads their own language.
+  expect(alert.textContent).toContain('The card form could not be prepared');
+  expect(alert.textContent).not.toContain('succeeded');
   expect(screen.queryByRole('button', { name: 'Pay' })).toBeNull();
 });
 

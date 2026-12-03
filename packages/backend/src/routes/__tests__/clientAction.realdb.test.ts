@@ -373,12 +373,14 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('resuming a card payment', () => {
     const intent = await cardIntent();
     getStatusThrows = new Error('the acquirer could not be reached');
 
-    const { status } = await request(
+    const { status, json } = await request(
       'POST',
       `/v1/payment_intents/${intent.publicId}/client_action`,
     );
 
     expect(status).toBe(503);
+    // The provider's own text is for whoever holds its credential, not the payer.
+    expect(JSON.stringify(json)).not.toContain('acquirer');
   });
 
   /**

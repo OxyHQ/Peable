@@ -50,6 +50,7 @@ export function CardPayment({
   const walletsRef = useRef<HTMLDivElement | null>(null);
   const fieldsRef = useRef<HTMLDivElement | null>(null);
   const handleRef = useRef<CardElementsHandle | null>(null);
+  const confirmingRef = useRef(false);
 
   /**
    * A return from a bank's page or a 3-D Secure challenge. Read once: it says
@@ -141,10 +142,10 @@ export function CardPayment({
           },
         });
         setPhase('ready');
-      } catch (cause) {
+      } catch {
         if (cancelled) return;
         setPhase('unavailable');
-        setError(cause instanceof Error ? cause.message : t('cardFormFailed'));
+        setError(t('cardFormFailed'));
       }
     })();
 
@@ -164,7 +165,9 @@ export function CardPayment({
 
   async function confirm(): Promise<void> {
     const handle = handleRef.current;
-    if (!handle) return;
+    // A ref, not the phase: two clicks in one tick both read the phase as ready.
+    if (!handle || confirmingRef.current) return;
+    confirmingRef.current = true;
     setPhase('confirming');
     setError(null);
     try {
@@ -175,9 +178,12 @@ export function CardPayment({
         setError(outcome.message || t('cardDeclined'));
       }
       // Accepted — deliberately NOT announced as success.
-    } catch (cause) {
+    } catch {
+      // Whatever the SDK or the network threw is not for the payer to read.
       setPhase('ready');
-      setError(cause instanceof Error ? cause.message : t('confirmFailed'));
+      setError(t('confirmFailed'));
+    } finally {
+      confirmingRef.current = false;
     }
   }
 

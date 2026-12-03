@@ -70,6 +70,16 @@ rules, each of which is easy to undo:
   `/v1/tax/location_evidence` still enforces the strict two-item rule; the
   billing engine's invoices use the same declared-country option, because a
   subscription's first invoice precedes any card.
+- **Public confirm is idempotent by the session, not by a header.** The card
+  payment is keyed `checkout:<cs>:<amount>` (a cancelled one is skipped to
+  `…:after:<pi>`, as a retired FairCoin one is), a session that already links a
+  payment answers as it is, and the payer routes carry no `Idempotency-Key`
+  layer: a retried or double-submitted confirm cannot create a second payment.
+  A voided invoice retires the payment it links (`retireInvoicePayment`) after
+  the void commits, so no payer can pay an order that no longer exists.
+- **Payers never read the server's English or a provider's text.** The checkout
+  chooses its message by the error `code` (`lib/apiError.ts`, 15 locales); only
+  a field's own refusal (it names a `param`) keeps the gateway's words.
 - **A promotion code's redemption is reserved at confirm and counted at
   completion.** The confirm links the payment in ONE transaction under the
   code's (and coupon's) row lock, counting the open sessions already holding

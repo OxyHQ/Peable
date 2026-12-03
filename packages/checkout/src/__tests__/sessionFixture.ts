@@ -105,5 +105,6 @@ export function linkFixture(overrides: Partial<PublicPaymentLink> = {}): PublicP
 
 /** A gateway refusal as the SDK throws it: a message and the field it names. */
 export function refusal(message: string, param?: string): Error {
-  return Object.assign(new Error(message), param ? { param } : {});
+  // A gateway answer, as the SDK reports it: it has a status, which a dropped connection lacks.
+  return Object.assign(new Error(message), { statusCode: 400 }, param ? { param } : {});
 }

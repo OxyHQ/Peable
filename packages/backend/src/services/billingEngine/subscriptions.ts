@@ -77,7 +77,12 @@ import { newId } from '../../lib/ids';
 import { orderedId } from '../../db/billingEngine/columns';
 import { renderInvoice, renderSubscription } from '../../lib/serializeBilling';
 import { kickWebhookOutbox } from '../webhookOutbox';
-import { attemptInvoicePayment, payerIntentForInvoice, railOf } from './collect';
+import {
+  attemptInvoicePayment,
+  payerIntentForInvoice,
+  railOf,
+  retireInvoicePayment,
+} from './collect';
 import {
   applyDiscountFor,
   couponInEffect,
@@ -855,21 +860,25 @@ class DryRun extends Error {
 
 /** `incomplete` → `incomplete_expired`: the first invoice is voided and its payment retired. */
 async function expireIncomplete(subscriptionId: string): Promise<void> {
-  await committed(async (tx) => {
+  const retire = await committed(async (tx) => {
     const subscription = await lockSubscription(tx, subscriptionId);
-    if (subscription?.status !== 'incomplete') return;
+    if (subscription?.status !== 'incomplete') return null;
     const now = await engineNow(tx, subscription.testClockId);
+    let voidedPayment: string | null = null;
     if (subscription.latestInvoiceId) {
       const invoice = await lockInvoice(tx, subscription.latestInvoiceId);
       if (invoice && (invoice.status === 'open' || invoice.status === 'uncollectible')) {
         await voidInvoiceInTx(tx, invoice, now);
+        voidedPayment = invoice.paymentIntentId;
       }
     }
     await transitionSubscription(tx, subscription, 'incomplete_expired', {
       endedAt: now,
       nextActionAt: null,
     });
+    return voidedPayment;
   });
+  await retireInvoicePayment(retire);
 }
 
 // ---- Update ---------------------------------------------------------------------
@@ -1619,6 +1628,7 @@ async function draftPeriodInvoice(
 export async function runSubscriptionStep(subscriptionId: string): Promise<string[]> {
   const toFinalize: string[] = [];
   const toVoid: string[] = [];
+  const toRetire: string[] = [];
   let loops = 0;
   // Several obligations can be due at once on an advanced clock (a reminder,
   // then the trial end): each pass does the earliest, until none is due.
@@ -1633,6 +1643,7 @@ export async function runSubscriptionStep(subscriptionId: string): Promise<strin
       const step = await stepOnce(tx, subscription, now);
       if (step.finalize) toFinalize.push(step.finalize);
       if (step.void) toVoid.push(step.void);
+      if (step.retire) toRetire.push(step.retire);
       return true;
     });
     if (!progressed) break;
@@ -1640,13 +1651,16 @@ export async function runSubscriptionStep(subscriptionId: string): Promise<strin
   for (const id of toVoid) {
     const invoice = await finalizeStoredInvoice(id, { autoAdvance: false });
     if (invoice.status === 'open') {
-      await committed(async (tx) => {
+      const linked = await committed(async (tx) => {
         const locked = await lockInvoice(tx, invoice.id);
-        if (locked?.status === 'open')
-          await voidInvoiceInTx(tx, locked, await engineNow(tx, locked.testClockId));
+        if (locked?.status !== 'open') return null;
+        await voidInvoiceInTx(tx, locked, await engineNow(tx, locked.testClockId));
+        return locked.paymentIntentId;
       });
+      await retireInvoicePayment(linked);
     }
   }
+  for (const intentId of toRetire) await retireInvoicePayment(intentId);
   return toFinalize;
 }
 
@@ -1654,7 +1668,7 @@ async function stepOnce(
   tx: Transaction,
   subscription: SubscriptionRow,
   now: Date,
-): Promise<{ finalize?: string; void?: string }> {
+): Promise<{ finalize?: string; void?: string; retire?: string }> {
   const write = writeSubscription;
   const reschedule = async (row: SubscriptionRow, extra: SubscriptionPatch = {}) => {
     const merged = { ...row, ...extra } as SubscriptionRow;
@@ -1692,14 +1706,16 @@ async function stepOnce(
       await write(tx, subscription.id, { nextActionAt: invoice.dueDate });
       return {};
     }
+    let retire: string | undefined;
     if (invoice && (invoice.status === 'open' || invoice.status === 'uncollectible')) {
       await voidInvoiceInTx(tx, invoice, now);
+      if (invoice.paymentIntentId) retire = invoice.paymentIntentId;
     }
     await transitionSubscription(tx, subscription, 'incomplete_expired', {
       endedAt: now,
       nextActionAt: null,
     });
-    return {};
+    return retire ? { retire } : {};
   }
   // 4. The trial reminder.
   if (

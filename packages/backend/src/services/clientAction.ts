@@ -29,6 +29,7 @@
  */
 import { canStillBePaid } from '@peable.to/shared-types';
 import { config } from '../config';
+import { redactProviderMessage } from './providers/redact';
 import type { PaymentIntentRow } from '../db/payments/paymentIntentRepository';
 import type { ProviderClientAction, ProviderPaymentResult } from './providers/provider';
 import { selectStoredProvider } from './providers/environmentGuard';
@@ -116,10 +117,16 @@ export async function resolveClientAction(intent: PaymentIntentRow): Promise<Cli
   try {
     result = await provider.getStatus(intent.providerObjectId);
   } catch (error) {
+    // The provider's own text is written for whoever holds its credential and
+    // quotes identifiers back: it is logged, never handed to a payer.
+    console.warn(
+      `client action unavailable for ${intent.publicId}: ${
+        error instanceof Error ? redactProviderMessage(error.message) : 'provider unreachable'
+      }`,
+    );
     return {
       kind: 'unavailable',
-      error:
-        error instanceof Error ? error.message : 'the payment could not be read from the provider',
+      error: 'the payment could not be read from the provider right now; try again',
     };
   }
 

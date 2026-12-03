@@ -48,7 +48,7 @@ import { pricingPriceOf, pricingPriceOfShape } from '../catalog/pricingRows';
 import { resolvePriceData } from '../catalog/catalogService';
 import { kickWebhookOutbox } from '../webhookOutbox';
 import { eq } from 'drizzle-orm';
-import { attemptInvoicePayment, railOf } from './collect';
+import { attemptInvoicePayment, railOf, retireInvoicePayment } from './collect';
 import { applyDiscountFor, discountRequest } from './discounts';
 import { discountsFor, draftLineOf, invoiceItemLine, loadCatalog, toInsertLine } from './drafting';
 import { BillingEngineError, invalid, missing } from './errors';
@@ -520,11 +520,13 @@ export async function sendInvoice(merchant: MerchantRow, publicId: string): Prom
 
 export async function voidInvoice(merchant: MerchantRow, publicId: string): Promise<InvoiceRow> {
   const found = await invoiceFor(merchant, publicId);
-  return committed(async (tx) => {
+  const voided = await committed(async (tx) => {
     const invoice = await lockInvoice(tx, found.id);
     if (!invoice) throw missing('invoice');
     return voidInvoiceInTx(tx, invoice, await engineNow(tx, invoice.testClockId));
   });
+  await retireInvoicePayment(voided.paymentIntentId);
+  return voided;
 }
 
 export async function markInvoiceUncollectible(
