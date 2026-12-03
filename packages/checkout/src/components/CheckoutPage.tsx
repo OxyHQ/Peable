@@ -210,7 +210,7 @@ export function CheckoutPage({
         .catch((error: unknown) => {
           if (request !== pricingRequest.current) return;
           lastPriced.current = '';
-          setFieldError(fieldErrorOf(error, t('loadFailed')));
+          setFieldError(fieldErrorOf(error, t('loadFailed'), t));
         })
         .finally(() => {
           if (request === pricingRequest.current) setPricing(false);
@@ -251,7 +251,7 @@ export function CheckoutPage({
       );
       setFieldError(null);
     } catch (error) {
-      const refused = fieldErrorOf(error, t('loadFailed'));
+      const refused = fieldErrorOf(error, t('loadFailed'), t);
       setFieldError({ param: `line:${lineId}`, message: refused.message });
     }
   }
@@ -261,7 +261,7 @@ export function CheckoutPage({
       setSession(await updateCheckoutSession(session.id, clientSecret, { promotion_code: code }));
       setFieldError(null);
     } catch (error) {
-      const refused = fieldErrorOf(error, t('loadFailed'));
+      const refused = fieldErrorOf(error, t('loadFailed'), t);
       setFieldError({
         param: refused.param?.startsWith('promotion_code') ? 'promotion_code' : refused.param,
         message: refused.message,
@@ -288,7 +288,9 @@ export function CheckoutPage({
         }),
       );
     } catch (error) {
-      const refused = fieldErrorOf(error, t('confirmFailed'));
+      // The order moved under the payer (a double submit, another tab): show it as it is now.
+      if ((error as { code?: unknown } | null)?.code === 'checkout_session_changed') void refresh();
+      const refused = fieldErrorOf(error, t('confirmFailed'), t);
       // A custom field refused by its position in the request is shown at its key.
       const indexed = refused.param ? /^custom_fields\.(\d+)/.exec(refused.param) : null;
       const key = indexed?.[1] !== undefined ? customKeys[Number(indexed[1])] : undefined;
@@ -312,7 +314,7 @@ export function CheckoutPage({
       );
       setFieldError(null);
     } catch (error) {
-      setFieldError(fieldErrorOf(error, t('loadFailed')));
+      setFieldError(fieldErrorOf(error, t('loadFailed'), t));
     } finally {
       submitting.current = false;
       setPricing(false);
@@ -332,7 +334,7 @@ export function CheckoutPage({
       );
       setMethod(next);
     } catch (error) {
-      setFieldError(fieldErrorOf(error, t('confirmFailed')));
+      setFieldError(fieldErrorOf(error, t('confirmFailed'), t));
     } finally {
       setBusy(false);
     }

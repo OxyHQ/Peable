@@ -993,6 +993,33 @@ describe('usage, entitlements, FairCoin, portal', () => {
     expect(summaries).toEqual([1, 0]);
   });
 
+  test('voiding an invoice retires the payment a payer could still pay for it', async () => {
+    const tc = await clock();
+    const payer = await customer(tc.id, { card: false });
+    const fair = await price('100000000', { currency: 'FAIR' });
+    const sub = await ok('POST', '/v1/subscriptions', {
+      customer: payer.id,
+      items: [{ price: fair.id }],
+      payment_behavior: 'default_incomplete',
+      expand: ['latest_invoice'],
+    });
+    const token = String(sub.latest_invoice.hosted_invoice_url).split('/invoice/')[1];
+    const pay = await ok('POST', `/v1/invoices/public/${token}/pay`, {});
+    expect(
+      must(await findIntentForMerchant(gatewayDb(), pay.payment_intent, merchant.id)).status,
+    ).toBe('requires_action');
+    expect((await ok('POST', `/v1/invoices/${sub.latest_invoice.id}/void`, {})).status).toBe(
+      'void',
+    );
+    // The payment the payer holds is gone with the invoice: it cannot be paid.
+    expect(
+      must(await findIntentForMerchant(gatewayDb(), pay.payment_intent, merchant.id)),
+    ).toMatchObject({
+      status: 'canceled',
+      cancellationReason: 'abandoned',
+    });
+  });
+
   test("an invoice's FairCoin payment under a replaced recipient key is retired and paid afresh (ADR 0002)", async () => {
     const tc = await clock();
     const payer = await customer(tc.id, { card: false });

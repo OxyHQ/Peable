@@ -148,6 +148,21 @@ async function retireIntent(intent: PaymentIntentRow): Promise<boolean> {
 }
 
 /**
+ * Retire the payment a VOIDED invoice still links, at the provider first. A
+ * payer who still holds that payment (a checkout session outlives its
+ * subscription's incomplete window by an hour) must not be able to pay an
+ * invoice that no longer exists: the charge would have no order behind it.
+ * Call it after the void commits, never inside its transaction (it calls the
+ * provider). A payment already moving money is left alone: it settles on its
+ * own, and the invoice's payment hook sees it.
+ */
+export async function retireInvoicePayment(paymentIntentId: string | null): Promise<void> {
+  if (!paymentIntentId) return;
+  const intent = await findIntentById(getDb(), paymentIntentId);
+  if (intent) await retireIntent(intent);
+}
+
+/**
  * The intent that collects `invoice` now: the linked one while it still asks
  * for the amount due, or a new one (linked under a CAS on the invoice's
  * current link, so two attempts cannot both link one).
@@ -258,6 +273,9 @@ async function createInvoiceIntent(
       ...(quoted ? { faircoinQuote: toFaircoinQuoteDTO(quoted) } : {}),
       ...(rail === 'faircoin' && merchant.network ? { network: merchant.network } : {}),
       customer: customer.publicId,
+      // The payer's receipt: a subscription's first payment is the one a
+      // checkout's payer is waiting to be told about.
+      ...(customer.email ? { receiptEmail: customer.email } : {}),
       ...(rail === 'card' && method ? { paymentMethod: method.publicId } : {}),
       // A subscription the payer starts on-session saves the card it is paid
       // with, so its renewals can be charged off-session.

@@ -1725,19 +1725,28 @@ async function createSessionPayment(
     }
     if (method === 'card') {
       const seller = await cardSeller(merchant.id, current.connectedAccountId, lines);
-      return (
-        await createIntent({
+      // The session and its amount name the payment: a retried confirm finds
+      // the payment the first one created, and a re-priced order a new one. A
+      // payment that was cancelled (the payer paid in FairCoin instead and came
+      // back, a refused discount) is not an answer: the next is named after it,
+      // so the order is never stuck on a dead payment.
+      let key = `checkout:${current.publicId}:${current.amount}`;
+      for (let attempt = 0; ; attempt += 1) {
+        const { intent, reused } = await createIntent({
           ...common,
           amount: current.amount,
           rail: current.rail,
           currency: current.currency,
           ...(seller ? { connectedAccount: seller } : {}),
           expiresInSeconds: remaining,
-          // The session and its amount name the payment: a retried confirm finds
-          // the payment the first one created, and a re-priced order a new one.
-          idempotencyKey: `checkout:${current.publicId}:${current.amount}`,
-        })
-      ).intent;
+          idempotencyKey: key,
+        });
+        if (!reused || intent.status !== 'canceled') return intent;
+        if (attempt >= MAX_KEY_RETIRED_REPLAYS) {
+          throw new Error(`session ${current.publicId} replays only cancelled payments`);
+        }
+        key = `checkout:${current.publicId}:${current.amount}:after:${intent.publicId}`;
+      }
     }
     if (current.network === null) throw new FaircoinWalletMissingError();
     const quote = await quoteFaircoin(current.currency, current.amount, { now });

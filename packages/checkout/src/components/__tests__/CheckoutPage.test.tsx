@@ -674,3 +674,60 @@ test('FairCoin that cannot be priced is shown disabled with its reason, never hi
   expect((screen.getByLabelText('FairCoin') as HTMLInputElement).disabled).toBe(true);
   expect(screen.getByText(/FairCoin cannot be priced right now/)).toBeTruthy();
 });
+
+test('a refusal is shown in the payer’s language by its code, never the server’s English text', async () => {
+  mocks.updateCheckoutSession.mockImplementation(async () => sessionFixture());
+  mocks.confirmCheckoutSession.mockImplementation(async () => {
+    throw Object.assign(new Error('provider said: acct_123 is restricted'), {
+      statusCode: 500,
+      code: 'internal_error',
+    });
+  });
+  render(
+    <CheckoutPage
+      initialSession={sessionFixture({
+        customer_details: {
+          email: 'p@example.com',
+          name: null,
+          phone: null,
+          address: null,
+          tax_ids: [],
+        },
+      })}
+      clientSecret={SECRET}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Pay €20.00' }));
+  const alert = await screen.findByRole('alert');
+  expect(alert.textContent).toBe('This payment could not be confirmed.');
+});
+
+test('a confirm refused because the order moved re-reads the session', async () => {
+  mocks.updateCheckoutSession.mockImplementation(async () => sessionFixture());
+  mocks.getCheckoutSession.mockImplementation(async () => sessionFixture());
+  mocks.confirmCheckoutSession.mockImplementation(async () => {
+    throw Object.assign(new Error('this checkout changed; reload and try again'), {
+      statusCode: 409,
+      code: 'checkout_session_changed',
+    });
+  });
+  render(
+    <CheckoutPage
+      initialSession={sessionFixture({
+        customer_details: {
+          email: 'p@example.com',
+          name: null,
+          phone: null,
+          address: null,
+          tax_ids: [],
+        },
+      })}
+      clientSecret={SECRET}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Pay €20.00' }));
+  await waitFor(() => expect(mocks.getCheckoutSession).toHaveBeenCalled());
+  expect((await screen.findByRole('alert')).textContent).toBe(
+    'This checkout changed. Reload the page and try again.',
+  );
+});
