@@ -1,5 +1,48 @@
 # Changelog
 
+## 8.0.0 — the checkout sheet never polls
+
+The sheet and the hosted checkout read the order once, then only when the
+gateway pushes a change or the payer comes back. They no longer ask on a clock,
+which spent a payer's whole public rate-limit budget in ninety seconds.
+
+Removed (breaking):
+
+- `SHEET_POLL_MS` (`@peable.to/sdk/checkout/ui`) and the interval it set.
+  `PeableSheetCheckout` makes ONE read when it opens; an order that ended
+  (complete, expired, succeeded, canceled) makes no request at all.
+
+Changed:
+
+- `confirmPayment` / `confirmSetup` (`createPeableElements`) no longer poll the
+  gateway every 2 s for up to 60 s. `confirmPayment` reads once and waits for the
+  realtime push (one more read when the channel returns); `confirmSetup` has no
+  channel, so the provider's confirmation plus ONE read is the answer, and a
+  setup the gateway has not yet recorded is `pending`. The `pollMs` dependency
+  and `awaitGateway`'s `pollMs` parameter are removed; `awaitGateway`'s
+  `subscribe` now receives the connection-change callback.
+- The sheet follows its payment on the gateway's realtime channel
+  (`intent.updated`): a single payment applies the pushed intent as it is, and a
+  session re-reads once per distinct change to learn how the session stands.
+  Where that channel is unavailable or drops, the payer coming back to the page
+  (tab visible, app active) reads the order once — at most once in five
+  seconds, never on a timer. A channel that returns reads once, since nothing is
+  replayed.
+- A failed call is never shown as its provider text. A 429 reads as the new
+  `error.rateLimited` words, a 5xx or an answer that is not the gateway's as
+  `error.unavailable`, in every locale; only the gateway's own refusal of a
+  request (a field and what it needs) is shown as it came.
+- The payer's email is written to the session once, on the first read; a new
+  props object no longer re-reads the order.
+
+Added:
+
+- `PeableError.retryAfterSeconds`, from `Retry-After` or the rate limiter's
+  `details.retryAfterSeconds`, on every error the SDK maps.
+- A 429 whose body is `@oxy.so/core`'s rate-limit envelope
+  (`{ error: { code: 'rate_limited', message, details } }`, no `type`) keeps its
+  message and code instead of `Peable request failed with status 429`.
+
 ## 7.0.0 — Oxy services act for people without permissions (oxy ADR 0066)
 
 Removed (breaking):

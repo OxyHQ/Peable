@@ -200,6 +200,7 @@ const en = {
   'hosted.label': 'Continue on Peable',
   'hosted.detail': "This order needs details that only Peable's secure page collects",
   'hosted.description': "Peable's secure page opens to finish this order, by card or FairCoin.",
+  'error.rateLimited': 'Too many attempts right now. Wait a moment, then try again.',
   'error.connection': "Peable couldn't be reached. Check your connection and try again.",
   'error.unavailable': "Peable couldn't take this payment right now. Try again in a minute.",
   'error.declined': 'The card was declined. Try another card.',

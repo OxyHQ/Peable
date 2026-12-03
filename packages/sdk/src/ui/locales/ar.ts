@@ -198,6 +198,7 @@ export default {
   'hosted.label': 'المتابعة على Peable',
   'hosted.detail': 'يحتاج هذا الطلب إلى بيانات لا تجمعها إلا صفحة Peable الآمنة',
   'hosted.description': 'تُفتح صفحة Peable الآمنة لإتمام هذا الطلب بالبطاقة أو بعملة FairCoin.',
+  'error.rateLimited': 'عدد المحاولات كبير جدًا الآن. انتظر قليلًا ثم حاول مرة أخرى.',
   'error.connection': 'تعذّر الوصول إلى Peable. تحقّق من اتصالك وحاول مرة أخرى.',
   'error.unavailable': 'تعذّر على Peable قبول هذا الدفع الآن. حاول مرة أخرى بعد دقيقة.',
   'error.declined': 'تم رفض البطاقة. جرّب بطاقة أخرى.',

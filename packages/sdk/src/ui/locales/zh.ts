@@ -194,6 +194,7 @@ export default {
   'hosted.label': '在 Peable 上继续',
   'hosted.detail': '此订单需要提供只有 Peable 安全页面才能收集的信息',
   'hosted.description': '将打开 Peable 的安全页面，用银行卡或 FairCoin 完成此订单。',
+  'error.rateLimited': '目前尝试次数过多。请稍等片刻后重试。',
   'error.connection': '无法连接 Peable。请检查网络连接后重试。',
   'error.unavailable': 'Peable 目前无法处理此付款。请稍后再试。',
   'error.declined': '银行卡被拒绝。请换一张卡。',

@@ -36,8 +36,8 @@ mock.module('../../lib/intentClient', () => ({
 
 const { CheckoutView } = await import('../CheckoutView');
 
-/** Matches `FALLBACK_POLL_MS` in CheckoutView, plus a margin. */
-const ONE_TICK_MS = 5_100;
+/** Long enough that any interval a view had started would have fired many times. */
+const QUIET_FOR_MS = 15 * 60 * 1000;
 
 function makeIntent(
   overrides: Partial<PaymentIntent> = {},
@@ -69,9 +69,17 @@ async function flush(): Promise<void> {
   });
 }
 
-async function tick(): Promise<void> {
+async function stayOpen(): Promise<void> {
   await act(async () => {
-    jest.advanceTimersByTime(ONE_TICK_MS);
+    jest.advanceTimersByTime(QUIET_FOR_MS);
+  });
+  await flush();
+}
+
+/** The payer coming back to the tab, a real visibility change. */
+async function comeBack(): Promise<void> {
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
   });
   await flush();
 }
@@ -88,55 +96,51 @@ afterEach(() => {
   getPaymentIntentMock.mockClear();
 });
 
-test('a failed subscribe starts polling and the payer sees the settlement', async () => {
+test('a failed subscribe asks for nothing on a clock; the payer coming back reads once', async () => {
   render(<CheckoutView intent={makeIntent()} />);
   await flush();
+  await stayOpen();
 
-  // Handing over to the poller costs no immediate request; the initial REST
-  // snapshot the route already loaded is the current truth.
+  // Handing over to the return fallback costs no request, however long the tab stays open.
   expect(getPaymentIntentMock).toHaveBeenCalledTimes(0);
 
   polled = makeIntent({ status: 'succeeded' });
-  await tick();
+  await comeBack();
 
-  expect(getPaymentIntentMock.mock.calls.length).toBeGreaterThan(0);
-  // The whole point: the page moved off the frozen snapshot on its own, with
-  // no refresh from the payer.
+  expect(getPaymentIntentMock).toHaveBeenCalledTimes(1);
+  // The page moved off the frozen snapshot with no refresh from the payer.
   expect(screen.getByText('Payment complete')).toBeTruthy();
 });
 
-test('polling stops once the intent is terminal', async () => {
+test('a terminal intent asks for nothing, not even on return', async () => {
   render(<CheckoutView intent={makeIntent({ status: 'succeeded' })} />);
   await flush();
-  await tick();
+  await stayOpen();
+  await comeBack();
 
-  // Nothing can follow `succeeded`, so re-reading the row is pure waste.
   expect(getPaymentIntentMock).toHaveBeenCalledTimes(0);
+  expect(subscribeMock).toHaveBeenCalledTimes(0);
 });
 
-test('a failed poll is retried on the next tick, not given up on', async () => {
+test('a failed read is not retried by the page itself', async () => {
   render(<CheckoutView intent={makeIntent()} />);
   await flush();
 
-  // `polled` is null, so the first read rejects.
-  await tick();
-  const afterFailure = getPaymentIntentMock.mock.calls.length;
-  expect(afterFailure).toBeGreaterThan(0);
-
-  polled = makeIntent({ status: 'succeeded' });
-  await tick();
-
-  expect(getPaymentIntentMock.mock.calls.length).toBeGreaterThan(afterFailure);
-  expect(screen.getByText('Payment complete')).toBeTruthy();
+  // `polled` is null, so the read the return causes rejects.
+  await comeBack();
+  expect(getPaymentIntentMock).toHaveBeenCalledTimes(1);
+  await stayOpen();
+  expect(getPaymentIntentMock).toHaveBeenCalledTimes(1);
 });
 
-test('a successful subscribe never polls', async () => {
+test('a successful subscribe never reads, not even on return', async () => {
   subscribeMock.mockImplementationOnce(
     (async () => () => undefined) as unknown as typeof subscribeMock,
   );
   render(<CheckoutView intent={makeIntent()} />);
   await flush();
-  await tick();
+  await stayOpen();
+  await comeBack();
 
   expect(getPaymentIntentMock).toHaveBeenCalledTimes(0);
 });

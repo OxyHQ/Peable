@@ -1,7 +1,18 @@
-// Shared discriminated-union loading state for the three route loaders
-// (Intent/Link/Session) — each fetches a different shape but goes through
-// the same loading → error → ready progression.
-export type LoadState<T> =
+import { type LoadFailure, loadFailureOf } from './apiError';
+
+export type LoadState<T, Failure = { message: string }> =
   | { status: 'loading' }
-  | { status: 'error'; message: string }
+  | ({ status: 'error' } & Failure)
   | { status: 'ready'; data: T };
+
+export type CheckoutLoadState<T> = LoadState<T, { reason: LoadFailure }>;
+
+export function loadFailure(
+  error: unknown,
+): Extract<CheckoutLoadState<never>, { status: 'error' }> {
+  return { status: 'error', reason: loadFailureOf(error) };
+}
+
+export function loadFailureLabel(reason: LoadFailure): 'errRateLimited' | 'loadFailed' {
+  return reason === 'rate_limited' ? 'errRateLimited' : 'loadFailed';
+}

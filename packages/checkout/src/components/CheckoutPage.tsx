@@ -6,6 +6,7 @@ import { type FieldError, fieldErrorOf } from '../lib/apiError';
 import { type Appearance, brandingStyle, providerAppearance } from '../lib/branding';
 import { formatAmount } from '../lib/money';
 import { redirectTo } from '../lib/redirect';
+import { useRefetchOnReturn } from '../lib/useRefetchOnReturn';
 import {
   confirmCheckoutSession,
   getCheckoutSession,
@@ -28,11 +29,6 @@ import {
   useFaircoinUnavailableText,
 } from './PaymentMethodChoice';
 import { SetupPayment } from './SetupPayment';
-
-/** How often a locked, open session is re-read while the payer pays. */
-export const SESSION_POLL_MS = 15_000;
-/** …and after a setup confirmation was accepted (no socket covers a SetupIntent). */
-export const SETUP_POLL_MS = 3_000;
 
 export interface CheckoutPageProps {
   /** The session as first loaded; every change after it is the gateway's answer. */
@@ -86,7 +82,6 @@ export function CheckoutPage({
   const [draft, setDraft] = useState<DetailsDraft>(() => draftFromSession(initialSession));
   const [fieldError, setFieldError] = useState<FieldError | null>(null);
   const [busy, setBusy] = useState(false);
-  const [setupAccepted, setSetupAccepted] = useState(false);
   const [now, setNow] = useState(Date.now);
   // How the payer pays (ADR 0021): the order's card methods or FairCoin, which
   // is always offered. Kept across a lapsed quote, so the payer re-quotes.
@@ -122,11 +117,11 @@ export function CheckoutPage({
     try {
       setSession(await getCheckoutSession(session.id, clientSecret));
     } catch {
-      // A failed re-read changes nothing; the next one retries.
+      // A failed re-read changes nothing; the payer's next return or the next push reads again.
     }
   }, [session.id, clientSecret]);
 
-  // Expiry: wake at `expires_at`, and let the gateway confirm it.
+  // Expiry: wake at `expires_at` so the page says so. The clock decides the wording; no request.
   useEffect(() => {
     if (session.status !== 'open') return;
     const delay = session.expires_at * 1000 - Date.now();
@@ -134,22 +129,15 @@ export function CheckoutPage({
     const timer = setTimeout(
       () => {
         setNow(Date.now());
-        void refresh();
       },
       Math.min(delay + 250, 2_147_483_647),
     );
     return () => clearTimeout(timer);
-  }, [session.status, session.expires_at, refresh]);
+  }, [session.status, session.expires_at]);
 
-  // While paying, keep asking the gateway how the SESSION stands.
-  useEffect(() => {
-    if (step !== 'payment') return;
-    const interval = session.setup_intent && setupAccepted ? SETUP_POLL_MS : SESSION_POLL_MS;
-    const timer = setInterval(() => {
-      void refresh();
-    }, interval);
-    return () => clearInterval(timer);
-  }, [step, session.setup_intent, setupAccepted, refresh]);
+  // How the SESSION stands is never asked on a clock: the payment's realtime push
+  // (`CheckoutView`) and a confirmed setup read it once, and so does the payer coming back.
+  useRefetchOnReturn(step === 'payment', refresh);
 
   // The end, once — and only as the gateway reported it.
   const ended = useRef<Step | null>(null);
@@ -485,7 +473,6 @@ export function CheckoutPage({
                     providerAppearance={appearance}
                     submitLabel={label}
                     onAccepted={() => {
-                      setSetupAccepted(true);
                       void refresh();
                     }}
                   />

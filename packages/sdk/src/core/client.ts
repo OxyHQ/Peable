@@ -319,6 +319,7 @@ export function createRestClient(
             response.status,
             await readErrorBody(response),
             response.headers.get('Request-Id'),
+            response.headers.get('Retry-After'),
           );
         }
         return await read(response);
@@ -370,6 +371,7 @@ export function createRestClient(
         response.status,
         await readErrorBody(response),
         response.headers.get('Request-Id'),
+        response.headers.get('Retry-After'),
       );
     }
     return response;

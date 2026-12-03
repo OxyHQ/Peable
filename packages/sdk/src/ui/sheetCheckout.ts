@@ -1,3 +1,4 @@
+import { PeableError } from '../core/errors';
 import { validBillingRegion } from './countries';
 import type {
   CheckoutSessionPublic,
@@ -445,4 +446,27 @@ export function shippingDetailsParams(shipping: {
   const country = shipping.country.trim().toUpperCase();
   if (!name || !line1 || !city || !postal || !/^[A-Z]{2}$/.test(country)) return null;
   return { name, address: { line1, city, postal_code: postal, country } };
+}
+
+/**
+ * Localize gateway errors for the payer. A Peable field validation error can
+ * still explain what to correct in that field.
+ */
+export function failureMessage(
+  failure: unknown,
+  t: (key: string, values?: Record<string, string | number>) => string,
+  merchant: string,
+): string {
+  if (failure instanceof PeableError) {
+    const reason = faircoinRefusal(failure.code);
+    if (reason) return t(`faircoin.unavailable.${reason}`, { merchant });
+    if (failure.type === 'api_connection_error') return t('error.connection');
+    if (failure.type === 'rate_limit_error' || failure.statusCode === 429)
+      return t('error.rateLimited');
+    if (failure.type === 'card_error') return t('error.declined');
+    if (failure.type === 'invalid_request_error' && failure.param && failure.message)
+      return failure.message;
+    return t('error.unavailable');
+  }
+  return t('error.connection');
 }

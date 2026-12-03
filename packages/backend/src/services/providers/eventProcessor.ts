@@ -461,8 +461,12 @@ async function handleAccountEvent(
 ): Promise<ProcessOutcome> {
   const providerAccountId = event.objectIds[ACCOUNT_OBJECT_KEY] ?? event.providerAccountId;
   if (!providerAccountId) {
-    await markProviderEventFailed(db, event.id, `no ${ACCOUNT_OBJECT_KEY} id on a ${event.type}`);
-    return { kind: 'failed', error: `no ${ACCOUNT_OBJECT_KEY} id on a ${event.type}` };
+    // The platform's OWN account changed (its capabilities, say): a platform
+    // event carries no connected account, and there is no connected account
+    // here to re-read. Handled — left as a failure it was retried forever, and
+    // filled the drain's batch ahead of every payment behind it.
+    await markProviderEventProcessed(db, event.id);
+    return { kind: 'no_mapping' };
   }
 
   const account = await findAccountByProviderAccountId(

@@ -201,6 +201,7 @@ export default {
     "Bu sipariş, yalnızca Peable'ın güvenli sayfasının topladığı bilgileri gerektiriyor",
   'hosted.description':
     "Bu siparişi kartla veya FairCoin ile tamamlamak için Peable'ın güvenli sayfası açılır.",
+  'error.rateLimited': 'Şu anda çok fazla deneme yapıldı. Biraz bekle ve tekrar dene.',
   'error.connection': "Peable'a ulaşılamadı. Bağlantını kontrol et ve tekrar dene.",
   'error.unavailable': 'Peable şu anda bu ödemeyi alamıyor. Bir dakika sonra tekrar dene.',
   'error.declined': 'Kart reddedildi. Başka bir kart dene.',

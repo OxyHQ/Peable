@@ -8,7 +8,7 @@
  * actually sent; a row that can be edited says only what someone last thought
  * the provider sent.
  */
-import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, notInArray, sql } from 'drizzle-orm';
 import { isUniqueViolation, uuidv7 } from '@oxy.so/db';
 import { providerEvents } from '../schema';
 import type { DatabaseOrTransaction } from '../postgres';
@@ -156,11 +156,22 @@ export async function findProviderEventByIdentity(
 export async function findUnprocessedProviderEvents(
   db: DatabaseOrTransaction,
   limit: number,
+  /**
+   * Events the drain is backing off from (a failed or unmatched one). Without
+   * the exclusion those rows are the OLDEST unprocessed ones, so a batch's
+   * worth of them is fetched first on every pass and nothing newer is ever
+   * examined — a payer's settlement starved behind unrelated poison.
+   */
+  excludeIds: readonly string[] = [],
 ): Promise<readonly ProviderEventRow[]> {
   const rows = await db
     .select(EVENT_COLUMNS)
     .from(providerEvents)
-    .where(isNull(providerEvents.processedAt))
+    .where(
+      excludeIds.length > 0
+        ? and(isNull(providerEvents.processedAt), notInArray(providerEvents.id, [...excludeIds]))
+        : isNull(providerEvents.processedAt),
+    )
     .orderBy(asc(providerEvents.createdAt), asc(providerEvents.receivedSeq))
     .limit(limit);
   return rows as readonly ProviderEventRow[];

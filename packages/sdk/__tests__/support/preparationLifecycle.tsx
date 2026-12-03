@@ -39,6 +39,7 @@ const unavailable: string[] = [];
 mock.module('react-native', () => ({
   Platform: { OS: 'web' },
   Linking: { openURL: async () => {} },
+  AppState: { addEventListener: () => ({ remove: () => {} }) },
   View: ({ children }: { children?: ReactNode }) => createElement('div', null, children),
 }));
 let regionField: { value: string; onChangeText(value: string): void } | undefined;
@@ -104,18 +105,15 @@ mock.module('../../src/browser/payerClient', () => ({
     },
   }),
 }));
-const { PeableSheetCheckout, SHEET_POLL_MS } = await import('../../src/ui/PeableSheetCheckout');
-const nativeSetInterval = globalThis.setInterval;
-let poll: () => void = () => {
-  throw new Error('poll not installed');
+const { PeableSheetCheckout } = await import('../../src/ui/PeableSheetCheckout');
+// The payer coming back to the page is the only thing that re-reads the order: a
+// real visibility change, at least the sheet's minimum gap after the last one.
+let clock = 1_000_000;
+Date.now = () => clock;
+const poll = () => {
+  clock += 10_000;
+  document.dispatchEvent(new window.Event('visibilitychange') as unknown as Event);
 };
-globalThis.setInterval = ((...args: Parameters<typeof setInterval>) => {
-  if (args[1] === SHEET_POLL_MS && typeof args[0] === 'function') {
-    const callback = args[0];
-    poll = () => callback();
-  }
-  return nativeSetInterval(...args);
-}) as typeof setInterval;
 const { SheetPreparationError } = await import('../../src/ui/checkoutPreparation');
 
 function deferred<T>() {
@@ -485,7 +483,7 @@ assert.equal(blockedCreates, 0);
 await reset();
 payerSession = { ...payerSession, contact_collection: 'email' };
 
-// Overlapping polls share only the in-flight contact write; later reads retain fresh totals.
+// Overlapping reads share only the in-flight contact write; later reads retain fresh totals.
 const baselineUpdates = updates.length;
 const slowUpdate = deferred<void>();
 updateBlock = slowUpdate.promise;
@@ -655,7 +653,6 @@ assert.deepEqual(updates.at(-1)?.body, {
   customer_details: { address: { country: 'US', postal_code: '19802', state: 'DE' } },
 });
 await reset();
-globalThis.setInterval = nativeSetInterval;
 await act(async () => root.unmount());
 await window.happyDOM.close();
 console.log('Checkout preparation lifecycle: passed');

@@ -14,8 +14,9 @@
 // The provider resolving a confirmation means it ACCEPTED the attempt — 3-D
 // Secure may still be pending and the processor still deciding. The helpers
 // therefore wait for the payment (or setup) as the gateway holds it, driven by
-// the provider's verified webhook: realtime first, a REST poll beside it, and
-// a timeout that answers `pending` rather than guessing.
+// the provider's verified webhook: the realtime push for a payment, one read
+// (the only read a SetupIntent gets, which has no channel), and a timeout that
+// answers `pending` rather than guessing. Nothing asks on a clock.
 import type { CurrencyCode, PaymentIntent, SetupIntent } from '@peable.to/shared-types';
 import { type Appearance, toCssVariables, toProviderAppearance } from './appearance';
 import { EXPRESS_CHECKOUT_OPTIONS } from './cardElements';
@@ -133,8 +134,6 @@ export interface ElementsDependencies {
   createContainer(): HTMLElement;
   resolveTarget(target: string | Element): Element | null;
   locationHref(): string;
-  /** Poll interval of the gateway wait. Default 2 s. */
-  pollMs?: number;
 }
 
 // ---- Pure decisions (unit-tested) ------------------------------------------
@@ -226,15 +225,22 @@ export function decideSetup(
 }
 
 /**
- * Watch `read` (and `subscribe`, when given) until `decide` answers or
- * `timeoutMs` passes. Resolves with the decision and the last object seen.
+ * Wait for the gateway's own word on a payment or setup, without asking on a
+ * clock: open the push channel (`subscribe`, when the object has one), read
+ * ONCE, and then wait for the push (or `timeoutMs`). A channel that returns
+ * reads once more, since nothing is replayed. An object with no channel (a
+ * SetupIntent), or whose channel could not open, is answered by that single
+ * read: undecided is `pending`, never a loop. Resolves with the decision and
+ * the last object seen.
  */
 export async function awaitGateway<T>(params: {
   read: () => Promise<T>;
-  subscribe?: (onUpdate: (object: T) => void) => Promise<{ unsubscribe(): void }>;
+  subscribe?: (
+    onUpdate: (object: T) => void,
+    onConnectionChange: (state: 'live' | 'lost') => void,
+  ) => Promise<{ unsubscribe(): void }>;
   decide: (object: T) => GatewayDecision<T>;
   timeoutMs: number;
-  pollMs: number;
 }): Promise<{ decision: GatewayDecision<T>; last: T | null }> {
   let last: T | null = null;
   let settle: (value: { decision: GatewayDecision<T>; last: T | null }) => void = () => {};
@@ -251,36 +257,38 @@ export async function awaitGateway<T>(params: {
       settle({ decision, last });
     }
   };
-  const poll = async (): Promise<void> => {
+  const readOnce = async (): Promise<void> => {
     try {
       observe(await params.read());
     } catch {
-      // A failed read is not an answer; the next tick (or the socket) is.
+      // A failed read is not an answer; the push (or the timeout) is.
     }
   };
 
-  const live: { subscription: { unsubscribe(): void } | null } = { subscription: null };
-  params
-    .subscribe?.(observe)
-    .then((sub) => {
-      if (finished) sub.unsubscribe();
-      else live.subscription = sub;
-    })
-    .catch(() => {
-      // Realtime unavailable: the poll below carries the wait.
-    });
-  const timer = setInterval(() => void poll(), params.pollMs);
+  let subscription: { unsubscribe(): void } | null = null;
+  // Channel first, so nothing between the read and the subscription is lost.
+  if (params.subscribe) {
+    subscription = await params
+      .subscribe(observe, (state) => {
+        if (state === 'live') void readOnce();
+      })
+      .catch(() => null);
+  }
+  await readOnce();
+  if (!finished && !subscription) {
+    // No channel to wait on: the one read is the answer.
+    finished = true;
+    settle({ decision: { kind: 'pending' }, last });
+  }
   const timeout = setTimeout(() => {
     if (finished) return;
     finished = true;
     settle({ decision: { kind: 'pending' }, last });
   }, params.timeoutMs);
-  void poll();
 
   const result = await done;
-  clearInterval(timer);
   clearTimeout(timeout);
-  live.subscription?.unsubscribe();
+  subscription?.unsubscribe();
   return result;
 }
 
@@ -306,7 +314,6 @@ interface ProviderContext {
 }
 
 const DEFAULT_TIMEOUT_MS = 60_000;
-const DEFAULT_POLL_MS = 2_000;
 
 function message(error: { message?: string } | undefined, fallback: string): string {
   return error?.message ?? fallback;
@@ -324,7 +331,6 @@ export function createPeableElementsWith(
 ): PeableElements {
   let appearance = options.appearance;
   const containers = new Set<HTMLElement>();
-  const pollMs = deps.pollMs ?? DEFAULT_POLL_MS;
 
   async function initialize(): Promise<ProviderContext> {
     const factory = await deps.loadProvider();
@@ -542,13 +548,12 @@ export function createPeableElementsWith(
       }
       const { decision, last } = await awaitGateway<PaymentIntent>({
         read: () => deps.payer.getPaymentIntent(id, secret),
-        subscribe: (onUpdate) =>
-          deps.payer.subscribe(id, secret, onUpdate).then((sub) => ({
+        subscribe: (onUpdate, onConnectionChange) =>
+          deps.payer.subscribe(id, secret, onUpdate, onConnectionChange).then((sub) => ({
             unsubscribe: () => sub.unsubscribe(),
           })),
         decide: (intent) => decidePayment(intent, baseline),
         timeoutMs: params.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-        pollMs,
       });
       if (decision.kind === 'resolved') {
         return { status: decision.status, paymentIntent: decision.object };
@@ -594,12 +599,12 @@ export function createPeableElementsWith(
           },
         };
       }
-      // SetupIntents have no realtime room: the poll is the wait.
+      // SetupIntents have no realtime room: the provider's confirmation plus ONE read is the
+      // answer, and a setup the gateway has not yet recorded is `pending`.
       const { decision, last } = await awaitGateway<SetupIntent>({
         read: () => deps.payer.getSetupIntent(id, secret),
         decide: (setup) => decideSetup(setup, baseline),
         timeoutMs: params.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-        pollMs,
       });
       if (decision.kind === 'resolved') {
         return {
