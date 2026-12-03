@@ -591,10 +591,13 @@ else showPaid(result.paymentIntent);
 ```
 
 `confirmPayment` / `confirmSetup` confirm with the provider and then **wait for
-the gateway's own status** (realtime, with a REST poll beside it): they resolve
-`succeeded`, `processing` or `requires_capture` only when the gateway says so, an
-error for a fresh decline, and `pending` if the gateway has not decided within
-`timeoutMs` (default 60 s). Invalid `appearance` values (anything that is not a
+the gateway's own status**: `confirmPayment` reads the payment once and then
+waits for the gateway's realtime push; `confirmSetup` has no channel and is
+answered by one read. They resolve `succeeded`, `processing` or
+`requires_capture` only when the gateway says so, an error for a fresh decline,
+and `pending` if the gateway has not decided (a setup the gateway has not yet
+recorded, or a payment still undecided after `timeoutMs`, default 60 s). Nothing
+polls. Invalid `appearance` values (anything that is not a
 colour, a length, a font list, or a rule property from a fixed set) are dropped,
 never passed to CSS or the provider.
 ### Billing engine: subscriptions, invoices, credit notes, meters, entitlements, portal (0.20.0, ADR 0018)

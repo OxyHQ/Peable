@@ -3,6 +3,7 @@ import type { CheckoutSessionPublic, PaymentIntent } from '@peable.to/shared-typ
 import {
   baseUnits,
   billingAddressParams,
+  failureMessage,
   faircoinRefusal,
   faircoinTransferState,
   hostedUrlFor,
@@ -22,6 +23,9 @@ import {
   shippingDetailsParams,
   type FaircoinPaymentIntent,
 } from '../../src/ui/sheetCheckout';
+import { errorFromResponse, PeableConnectionError } from '../../src/core/errors';
+import { checkoutMessage } from '../../src/ui/messages';
+import { CHECKOUT_UI_LOCALES } from '../../src/ui/messages';
 import { formatCheckoutAmount, formatFairAmount } from '../../src/ui/amount';
 import { publicSessionFixture } from '../support/checkoutFixture';
 import {
@@ -419,5 +423,71 @@ test('US and Canadian tax billing retains the explicitly supplied region and req
   expect(billingAddressParams({ country: 'US', postcode: '19802' })).toEqual({
     country: 'US',
     postal_code: '19802',
+  });
+});
+
+describe('failureMessage', () => {
+  const t = (key: string, values?: Record<string, string | number>) =>
+    checkoutMessage('en', key, values);
+  const shown = (failure: unknown) => failureMessage(failure, t, 'Mention');
+
+  test("a rate limit is the sheet's own words, never the provider text", () => {
+    for (const body of [
+      undefined,
+      {
+        error: {
+          code: 'rate_limited',
+          message: 'Too many requests',
+          details: { retryAfterSeconds: 60 },
+        },
+      },
+      { error: { type: 'rate_limit_error', message: 'slow down' } },
+    ]) {
+      const text = shown(errorFromResponse(429, body));
+      expect(text).toBe(t('error.rateLimited'));
+      expect(text).not.toContain('Peable request failed');
+    }
+  });
+
+  test("an outage, an auth refusal or a body that is not the gateway's is never shown raw", () => {
+    for (const status of [500, 502, 503, 401, 403]) {
+      expect(shown(errorFromResponse(status, undefined))).toBe(t('error.unavailable'));
+    }
+    expect(shown(errorFromResponse(400, undefined))).toBe(t('error.unavailable'));
+    expect(shown(errorFromResponse(401, { error: 'INVALID_TOKEN', message: 'bad token' }))).toBe(
+      t('error.unavailable'),
+    );
+  });
+
+  test('no connection reads as the connection, and an unknown failure too', () => {
+    expect(shown(new PeableConnectionError('Failed to reach the Peable Gateway'))).toBe(
+      t('error.connection'),
+    );
+    expect(shown(new Error('boom'))).toBe(t('error.connection'));
+  });
+
+  test('uses localized text for card declines and unrecognized request errors', () => {
+    const message = 'provider diagnostic';
+    expect(shown(errorFromResponse(402, { error: { type: 'card_error', message } }))).toBe(
+      t('error.declined'),
+    );
+    expect(
+      shown(errorFromResponse(400, { error: { type: 'invalid_request_error', message } })),
+    ).toBe(t('error.unavailable'));
+  });
+
+  test("the gateway's own refusal of a field is kept", () => {
+    const refusal = errorFromResponse(400, {
+      error: { type: 'invalid_request_error', message: 'postal code is required', param: 'x' },
+    });
+    expect(shown(refusal)).toBe('postal code is required');
+  });
+
+  test('every locale carries the rate-limit words, translated', () => {
+    for (const locale of CHECKOUT_UI_LOCALES) {
+      const text = checkoutMessage(locale, 'error.rateLimited');
+      expect(text.length).toBeGreaterThan(0);
+      if (locale !== 'en') expect(text).not.toBe(checkoutMessage('en', 'error.rateLimited'));
+    }
   });
 });

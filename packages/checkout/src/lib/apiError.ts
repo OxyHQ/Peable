@@ -20,14 +20,16 @@ export function normalizeParam(param: string): string {
 /** What an error is, read off whatever the SDK threw. */
 function describe(error: unknown): { code?: string; status?: number; param?: string } {
   if (typeof error !== 'object' || error === null) return {};
-  const { code, statusCode, param } = error as {
+  const { code, status, statusCode, param } = error as {
     code?: unknown;
+    status?: unknown;
     statusCode?: unknown;
     param?: unknown;
   };
+  const httpStatus = statusCode ?? status;
   return {
     ...(typeof code === 'string' ? { code } : {}),
-    ...(typeof statusCode === 'number' ? { status: statusCode } : {}),
+    ...(typeof httpStatus === 'number' ? { status: httpStatus } : {}),
     ...(typeof param === 'string' && param.length > 0 ? { param } : {}),
   };
 }
@@ -40,7 +42,7 @@ function describe(error: unknown): { code?: string; status?: number; param?: str
  */
 export function payerMessageOf(error: unknown, fallback: string, t: Translate): string | null {
   const { code, status, param } = describe(error);
-  if (status === 429 || code === 'rate_limit') return t('errRateLimited');
+  if (isRateLimited(code, status)) return t('errRateLimited');
   if (status === undefined) return t('errOffline');
   switch (code) {
     case 'checkout_session_changed':
@@ -49,6 +51,8 @@ export function payerMessageOf(error: unknown, fallback: string, t: Translate): 
       return t('errSessionChanged');
     case 'checkout_session_expired':
       return t('sessionExpiredBody');
+    case 'payment_link_inactive':
+      return t('linkInactive');
     case 'tax_calculation_failed':
       return param?.startsWith('customer_details') ? t('taxNeedsAddress') : t('taxFailed');
     default:
@@ -66,4 +70,19 @@ export function fieldErrorOf(error: unknown, fallback: string, t?: Translate): F
     return { param: param ? normalizeParam(param) : null, message: error.message || fallback };
   }
   return { param: null, message: fallback };
+}
+
+function isRateLimited(code?: string, status?: number): boolean {
+  return status === 429 || code === 'rate_limit' || code === 'rate_limited';
+}
+
+export type LoadFailure = 'rate_limited' | 'load_failed';
+
+export function loadFailureOf(error: unknown): LoadFailure {
+  const { code, status } = describe(error);
+  return isRateLimited(code, status) ? 'rate_limited' : 'load_failed';
+}
+
+export function failureText(error: unknown, fallback: string, t: Translate): string {
+  return payerMessageOf(error, fallback, t) ?? fallback;
 }

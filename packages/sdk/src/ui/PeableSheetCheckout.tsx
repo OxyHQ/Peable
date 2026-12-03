@@ -14,10 +14,10 @@ import {
 } from '@oxy.so/bloom/checkout-sheet/model';
 import { Text } from '@oxy.so/bloom/typography';
 import type { CheckoutSessionPublic, PaymentIntent } from '@peable.to/shared-types';
-import { PeableError } from '../core/errors';
 import { createPeableCheckout, type PeableClientAction } from '../browser/payerClient';
 import { isMobileUserAgent, payDeepLinkFor } from '../browser/payDeepLink';
 import { DEFAULT_CHECKOUT_URL } from '../browser/embedProtocol';
+import { onReturnToForeground } from './foreground';
 import { PeableCheckoutSheet, type PeableCheckoutSheetProps } from './PeableCheckoutSheet';
 import { CheckoutPreparationFields } from './CheckoutPreparationFields';
 import { useCheckoutPreparation } from './useCheckoutPreparation';
@@ -37,7 +37,7 @@ import { billingCountries, validBillingRegion } from './countries';
 import {
   baseUnits,
   billingAddressParams,
-  faircoinRefusal,
+  failureMessage,
   faircoinTransferState,
   hostedUrlFor,
   intentRequest,
@@ -62,8 +62,8 @@ import {
   type SheetSettlement,
 } from './sheetCheckout';
 
-/** How often the sheet re-reads the order while it is open. */
-export const SHEET_POLL_MS = 3000;
+/** The fewest milliseconds between two reads the payer's coming back can cause. */
+const RETURN_REFETCH_MIN_GAP_MS = 5000;
 /** How long the confirmed success is shown before the sheet closes itself. */
 const SUCCESS_DISMISS_MS = 1800;
 
@@ -134,6 +134,26 @@ type Order =
   | { readonly type: 'checkout_session'; readonly session: CheckoutSessionPublic }
   | { readonly type: 'payment_intent'; readonly intent: PaymentIntent };
 
+/**
+ * Whether nothing more can change the order, so no status request is ever
+ * made for it again: an expired session, a complete one with no payment still
+ * moving (a FairCoin payment the chain is confirming is not over), or a payment
+ * that succeeded or was canceled.
+ */
+function orderEnded(order: Order): boolean {
+  if (order.type === 'payment_intent') return intentSettlement(order.intent) !== null;
+  const { session } = order;
+  if (session.status === 'expired') return true;
+  if (session.status !== 'complete') return false;
+  const payment = session.payment_intent;
+  return !payment || payment.status === 'succeeded' || payment.status === 'canceled';
+}
+
+/** What a pushed payment update changed, so the same news is never acted on twice. */
+function paymentSignature(intent: PaymentIntent): string {
+  return `${intent.id}|${intent.status}|${intent.faircoin?.txid ?? ''}|${intent.faircoin?.confirmations ?? ''}`;
+}
+
 type MethodView = 'faircoin' | 'billing' | 'hosted_card' | 'hosted';
 
 /** A card payment's client action, valid only while that payment is the order's. */
@@ -173,8 +193,10 @@ function defaultOpenUrl(url: string, kind: 'wallet' | 'hosted'): Promise<void> {
  * a shipping address only when the session collects one, a billing country
  * only when tax or the merchant needs it.
  *
- * Every state is the gateway's answer, re-read every few seconds. Completion
- * is the gateway's (`onSettled`), and the success the payer is shown is the
+ * Every state is the gateway's answer, read once when the sheet opens and again
+ * only when something says it changed: the gateway's realtime push for the
+ * order's payment, or the payer coming back to the page. The sheet never asks
+ * on a clock. Completion is the gateway's (`onSettled`), and the success the payer is shown is the
  * HOST's (`outcome`), which it reads from its own backend — never a closed
  * sheet, a provider callback or a browser returning.
  */
@@ -387,12 +409,14 @@ function SheetCheckout({
     }
   }, []);
 
-  const preparedEmail = preparationState.prepared ? preparationState.details.email : undefined;
+  // The payer's email is read when a read happens, never a reason for one.
+  const preparedEmail = useRef<string | undefined>(undefined);
+  preparedEmail.current = preparationState.prepared ? preparationState.details.email : undefined;
   const read = useCallback(async (): Promise<Order> => {
     if (!source) throw new Error('Checkout session not created');
     if (source.type === 'checkout_session') {
       let session = await client.getCheckoutSession(source.id, source.clientSecret);
-      const email = preparedContactEmail(session, preparedEmail);
+      const email = preparedContactEmail(session, preparedEmail.current);
       // Validate the host's reviewed order before sending any payer contact.
       if (
         email &&
@@ -408,7 +432,7 @@ function SheetCheckout({
           latest.current.expected,
         )
       ) {
-        // Polls can overlap a slow read. One contact write belongs to this
+        // Reads can overlap a slow one. One contact write belongs to this
         // capability; a new account/source must never inherit it.
         if (contactUpdate.current?.source !== source) {
           const promise = client.updateCheckoutSession(source.id, source.clientSecret, {
@@ -429,44 +453,95 @@ function SheetCheckout({
       type: 'payment_intent',
       intent: await client.getPaymentIntent(source.id, source.clientSecret),
     };
-  }, [client, source, preparedEmail]);
+  }, [client, source]);
 
   const refresh = useCallback(async () => {
     accept(await read());
   }, [accept, read]);
 
+  // ONE read opens the order. It decides whether the order can be paid here at all.
   useEffect(() => {
     active.current = true;
     if (!source) return;
     let disposed = false;
-    let loaded = false;
-    let gaveUp = false;
-    const tick = () => {
-      read()
-        .then((value) => {
-          if (disposed) return;
-          loaded = true;
-          accept(value);
-        })
-        .catch(() => {
-          // The first read decides whether this order can be paid here at all;
-          // a later failure keeps the last answer and the next tick retries.
-          if (disposed || loaded || gaveUp || refused.current || !active.current) return;
-          gaveUp = true;
-          refused.current = true;
-          callbacks.current.onUnavailable('unreadable');
-        });
-    };
-    tick();
-    const poll = setInterval(tick, SHEET_POLL_MS);
+    read()
+      .then((value) => {
+        if (!disposed) accept(value);
+      })
+      .catch(() => {
+        if (disposed || refused.current || !active.current) return;
+        refused.current = true;
+        callbacks.current.onUnavailable('unreadable');
+      });
     return () => {
       disposed = true;
       active.current = false;
-      clearInterval(poll);
       authorizationRef.current?.dispose();
       authorizationRef.current = null;
     };
   }, [source, read, accept]);
+
+  const ended = order ? orderEnded(order) : false;
+  const paymentId = payment?.id;
+  const paymentSecret = payment?.client_secret;
+  const lastPush = useRef<string | null>(null);
+
+  // The gateway pushes the payment's changes over its realtime channel. A single
+  // payment is the pushed intent; a session re-reads once per distinct change to
+  // learn how the session itself stands. Nothing is requested once the order has
+  // ended, and the channel is closed with it.
+  useEffect(() => {
+    if (!source || !paymentId || !paymentSecret || ended) return;
+    let disposed = false;
+    let subscription: { unsubscribe(): void } | null = null;
+    const onPush = (intent: PaymentIntent) => {
+      if (disposed || intent.id !== paymentId) return;
+      if (source.type === 'payment_intent') {
+        accept({ type: 'payment_intent', intent });
+        return;
+      }
+      const signature = paymentSignature(intent);
+      if (lastPush.current === signature) return;
+      lastPush.current = signature;
+      void refresh().catch(() => undefined);
+    };
+    client
+      .subscribe(paymentId, paymentSecret, onPush, (state) => {
+        // Nothing replays what was pushed while the channel was down: read once on its return.
+        if (!disposed && state === 'live') void refresh().catch(() => undefined);
+      })
+      .then((next) => {
+        if (disposed) next.unsubscribe();
+        else subscription = next;
+      })
+      .catch(() => {
+        // No channel: coming back to the page reads the order instead.
+      });
+    return () => {
+      disposed = true;
+      subscription?.unsubscribe();
+    };
+  }, [client, source, paymentId, paymentSecret, ended, accept, refresh]);
+
+  // The payer returning to the page or app is the one other reason to read again,
+  // at most once in a few seconds, and never once the order has ended.
+  const lastReturnRead = useRef(0);
+  const returnReading = useRef(false);
+  const hasOrder = order !== null;
+  useEffect(() => {
+    if (!source || !hasOrder || ended) return;
+    return onReturnToForeground(() => {
+      const at = Date.now();
+      if (returnReading.current || at - lastReturnRead.current < RETURN_REFETCH_MIN_GAP_MS) return;
+      lastReturnRead.current = at;
+      returnReading.current = true;
+      void refresh()
+        .catch(() => undefined)
+        .finally(() => {
+          returnReading.current = false;
+        });
+    });
+  }, [source, hasOrder, ended, refresh]);
 
   // A single card payment pays with its own client action, fetched once it is known.
   const intentId = order?.type === 'payment_intent' ? order.intent.id : null;
@@ -481,7 +556,7 @@ function SheetCheckout({
         if (!disposed && active.current) setCardAction({ paymentId: intentId, action: next });
       })
       .catch(() => {
-        // A finished payment has no next step; the poll reports how it ended.
+        // A finished payment has no next step; the push reports how it ended.
       });
     return () => {
       disposed = true;
@@ -520,17 +595,7 @@ function SheetCheckout({
     }
   }
 
-  function describe(failure: unknown): string {
-    if (failure instanceof PeableError) {
-      const reason = faircoinRefusal(failure.code);
-      if (reason) return t(`faircoin.unavailable.${reason}`, { merchant: merchantName });
-      if (failure.type === 'api_connection_error') return t('error.connection');
-      if ((failure.statusCode ?? 0) >= 500) return t('error.unavailable');
-      // The gateway's refusal names the field and what it needs.
-      if (failure.message) return failure.message;
-    }
-    return t('error.connection');
-  }
+  const describe = (failure: unknown): string => failureMessage(failure, t, merchantName);
 
   const session = order?.type === 'checkout_session' ? order.session : null;
   const merchantName =

@@ -49,10 +49,15 @@ const INVOICE: PublicInvoice = {
 const originalFetch = globalThis.fetch;
 let fetchMock: ReturnType<typeof mock>;
 
-function respond(invoice: PublicInvoice | null, status = 200) {
+function respond(invoice: PublicInvoice | null, payStatus = 200) {
   fetchMock = mock(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
     if (url.endsWith('/pay') && init?.method === 'POST') {
+      if (payStatus !== 200) {
+        return new Response(JSON.stringify({ error: { message: 'provider diagnostic' } }), {
+          status: payStatus,
+        });
+      }
       return new Response(
         JSON.stringify({
           object: 'public_invoice_payment',
@@ -64,7 +69,7 @@ function respond(invoice: PublicInvoice | null, status = 200) {
     }
     if (url.includes('/v1/invoices/public/')) {
       return invoice
-        ? new Response(JSON.stringify(invoice), { status })
+        ? new Response(JSON.stringify(invoice))
         : new Response(JSON.stringify({ error: { message: 'invoice not found' } }), {
             status: 404,
           });
@@ -111,6 +116,14 @@ test('Pay hands off to the payment page for the invoice’s intent, secret in th
   expect((await screen.findByTestId('landed')).textContent).toBe(
     '/i/pi_123#client_secret=pi_123_secret_abc',
   );
+});
+
+test('a rate-limited invoice payment uses localized text', async () => {
+  respond(INVOICE, 429);
+  renderRoute();
+  fireEvent.click(await screen.findByRole('button', { name: /pay 30.00 eur/i }));
+  expect(await screen.findByText('Too many requests. Wait a moment and try again.')).toBeDefined();
+  expect(screen.queryByText('provider diagnostic')).toBeNull();
 });
 
 test('a paid invoice is read-only', async () => {

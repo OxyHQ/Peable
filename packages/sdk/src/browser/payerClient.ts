@@ -97,7 +97,7 @@ export interface PeableCheckoutClient {
    * A POST, and not a field on `getPaymentIntent`, because the answer is a
    * credential: a GET response is cacheable by anything in front of it and its
    * path lands in access logs, while `getPaymentIntent` is the call a checkout
-   * page POLLS.
+   * page READS again whenever the payment changes.
    *
    * @throws {PeableInvalidRequestError} when the payment can no longer be paid
    *   — a payment that succeeded or was cancelled has no next step, and a page
@@ -167,6 +167,16 @@ interface ClientToServerEvents {
   ) => void;
 }
 
+/** The typed error of a refused payer call: request id and `Retry-After` read off the response. */
+function errorFromPayerResponse(response: Response, body: unknown) {
+  return errorFromResponse(
+    response.status,
+    body,
+    response.headers.get('Request-Id'),
+    response.headers.get('Retry-After'),
+  );
+}
+
 async function readJsonBody(response: Response): Promise<unknown> {
   const text = await response.text();
   if (text.length === 0) return undefined;
@@ -197,8 +207,7 @@ export function createPeableCheckout(opts: CreatePeableCheckoutOptions = {}): Pe
       );
     }
     const body = await readJsonBody(response);
-    if (!response.ok)
-      throw errorFromResponse(response.status, body, response.headers.get('Request-Id'));
+    if (!response.ok) throw errorFromPayerResponse(response, body);
     return body as PaymentIntent;
   }
 
@@ -218,8 +227,7 @@ export function createPeableCheckout(opts: CreatePeableCheckoutOptions = {}): Pe
       );
     }
     const body = await readJsonBody(response);
-    if (!response.ok)
-      throw errorFromResponse(response.status, body, response.headers.get('Request-Id'));
+    if (!response.ok) throw errorFromPayerResponse(response, body);
     return body as PaymentIntent;
   }
 
@@ -244,8 +252,7 @@ export function createPeableCheckout(opts: CreatePeableCheckoutOptions = {}): Pe
       );
     }
     const body = await readJsonBody(response);
-    if (!response.ok)
-      throw errorFromResponse(response.status, body, response.headers.get('Request-Id'));
+    if (!response.ok) throw errorFromPayerResponse(response, body);
     return body as PeableClientAction;
   }
 
@@ -316,8 +323,8 @@ export function createPeableCheckout(opts: CreatePeableCheckoutOptions = {}): Pe
     // the payer watched a snapshot that would never update again.
     //
     // Reported rather than handled here: the SDK cannot know what a host wants
-    // to do about it. The hosted checkout turns REST polling on and re-reads
-    // the intent before turning it off again.
+    // to do about it. The hosted checkout reads the intent once when the
+    // payer comes back, and once more when the channel does.
     let closedByUs = false;
     const onDisconnect = (): void => {
       if (!closedByUs) onConnectionChange?.('lost');
@@ -394,8 +401,7 @@ export function createPeableCheckout(opts: CreatePeableCheckoutOptions = {}): Pe
       );
     }
     const body = await readJsonBody(response);
-    if (!response.ok)
-      throw errorFromResponse(response.status, body, response.headers.get('Request-Id'));
+    if (!response.ok) throw errorFromPayerResponse(response, body);
     return body as T;
   }
 

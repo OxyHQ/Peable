@@ -218,4 +218,32 @@ describe('one class per error.type', () => {
       PeableAPIError,
     );
   });
+
+  test("keeps the words and code of the rate limiter's untyped envelope, and its wait", () => {
+    const err = errorFromResponse(429, {
+      error: {
+        code: 'rate_limited',
+        message: 'Too many requests, please try again later.',
+        details: { retryAfterSeconds: 42 },
+      },
+    });
+    expect(err).toBeInstanceOf(PeableRateLimitError);
+    expect(err.message).toBe('Too many requests, please try again later.');
+    expect(err.code).toBe('rate_limited');
+    expect(err.retryAfterSeconds).toBe(42);
+  });
+
+  test('reads Retry-After off the response, which wins over the body', () => {
+    const err = errorFromResponse(
+      429,
+      { error: { type: 'rate_limit_error', message: 'slow down' } },
+      'req_1',
+      '17',
+    );
+    expect(err).toBeInstanceOf(PeableRateLimitError);
+    expect(err.retryAfterSeconds).toBe(17);
+    expect(
+      errorFromResponse(429, undefined, null, 'not-a-number').retryAfterSeconds,
+    ).toBeUndefined();
+  });
 });

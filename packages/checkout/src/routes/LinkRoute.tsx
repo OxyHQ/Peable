@@ -11,7 +11,8 @@ import { browserLanguages, I18nProvider, queryLocale, resolveLocale, useI18n } f
 import { brandingStyle } from '../lib/branding';
 import { beginContribution, getContributionOperation } from '../lib/contributionSession';
 import { reusableSessionForLink, rememberSession } from '../lib/linkSession';
-import type { LoadState } from '../lib/loadState';
+import { failureText } from '../lib/apiError';
+import { type CheckoutLoadState, loadFailure, loadFailureLabel } from '../lib/loadState';
 import { formatAmount } from '../lib/money';
 import { getPaymentLink, startPaymentLinkSession } from '../lib/sessionClient';
 
@@ -73,7 +74,7 @@ function LinkPage({ link, linkId }: { link: PublicPaymentLink; linkId: string })
     } catch (error) {
       setStart({
         status: 'error',
-        message: error instanceof Error && error.message ? error.message : t('startFailed'),
+        message: failureText(error, t('startFailed'), t),
       });
     }
   }
@@ -169,24 +170,24 @@ function LinkPage({ link, linkId }: { link: PublicPaymentLink; linkId: string })
   );
 }
 
-function Status({ messageKey, text }: { messageKey: 'loadingLink' | 'loadFailed'; text?: string }) {
+function Status({ messageKey }: { messageKey: 'loadingLink' | 'loadFailed' | 'errRateLimited' }) {
   const { t } = useI18n();
   return (
-    <p className="checkout-page__pending" role={messageKey === 'loadFailed' ? 'alert' : 'status'}>
-      {text || t(messageKey)}
+    <p className="checkout-page__pending" role={messageKey === 'loadingLink' ? 'status' : 'alert'}>
+      {t(messageKey)}
     </p>
   );
 }
 
 export function LinkRoute() {
   const { linkId } = useParams<{ linkId: string }>();
-  const [state, setState] = useState<LoadState<PublicPaymentLink>>({ status: 'loading' });
+  const [state, setState] = useState<CheckoutLoadState<PublicPaymentLink>>({ status: 'loading' });
   const [loadedFor, setLoadedFor] = useState<string>();
 
   useEffect(() => {
     setState({ status: 'loading' });
     if (!linkId) {
-      setState({ status: 'error', message: '' });
+      setState({ status: 'error', reason: 'load_failed' });
       return;
     }
     let cancelled = false;
@@ -198,7 +199,7 @@ export function LinkRoute() {
       })
       .catch((error: unknown) => {
         if (cancelled) return;
-        setState({ status: 'error', message: error instanceof Error ? error.message : '' });
+        setState(loadFailure(error));
       });
     return () => {
       cancelled = true;
@@ -217,7 +218,7 @@ export function LinkRoute() {
         {state.status === 'ready' && linkId && loadedFor === linkId ? (
           <LinkPage key={linkId} link={state.data} linkId={linkId} />
         ) : state.status === 'error' ? (
-          <Status messageKey="loadFailed" text={state.message} />
+          <Status messageKey={loadFailureLabel(state.reason)} />
         ) : (
           <Status messageKey="loadingLink" />
         )}

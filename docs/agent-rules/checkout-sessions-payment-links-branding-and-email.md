@@ -121,3 +121,14 @@ rules, each of which is easy to undo:
   client exists, so production registers an adapter over the outbound relay
   (<https://github.com/OxyHQ/oxy-infra/blob/main/docs/outbound-mail-relay.md>, private). Receipt numbers are claimed by one
   upsert (`claimReceiptNumber`), the receive cursor's pattern.
+- **The payer surfaces never poll.** The sheet (`PeableSheetCheckout`) and the
+  hosted page read the order ONCE when they open; after that only the gateway's
+  realtime push for the payment (`intent.updated`, one session re-read per
+  distinct change) or the payer coming back (tab visible, app active; at most
+  once in five seconds) reads it again. No `setInterval`, no retry loop; an
+  ended order (complete, expired, succeeded, canceled) makes no request and
+  closes its channel. Tests count requests per mount
+  (`packages/sdk/__tests__/support/sheetNoPolling.tsx`). A failure reads as the
+  surface's own localized words (`error.rateLimited`, `error.unavailable`),
+  never as the provider text; the SDK's `Peable request failed with status N` is
+  for logs.

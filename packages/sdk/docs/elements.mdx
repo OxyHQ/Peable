@@ -77,8 +77,9 @@ is one payment on one rail. To offer FairCoin beside the card, use an
 ([FairCoin on every order](/faircoin)).
 
 `confirmPayment` (and `confirmSetup` for a SetupIntent) confirms with the
-provider and then **waits for the gateway's status** — over the socket, with a
-poll fallback — so it resolves from Peable's word, never from the provider's
+provider and then **waits for the gateway's status** — one read, then the
+socket's push (a SetupIntent has no socket: one read, and `pending` if the
+gateway has not recorded it yet) — so it resolves from Peable's word, never from the provider's
 callback alone. A 3-D Secure challenge or a bank redirect (iDEAL, Bancontact,
 EPS) brings the payer back to `return_url`.
 

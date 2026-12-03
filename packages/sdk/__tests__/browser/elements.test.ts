@@ -68,6 +68,8 @@ function harness(options: {
   provider?: ProviderConfirmResult;
   submitError?: string;
   setups?: SetupIntent[];
+  /** The gateway's push channel is open; the test pushes through `push`. */
+  realtime?: boolean;
 }) {
   const elementsCalls: Record<string, unknown>[] = [];
   const created: Array<{ type: string; mounted: unknown }> = [];
@@ -112,6 +114,9 @@ function harness(options: {
   const gateway = [...options.gateway];
   const setups = [...(options.setups ?? [])];
   let setupReads = 0;
+  let listener: ((intent: PaymentIntent) => void) | undefined;
+  let connection: ((state: 'live' | 'lost') => void) | undefined;
+  let unsubscribed = 0;
   const action: PeableClientAction = {
     object: 'client_action',
     kind: 'client_secret',
@@ -126,8 +131,20 @@ function harness(options: {
       if (!intent) throw new Error('no gateway state');
       return intent;
     },
-    async subscribe() {
-      throw new Error('realtime unavailable');
+    async subscribe(
+      _id: string,
+      _secret: string,
+      onUpdate: (intent: PaymentIntent) => void,
+      onChange?: (state: 'live' | 'lost') => void,
+    ) {
+      if (!options.realtime) throw new Error('realtime unavailable');
+      listener = onUpdate;
+      connection = onChange;
+      return {
+        unsubscribe() {
+          unsubscribed += 1;
+        },
+      };
     },
     async getClientAction() {
       return action;
@@ -153,7 +170,6 @@ function harness(options: {
     createContainer: () => node() as unknown as HTMLElement,
     resolveTarget: (target) => (target === '#pay' ? (host as unknown as Element) : null),
     locationHref: () => 'https://shop.example/checkout',
-    pollMs: 5,
   };
   return {
     deps,
@@ -164,6 +180,10 @@ function harness(options: {
     updates,
     host,
     readCount: () => reads,
+    setupReadCount: () => setupReads,
+    push: (intent: PaymentIntent) => listener?.(intent),
+    reconnect: () => connection?.('live'),
+    unsubscribedCount: () => unsubscribed,
   };
 }
 
@@ -268,16 +288,13 @@ describe('createPeableElements', () => {
     expect(h.updates[0]).toMatchObject({ amount: 250, appearance: { theme: 'night' } });
   });
 
-  test('confirmPayment does not resolve on the provider callback: it waits for the gateway', async () => {
+  test('confirmPayment does not resolve on the provider callback: it waits for the gateway push', async () => {
     const requiresAction = cardIntentFixture({ status: 'requires_action' });
     const succeeded = cardIntentFixture({
       status: 'succeeded',
       updated_at: requiresAction.updated_at + 5,
     });
-    // baseline, then three polls still requires_action, then the webhook lands.
-    const h = harness({
-      gateway: [requiresAction, requiresAction, requiresAction, requiresAction, succeeded],
-    });
+    const h = harness({ gateway: [requiresAction], realtime: true });
     const elements = createPeableElementsWith(h.deps, {
       publishableKey: 'pk_test_1',
       amount: '2700',
@@ -285,18 +302,56 @@ describe('createPeableElements', () => {
     });
     await elements.create('payment').mount('#pay');
 
-    const result = await elements.confirmPayment({ paymentIntent: PI, timeoutMs: 2_000 });
+    const pending = elements.confirmPayment({ paymentIntent: PI, timeoutMs: 5_000 });
+    // The baseline, then ONE read after the provider's confirmation: nothing asks again.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(h.readCount()).toBe(2);
+    h.push(succeeded);
+    const result = await pending;
 
     expect(h.confirmCalls[0]).toMatchObject({
       clientSecret: 'pi_provider_secret',
       redirect: 'if_required',
       confirmParams: { return_url: 'https://shop.example/checkout' },
     });
-    expect(h.readCount()).toBeGreaterThanOrEqual(5);
+    expect(h.readCount()).toBe(2);
+    expect(h.unsubscribedCount()).toBe(1);
     expect(result).toMatchObject({ status: 'succeeded' });
   });
 
-  test('a gateway that never decides answers pending at the timeout, never success', async () => {
+  test('a gateway that never decides answers pending at the timeout, never success, asking once', async () => {
+    const requiresAction = cardIntentFixture({ status: 'requires_action' });
+    const h = harness({ gateway: [requiresAction], realtime: true });
+    const elements = createPeableElementsWith(h.deps, {
+      publishableKey: 'pk_test_1',
+      amount: '2700',
+      currency: 'EUR',
+    });
+    const result = await elements.confirmPayment({ paymentIntent: PI, timeoutMs: 150 });
+    expect(result).toMatchObject({
+      status: 'pending',
+      paymentIntent: { status: 'requires_action' },
+    });
+    expect(h.readCount()).toBe(2);
+    expect(h.unsubscribedCount()).toBe(1);
+  });
+
+  test('a channel that returns reads once, since nothing is replayed', async () => {
+    const requiresAction = cardIntentFixture({ status: 'requires_action' });
+    const h = harness({ gateway: [requiresAction], realtime: true });
+    const elements = createPeableElementsWith(h.deps, {
+      publishableKey: 'pk_test_1',
+      amount: '2700',
+      currency: 'EUR',
+    });
+    const pending = elements.confirmPayment({ paymentIntent: PI, timeoutMs: 200 });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    h.reconnect();
+    await pending;
+    expect(h.readCount()).toBe(3);
+  });
+
+  test('with no push channel the one read is the answer: pending, not a loop', async () => {
     const requiresAction = cardIntentFixture({ status: 'requires_action' });
     const h = harness({ gateway: [requiresAction] });
     const elements = createPeableElementsWith(h.deps, {
@@ -304,22 +359,23 @@ describe('createPeableElements', () => {
       amount: '2700',
       currency: 'EUR',
     });
-    const result = await elements.confirmPayment({ paymentIntent: PI, timeoutMs: 40 });
-    expect(result).toMatchObject({
-      status: 'pending',
-      paymentIntent: { status: 'requires_action' },
-    });
+    const result = await elements.confirmPayment({ paymentIntent: PI, timeoutMs: 5_000 });
+    expect(result).toMatchObject({ status: 'pending' });
+    expect(h.readCount()).toBe(2);
   });
 
   test('a fresh decline from the gateway is an error, a provider error is returned as is', async () => {
     const before = declined('old decline', 10);
-    const h = harness({ gateway: [before, before, declined('Your card was declined.', 20)] });
+    const h = harness({ gateway: [before], realtime: true });
     const elements = createPeableElementsWith(h.deps, {
       publishableKey: 'pk_test_1',
       amount: '2700',
       currency: 'EUR',
     });
-    const result = await elements.confirmPayment({ paymentIntent: PI, timeoutMs: 2_000 });
+    const waiting = elements.confirmPayment({ paymentIntent: PI, timeoutMs: 2_000 });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    h.push(declined('Your card was declined.', 20));
+    const result = await waiting;
     expect(result).toMatchObject({
       error: { type: 'payment_failed', message: 'Your card was declined.' },
     });
@@ -363,25 +419,40 @@ describe('createPeableElements', () => {
     expect(h.elementsCalls[0]).toMatchObject({ clientSecret: 'pi_provider_secret' });
   });
 
-  test('confirmSetup polls the SetupIntent until the gateway says succeeded', async () => {
+  test('confirmSetup is the provider confirmation plus ONE read of the SetupIntent', async () => {
     const pending = {
       id: 'seti_1',
       status: 'requires_action',
       last_setup_error: null,
     } as unknown as SetupIntent;
     const done = { ...pending, status: 'succeeded' } as SetupIntent;
-    const h = harness({ gateway: [cardIntentFixture()], setups: [pending, pending, done] });
-    const elements = createPeableElementsWith(h.deps, {
+    const options = {
       publishableKey: 'pk_test_1',
-      mode: 'setup',
-      currency: 'EUR',
-    });
-    const result = await elements.confirmSetup({
+      mode: 'setup' as const,
+      currency: 'EUR' as const,
+    };
+    const input = {
       setupIntent: { id: 'seti_1', client_secret: 'seti_1_secret_x' },
       timeoutMs: 2_000,
+    };
+
+    // The gateway has recorded it by the time of that read: succeeded.
+    const recorded = harness({ gateway: [cardIntentFixture()], setups: [pending, done] });
+    const elements = createPeableElementsWith(recorded.deps, options);
+    const result = await elements.confirmSetup(input);
+    expect(recorded.elementsCalls[0]).toMatchObject({
+      mode: 'setup',
+      setupFutureUsage: 'off_session',
     });
-    expect(h.elementsCalls[0]).toMatchObject({ mode: 'setup', setupFutureUsage: 'off_session' });
-    expect(h.confirmCalls[0]).toMatchObject({ clientSecret: 'seti_provider_secret' });
+    expect(recorded.confirmCalls[0]).toMatchObject({ clientSecret: 'seti_provider_secret' });
     expect(result).toMatchObject({ status: 'succeeded', setupIntent: { id: 'seti_1' } });
+    expect(recorded.setupReadCount()).toBe(2);
+
+    // Not yet recorded: pending, at once, and it never asks again.
+    const waiting = harness({ gateway: [cardIntentFixture()], setups: [pending] });
+    const later = createPeableElementsWith(waiting.deps, options);
+    expect(await later.confirmSetup(input)).toMatchObject({ status: 'pending' });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(waiting.setupReadCount()).toBe(2);
   });
 });

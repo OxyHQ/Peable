@@ -731,3 +731,79 @@ test('a confirm refused because the order moved re-reads the session', async () 
     'This checkout changed. Reload the page and try again.',
   );
 });
+
+// ---- no polling: the page reads the session on a push or the payer's return, never on a clock ----
+
+const locked = () =>
+  sessionFixture({
+    payment_intent: intentFixture({ rail: 'card', client_secret: 'pi_live123_secret_x' }),
+  });
+const comeBack = async () => {
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+};
+
+test('a locked session starts no interval and reads nothing however long it stays open', async () => {
+  const intervals: unknown[] = [];
+  const native = globalThis.setInterval;
+  globalThis.setInterval = ((...args: Parameters<typeof setInterval>) => {
+    if (Number(args[1]) >= 1000) intervals.push(args[1]);
+    return native(...args);
+  }) as typeof setInterval;
+  try {
+    mocks.getCheckoutSession.mockImplementation(async () => locked());
+    render(<CheckoutPage initialSession={locked()} clientSecret={SECRET} />);
+    await screen.findByRole('heading', { name: 'Payment' });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(intervals).toEqual([]);
+    expect(mocks.getCheckoutSession).not.toHaveBeenCalled();
+  } finally {
+    globalThis.setInterval = native;
+  }
+});
+
+test('the payer coming back reads the session once, and twice in a row is the same visit', async () => {
+  mocks.getCheckoutSession.mockImplementation(async () => locked());
+  render(<CheckoutPage initialSession={locked()} clientSecret={SECRET} />);
+  await screen.findByRole('heading', { name: 'Payment' });
+  await comeBack();
+  await waitFor(() => {
+    expect(mocks.getCheckoutSession).toHaveBeenCalledTimes(1);
+  });
+  await comeBack();
+  expect(mocks.getCheckoutSession).toHaveBeenCalledTimes(1);
+});
+
+test('an expired session reads nothing on return', async () => {
+  render(
+    <CheckoutPage initialSession={sessionFixture({ status: 'expired' })} clientSecret={SECRET} />,
+  );
+  await comeBack();
+  expect(mocks.getCheckoutSession).not.toHaveBeenCalled();
+});
+
+test("a rate-limited confirm is shown in the page's own words", async () => {
+  mocks.confirmCheckoutSession.mockImplementation(async () => {
+    throw Object.assign(new Error('Peable request failed with status 429'), { statusCode: 429 });
+  });
+  render(
+    <CheckoutPage
+      initialSession={sessionFixture({
+        customer_email_locked: true,
+        customer_details: {
+          email: 'locked@example.com',
+          name: null,
+          phone: null,
+          address: null,
+          tax_ids: [],
+        },
+      })}
+      clientSecret={SECRET}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Pay €20.00' }));
+  const alert = await screen.findByRole('alert');
+  expect(alert.textContent).toBe('Too many requests. Wait a moment and try again.');
+  expect(document.body.textContent).not.toContain('Peable request failed');
+});

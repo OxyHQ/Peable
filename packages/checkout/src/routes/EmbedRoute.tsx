@@ -10,20 +10,18 @@ import type { CheckoutSessionPublic } from '@peable.to/shared-types';
 import { CheckoutPage } from '../components/CheckoutPage';
 import { browserLanguages, I18nProvider, resolveLocale, useI18n } from '../i18n';
 import type { Appearance } from '../lib/branding';
-import type { LoadState } from '../lib/loadState';
+import { type CheckoutLoadState, loadFailure, loadFailureLabel } from '../lib/loadState';
 import { getCheckoutSession } from '../lib/sessionClient';
 
 function Message({
   messageKey,
-  text,
 }: {
-  messageKey: 'loading' | 'missingParams' | 'loadFailed';
-  text?: string;
+  messageKey: 'loading' | 'missingParams' | 'loadFailed' | 'errRateLimited';
 }) {
   const { t } = useI18n();
   return (
     <p className="checkout-page__pending" role={messageKey === 'loading' ? 'status' : 'alert'}>
-      {text || t(messageKey)}
+      {t(messageKey)}
     </p>
   );
 }
@@ -45,7 +43,9 @@ export function EmbedRoute() {
   const { hash } = useLocation();
   const fragment = useMemo(() => parseEmbedFragment(hash), [hash]);
   const valid = Boolean(sessionId && fragment?.clientSecret.startsWith(`${sessionId}_secret_`));
-  const [state, setState] = useState<LoadState<CheckoutSessionPublic>>({ status: 'loading' });
+  const [state, setState] = useState<CheckoutLoadState<CheckoutSessionPublic>>({
+    status: 'loading',
+  });
   const [appearance, setAppearance] = useState<Appearance | undefined>(undefined);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
@@ -68,9 +68,14 @@ export function EmbedRoute() {
       })
       .catch((error: unknown) => {
         if (cancelled) return;
-        const message = error instanceof Error ? error.message : '';
-        setState({ status: 'error', message });
-        post({ type: 'error', session_id: sessionId, message: message || 'load_failed' });
+        const failure = loadFailure(error);
+        setState(failure);
+        // The host reads a code, never the provider's text.
+        post({
+          type: 'error',
+          session_id: sessionId,
+          message: failure.reason,
+        });
       });
     return () => {
       cancelled = true;
@@ -117,7 +122,7 @@ export function EmbedRoute() {
         ) : state.status === 'loading' ? (
           <Message messageKey="loading" />
         ) : state.status === 'error' ? (
-          <Message messageKey="loadFailed" text={state.message} />
+          <Message messageKey={loadFailureLabel(state.reason)} />
         ) : (
           <CheckoutPage
             initialSession={state.data}
