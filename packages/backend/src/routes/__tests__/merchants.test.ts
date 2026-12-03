@@ -9,6 +9,7 @@ import { merchants } from '../../db/schema';
 import {
   gatewayDb,
   resetGatewayTables,
+  seedMerchant,
   useGatewayDatabase,
 } from '../../__tests__/helpers/gatewayTestDatabase';
 import { createMerchantsRouter } from '../merchants';
@@ -49,6 +50,7 @@ interface MerchantResponse {
   oxy_app_id: string;
   environment: string;
   network: string;
+  first_party: boolean;
   required_confirmations: number;
   display_name?: string;
   avatar_file_id?: string;
@@ -267,6 +269,47 @@ describe('GET /v1/merchants/me', () => {
       expect(res.status).toBe(200);
       const body = await readJson(res);
       expect(body.id).toBe(created.id);
+    } finally {
+      s.close();
+    }
+  });
+
+  test('says whether the merchant is a first-party one', async () => {
+    const { app } = createApp(DEV_APP_ID, 'development');
+    const { server: s, baseUrl: url } = await listen(app);
+    try {
+      await fetch(`${url}/v1/merchants`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const body = await readJson(await fetch(`${url}/v1/merchants/me`));
+      expect(body.first_party).toBe(false);
+    } finally {
+      s.close();
+    }
+  });
+
+  test('a first-party merchant reads as first party', async () => {
+    await seedMerchant({ oxyAppId: DEV_APP_ID, firstParty: true });
+    // The credential's verified authority is what the row mirrors (Oxy ADR 0049).
+    const firstPartyCredential: RequestHandler = (req, _res, next) => {
+      (req as OxyAuthRequest).serviceApp = {
+        appId: DEV_APP_ID,
+        appName: 't',
+        credentialId: 'c',
+        ownerAccountId: 'owner',
+        environment: 'development',
+        tier: 'internal',
+        authority: 'first_party',
+      };
+      next();
+    };
+    const { app } = createApp(DEV_APP_ID, 'development', undefined, firstPartyCredential);
+    const { server: s, baseUrl: url } = await listen(app);
+    try {
+      const body = await readJson(await fetch(`${url}/v1/merchants/me`));
+      expect(body.first_party).toBe(true);
     } finally {
       s.close();
     }

@@ -301,6 +301,7 @@ export function toMerchantDTO(row: MerchantRow): Merchant {
     environment: row.environment,
     network: row.network,
     owner_account: row.ownerAccountId,
+    first_party: row.firstParty,
     required_confirmations: row.requiredConfirmations,
     display_name: row.displayName ?? undefined,
     avatar_file_id: row.avatarFileId ?? undefined,

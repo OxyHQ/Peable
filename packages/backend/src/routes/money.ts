@@ -489,23 +489,30 @@ export async function answerPayoutList(
 ): Promise<void> {
   const query = parseQuery(req, res, payoutsQuery[surface]);
   if (!query) return;
-  const account = await resolveAccount(req, res, merchant, surface);
-  if (!account) return;
+  // An Oxy first-party merchant without an account of its own is paid no payouts:
+  // an empty list is the truth, and it is not a reason to ask it to open one.
+  const target = await resolveTarget(req, res, merchant, surface, { firstPartyLedger: true });
+  if (!target) return;
+  const { account } = target;
   const db = getDb();
   await answerList(req, res, {
     query,
     type: 'payout',
     merchantId: merchant.id,
     cursor: async (publicId) =>
-      (await findPayoutByPublicId(db, merchant.id, account.id, publicId))?.id ?? null,
+      account
+        ? ((await findPayoutByPublicId(db, merchant.id, account.id, publicId))?.id ?? null)
+        : null,
     fetch: (page) =>
-      listPayouts(
-        db,
-        merchant.id,
-        account.id,
-        query.status !== undefined ? { status: query.status } : {},
-        page,
-      ),
+      account
+        ? listPayouts(
+            db,
+            merchant.id,
+            account.id,
+            query.status !== undefined ? { status: query.status } : {},
+            page,
+          )
+        : Promise.resolve({ data: [], hasMore: false }),
     serialize: toPayoutDTO,
   });
 }

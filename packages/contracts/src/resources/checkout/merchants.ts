@@ -34,6 +34,11 @@ export const merchantSchema = defineObject(
         .describe(
           'The Oxy account (a person or an organization) that owns the application — its Peable wallet receives the merchant’s FairCoin (ADR 0021 D5). No key is ever registered. `null` until Peable has seen the owner.',
         ),
+      first_party: z
+        .boolean()
+        .describe(
+          "`true` for one of Oxy's own products. It collects through the platform, with no connected account to verify and no application fee; a third-party merchant is always `false`.",
+        ),
       required_confirmations: z.number().int().positive(),
       display_name: z
         .string()
@@ -64,6 +69,7 @@ export const merchantSchema = defineObject(
         environment: 'development',
         network: 'testnet',
         owner_account: '0193b8f2-c1a8-7d3e-9f4a-5b6c7d8e9f01',
+        first_party: false,
         required_confirmations: 6,
         display_name: 'Jenny’s Plants',
         created: 1793750400,

@@ -34,8 +34,10 @@ import {
   requirementLabels,
   requirementsClear,
 } from '@/money/requirements';
+import { noAccountView } from '@/money/accountGate';
 import { EmbeddedAccount } from '@/money/EmbeddedAccount';
 import { moneyKeys, useAccount } from '@/money/useMoney';
+import { useMerchant } from '@/merchant/useMerchant';
 import { modeForEnvironment } from '@/scope/scope';
 import { useDashboardPermissions } from '@/scope/useDashboardPermissions';
 import { FormField } from '@/ui/FormField';
@@ -164,6 +166,15 @@ function CreateAccount({ scope }: { scope: DashboardScope }) {
           {t('account.create.submit')}
         </Button>
       </View>
+    </Section>
+  );
+}
+
+/** A first-party merchant has no account to open or verify: say so, and ask for nothing. */
+function FirstPartyAccount() {
+  return (
+    <Section title={t('account.firstParty.title')}>
+      <Text variant="body-2-regular">{t('account.firstParty.body')}</Text>
     </Section>
   );
 }
@@ -328,13 +339,22 @@ function AccountDetail({ scope, account }: { scope: DashboardScope; account: Acc
 
 function AccountLoader({ scope }: { scope: DashboardScope }) {
   const query = useAccount(scope);
-  if (query.isPending)
+  // The page's own merchant probe, already cached: only a merchant with no
+  // account needs it, to tell a first-party one from one that must open it.
+  const merchant = useMerchant(scope);
+  if (query.isPending || (query.data === null && merchant.isPending))
     return <PageSkeleton variant="form" accessibilityLabel={t('account.title')} />;
   if (query.isError) {
     if (isMerchantMissing(query.error)) return <SetupPayments environment={scope.environment} />;
     return <ErrorNotice error={query.error} onRetry={() => void query.refetch()} />;
   }
-  if (query.data === null) return <CreateAccount scope={scope} />;
+  if (query.data === null) {
+    return merchant.data && noAccountView(merchant.data) === 'first_party' ? (
+      <FirstPartyAccount />
+    ) : (
+      <CreateAccount scope={scope} />
+    );
+  }
   return <AccountDetail scope={scope} account={query.data} />;
 }
 

@@ -192,6 +192,9 @@ export const MONEY_EN: Readonly<Record<string, string>> = {
   'account.terms.stripe': 'Peable terms for Stripe payments',
   'account.terms.continue': 'Continue',
   'account.terms.unavailable': 'Open Orbit in a browser to manage your payments account.',
+  'account.firstParty.title': 'Payments through Oxy',
+  'account.firstParty.body':
+    'This is one of Oxy’s own products. It collects through the platform, so there is no payments account to open or verify and no application fee. Its payments are listed under Payments.',
   'account.create.title': 'Open a payments account',
   'account.create.intro':
     'This merchant has no card payments account in {mode} mode. Opening one creates your own account at the provider: the money it takes is yours and never passes through a Peable account.',
@@ -476,6 +479,9 @@ export const MONEY_ES: Readonly<Record<string, string>> = {
   'account.terms.stripe': 'Condiciones de Peable para pagos con Stripe',
   'account.terms.continue': 'Continuar',
   'account.terms.unavailable': 'Abre Orbit en un navegador para gestionar tu cuenta de pagos.',
+  'account.firstParty.title': 'Pagos a través de Oxy',
+  'account.firstParty.body':
+    'Este es uno de los productos propios de Oxy. Cobra a través de la plataforma, así que no hay cuenta de pagos que abrir ni verificar ni comisión de aplicación. Sus pagos están en Pagos.',
   'account.create.title': 'Abrir una cuenta de pagos',
   'account.create.intro':
     'Este comercio no tiene una cuenta de pagos con tarjeta en modo {mode}. Abrirla crea tu propia cuenta en el proveedor: el dinero que recibe es tuyo y nunca pasa por una cuenta de Peable.',
