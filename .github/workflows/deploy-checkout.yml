@@ -80,7 +80,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: >-
           bash .github/scripts/deploy-scope.sh target checkout include
-          '^(packages/checkout/|packages/shared-types/|packages/sdk/|package\.json$|bun\.lock$|bunfig\.toml$|\.github/workflows/deploy-checkout\.yml$)'
+          '^(packages/checkout/|packages/contracts/|packages/shared-types/|packages/sdk/|package\.json$|bun\.lock$|bunfig\.toml$|\.github/workflows/deploy-checkout\.yml$)'
           peable-release-checkout-
 
   deploy:

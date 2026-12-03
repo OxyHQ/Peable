@@ -71,8 +71,8 @@ jobs:
   #  * path scope: what the old `push.paths` decided, measured from the last
   #    commit this workflow RELEASED (a marker the deploy job writes) rather
   #    than from one push, so a skipped commit's changes are never lost. The
-  #    backend image bundles shared-types, the SDK and the root manifests, and
-  #    `.dockerignore` and the reviewed pin (under `.github/scripts/`) are build
+  #    backend image bundles contracts, shared-types, the SDK and the root
+  #    manifests, and `.dockerignore` and the reviewed pin (under `.github/scripts/`) are build
   #    inputs too, so a change to any of them deploys. When unsure, release.
   #
   # A dispatch skips the path scope (it is the manual redeploy) but not the
@@ -112,7 +112,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: >-
           bash .github/scripts/deploy-scope.sh target backend include
-          '^(packages/backend/|packages/shared-types/|packages/sdk/|\.github/scripts/|\.dockerignore$|package\.json$|bun\.lock$|bunfig\.toml$|\.github/workflows/deploy-aws\.yml$)'
+          '^(packages/backend/|packages/contracts/|packages/shared-types/|packages/sdk/|\.github/scripts/|\.dockerignore$|package\.json$|bun\.lock$|bunfig\.toml$|\.github/workflows/deploy-aws\.yml$)'
           peable-release-backend-
 
   deploy:
