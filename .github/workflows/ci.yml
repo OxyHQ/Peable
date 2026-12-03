@@ -57,13 +57,14 @@ jobs:
         id: filter
         with:
           # The image's build inputs: the Dockerfile and the packages it copies
-          # (backend, shared-types, sdk), every workspace manifest (the frozen
+          # (backend, contracts, shared-types, sdk), every workspace manifest (the frozen
           # install needs all of them), the root manifests and tsconfig, the
           # .dockerignore files, the reviewed pin and its script (the job's
           # first step), and this workflow.
           filters: |
             image:
               - 'packages/backend/**'
+              - 'packages/contracts/**'
               - 'packages/shared-types/**'
               - 'packages/sdk/**'
               - 'packages/*/package.json'
