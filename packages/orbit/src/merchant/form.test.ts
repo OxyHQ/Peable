@@ -15,6 +15,7 @@ const merchant: Merchant = {
   environment: 'development',
   network: 'testnet',
   owner_account: 'acct_owner',
+  first_party: false,
   required_confirmations: 6,
   display_name: 'Shop',
   created: 1,

@@ -475,6 +475,29 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)("Orbit's money model (ADR 0015)", () =>
       expect(balance.json.error?.code).toBe('account_missing');
     });
 
+    test('a third-party merchant without an account is also told it has no payouts account', async () => {
+      as('app_no_payouts_account');
+      await seedMerchant({ oxyAppId: 'app_no_payouts_account' });
+      const payouts = await call('GET', '/v1/payouts');
+      expect(payouts.status).toBe(404);
+      expect(payouts.json.error?.code).toBe('account_missing');
+    });
+
+    test('a first-party merchant has nothing to open: no payouts, never account_missing', async () => {
+      as('app_fp_no_account', 'development', true);
+      await seedMerchant({ oxyAppId: 'app_fp_no_account', firstParty: true });
+      const payouts = await call('GET', '/v1/payouts');
+      expect(payouts.status).toBe(200);
+      expect(payouts.json.data).toEqual([]);
+      expect(payouts.json.has_more).toBe(false);
+      const balance = await call('GET', '/v1/balance');
+      expect(balance.status).toBe(200);
+      expect(balance.json.account).toBeNull();
+      // Its own account still reads as absent: the platform ledger is not an account.
+      const account = await call('GET', '/v1/account');
+      expect(account.status).toBe(404);
+    });
+
     test('opens with no provider dashboard, reads back Stripe-shaped, and writes settings', async () => {
       as('app_open');
       await seedMerchant({ oxyAppId: 'app_open' });

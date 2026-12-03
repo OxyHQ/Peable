@@ -42,7 +42,9 @@ could represent one — a design that adds one supersedes ADR 0015 first.
   not an update. `postJournal` is the ONE writer of `ledger_entries` and refuses
   a journal that does not sum to zero. A balance is read from the entries,
   never stored. A merchant without an account has no balance (404
-  `account_missing`), never zeros.
+  `account_missing`), never zeros. A first-party Oxy merchant has no account to
+  open or verify (`Merchant.first_party`): its payouts list is empty, its balance
+  is the platform ledger, and Orbit never asks it to open or verify an account.
 - **Reconciliation records, it does not correct** (`services/money/reconciliation.ts`):
   compare first, record mismatches, then the ordinary ingestion; the next run
   resolves what it no longer sees.
