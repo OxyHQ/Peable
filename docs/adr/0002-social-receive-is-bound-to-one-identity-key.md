@@ -820,3 +820,13 @@ the wallet's `SOCIAL_PAY_NETWORK` is `mainnet`. The evidence and the steps are
 in `docs/audits/2026-11-06-mainnet-gate/` ("Opened"). To close it again, unset
 the variable the same way: the retire path above cancels open, unpaid mainnet
 identity payments with `faircoin_network_closed`.
+
+## Amendment (2026-12-03): the gate is a constant
+
+`PEABLE_SOCIAL_PAY_NETWORK` is retired. Production had run it at `mainnet` since
+2026-11-07, so `config.socialPayNetwork` is now the constant `mainnet` in
+`packages/backend/src/config.ts`, the same value as the wallet's
+`SOCIAL_PAY_NETWORK`; the environment no longer carries it. To close the gate
+again, change that constant and deploy; a test narrows it by assigning the field.
+The retire path above still cancels open mainnet identity payments with
+`faircoin_network_closed` once it is closed.

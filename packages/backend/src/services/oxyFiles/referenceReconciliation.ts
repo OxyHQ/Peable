@@ -13,9 +13,8 @@
  *
  * One run per entity type at a time across every task: the claim is a row in
  * `oxy_file_reconciliation_runs`, which is also the report — mode, counts,
- * error. `OXY_FILE_RECONCILIATION_MODE=dry-run` makes Oxy report what it would
- * change and change nothing; `bun run oxy-files:reconcile -- --dry-run` runs it
- * once by hand.
+ * error. The deployment always applies; `bun run oxy-files:reconcile -- --dry-run`
+ * makes Oxy report what it would change and change nothing, once, by hand.
  */
 import { getDb } from '../../db/postgres';
 import { listMerchantAvatarUses } from '../../db/merchants/merchantRepository';

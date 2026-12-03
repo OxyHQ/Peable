@@ -4,7 +4,6 @@ const valid = {
   DATABASE_URL: 'postgres://local:local@127.0.0.1:5439/peable_stripe_test',
   STRIPE_SECRET_KEY_TEST: 'rk_test_placeholder',
   STRIPE_PUBLISHABLE_KEY_TEST: 'pk_test_placeholder',
-  STRIPE_ENABLED: 'true',
   STRIPE_WEBHOOK_SECRET_TEST: 'test-signing',
   STRIPE_CONNECT_WEBHOOK_SECRET_TEST: 'test-connect-signing',
   PEABLE_TEST_STRIPE_ACCOUNT: 'acct_test',

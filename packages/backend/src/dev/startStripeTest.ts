@@ -1,12 +1,14 @@
 import { assertLocalStripeTestEnvironment } from './stripeTestGuard';
 
+// The local harness's own port: the Stripe CLI forwards webhooks here.
+const LOCAL_TEST_PORT = 4310;
+
 let stage = 'local configuration';
 async function run() {
   assertLocalStripeTestEnvironment(process.env);
-  process.env.STRIPE_ACCOUNT_ID = process.env.PEABLE_TEST_STRIPE_ACCOUNT;
+  process.env.STRIPE_ACCOUNT_ID_TEST = process.env.PEABLE_TEST_STRIPE_ACCOUNT;
   const { configureLocalStripeCardEntry } = await import('./stripeTestCardPolicy');
   await configureLocalStripeCardEntry();
-  if (process.env.PORT !== '4310') throw new Error('Local Stripe test requires port4310');
   // This local runner does not publish workload telemetry.
   delete process.env.AWS_REGION;
   const { getStripeClient } = await import('../services/providers/stripe/client');
@@ -17,7 +19,7 @@ async function run() {
   }
   stage = 'gateway startup';
   const { start } = await import('../server');
-  await start({ listenHost: '127.0.0.1' });
+  await start({ listenHost: '127.0.0.1', listenPort: LOCAL_TEST_PORT });
 }
 void run().catch(() => {
   console.error(

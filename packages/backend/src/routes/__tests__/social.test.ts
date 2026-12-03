@@ -6,6 +6,8 @@ import type { RequestHandler } from 'express';
 import { eq } from 'drizzle-orm';
 import type { OxyAuthRequest } from '@oxy.so/core/server';
 import type { User } from '@oxy.so/core';
+import type { NetworkType } from '@fairco.in/core';
+import { config } from '../../config';
 import { oxy as realOxy } from '../../oxy';
 import { overrideOxy } from '../../__tests__/helpers/oxyOverrides';
 import type { DidDocument } from '@oxy.so/contracts';
@@ -185,7 +187,13 @@ async function getCursor(
 
 useGatewayDatabase();
 
+// These routes serve ONE network, `config.socialPayNetwork` (ADR 0002). The
+// deployment's constant is `mainnet`; this suite exercises the route on testnet
+// and asserts the 403 for the other, so it narrows the constant and restores it.
+const previousGate = config.socialPayNetwork;
+
 beforeAll(async () => {
+  (config as { socialPayNetwork: NetworkType }).socialPayNetwork = 'testnet';
   const app = express();
   app.use(express.json());
   app.use(createSocialRouter({ requireOxyUser: stubRequireOxyUser }));
@@ -196,6 +204,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  (config as { socialPayNetwork: NetworkType }).socialPayNetwork = previousGate;
   await new Promise<void>((resolve, reject) => {
     server.close((err) => (err ? reject(err) : resolve()));
   });

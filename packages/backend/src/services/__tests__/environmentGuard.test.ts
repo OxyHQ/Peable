@@ -55,7 +55,7 @@ describe('both modes in one configuration', () => {
   };
 
   test('holds both keys at once, each in its own mode', () => {
-    const config = loadConfig({ ...base, STRIPE_ENABLED: 'true', ...testMode, ...liveMode });
+    const config = loadConfig({ ...base, ...testMode, ...liveMode });
     expect(config.stripe.test?.secretKey).toBe('rk_test_abc');
     expect(config.stripe.test?.livemode).toBe(false);
     expect(config.stripe.test?.cardRail).toBe(true);
@@ -66,7 +66,7 @@ describe('both modes in one configuration', () => {
   });
 
   test('each mode is optional — a missing key is a mode that does not exist', () => {
-    const config = loadConfig({ ...base, STRIPE_ENABLED: 'true', ...testMode });
+    const config = loadConfig({ ...base, ...testMode });
     expect(config.stripe.test?.cardRail).toBe(true);
     expect(config.stripe.live).toBeUndefined();
   });
@@ -80,7 +80,6 @@ describe('both modes in one configuration', () => {
   test('a mode missing a webhook secret keeps its card rail off', () => {
     const config = loadConfig({
       ...base,
-      STRIPE_ENABLED: 'true',
       ...testMode,
       STRIPE_CONNECT_WEBHOOK_SECRET_TEST: '',
     });
@@ -125,7 +124,7 @@ describe('both modes in one configuration', () => {
   });
 
   test('the single-key variable is gone, not a fallback', () => {
-    const config = loadConfig({ ...base, STRIPE_ENABLED: 'true', STRIPE_SECRET_KEY: 'sk_test_x' });
+    const config = loadConfig({ ...base, STRIPE_SECRET_KEY: 'sk_test_x' });
     expect(config.stripe.test).toBeUndefined();
     expect(config.stripe.live).toBeUndefined();
   });

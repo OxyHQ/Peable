@@ -19,7 +19,7 @@ The payment stores the account it pays (`faircoin_recipient_account_id`).
 No column holds a private or extended key — only the PUBLIC identity key
 each address derives from — and there is no xpub registration: the private key
 lives on the holder's devices only. Mainnet identity addresses are ADR 0002's deployment gate
-(`PEABLE_SOCIAL_PAY_NETWORK`).
+(`config.socialPayNetwork`, a constant, `mainnet`).
 
 **A seller still CONFIRMS, in their own Oxy session.** `POST
 /v1/connect/onboarding/:token/faircoin` (Oxy USER auth, the user the account

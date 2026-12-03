@@ -4,6 +4,7 @@
  * says it cannot be paid with — never hidden.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
+import type { NetworkType } from '@fairco.in/core';
 import { config } from '../../../config';
 import { useIdentityKeyResolver } from '../../socialReceive';
 import { useQuoteSources } from '../quote';
@@ -50,7 +51,14 @@ describe('availability', () => {
   });
 
   test("mainnet waits for the deployment's gate (ADR 0002)", async () => {
-    expect(config.socialPayNetwork).toBe('testnet');
+    // The gate is open in production, so close it the way a test can: by
+    // narrowing the constant, restored after.
+    const mutable = config as { socialPayNetwork: NetworkType };
+    const previousGate = mutable.socialPayNetwork;
+    mutable.socialPayNetwork = 'testnet';
+    restores.push(() => {
+      mutable.socialPayNetwork = previousGate;
+    });
     expect(
       await faircoinAvailability({
         network: 'mainnet',
