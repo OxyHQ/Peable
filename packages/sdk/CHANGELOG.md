@@ -14,6 +14,13 @@ Removed (breaking):
 
 Changed:
 
+- `confirmPayment` / `confirmSetup` (`createPeableElements`) no longer poll the
+  gateway every 2 s for up to 60 s. `confirmPayment` reads once and waits for the
+  realtime push (one more read when the channel returns); `confirmSetup` has no
+  channel, so the provider's confirmation plus ONE read is the answer, and a
+  setup the gateway has not yet recorded is `pending`. The `pollMs` dependency
+  and `awaitGateway`'s `pollMs` parameter are removed; `awaitGateway`'s
+  `subscribe` now receives the connection-change callback.
 - The sheet follows its payment on the gateway's realtime channel
   (`intent.updated`): a single payment applies the pushed intent as it is, and a
   session re-reads once per distinct change to learn how the session stands.
