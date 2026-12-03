@@ -1,16 +1,18 @@
-import { loadFailureOf } from './apiError';
+import { type LoadFailure, loadFailureOf } from './apiError';
 
-// Shared discriminated-union loading state for the three route loaders
-// (Intent/Link/Session) — each fetches a different shape but goes through
-// the same loading → error → ready progression.
-export type LoadState<T> =
+export type LoadState<T, Failure = { message: string }> =
   | { status: 'loading' }
-  /** `message` is the gateway's own refusal, or empty; `rateLimited` asks for the page's retry words. */
-  | { status: 'error'; message: string; rateLimited?: boolean }
+  | ({ status: 'error' } & Failure)
   | { status: 'ready'; data: T };
 
-/** The error state of a failed load: a refusal's own words, or the flag for a rate limit. */
-export function loadFailure(error: unknown): Extract<LoadState<never>, { status: 'error' }> {
-  const { message, rateLimited } = loadFailureOf(error);
-  return { status: 'error', message, ...(rateLimited ? { rateLimited } : {}) };
+export type CheckoutLoadState<T> = LoadState<T, { reason: LoadFailure }>;
+
+export function loadFailure(
+  error: unknown,
+): Extract<CheckoutLoadState<never>, { status: 'error' }> {
+  return { status: 'error', reason: loadFailureOf(error) };
+}
+
+export function loadFailureLabel(reason: LoadFailure): 'errRateLimited' | 'loadFailed' {
+  return reason === 'rate_limited' ? 'errRateLimited' : 'loadFailed';
 }

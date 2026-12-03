@@ -118,10 +118,12 @@ test('a free contribution waits for the amount and starts with a durable operati
 test('a failed start can be retried', async () => {
   mocks.getPaymentLink.mockImplementation(async () => linkFixture());
   mocks.startPaymentLinkSession.mockImplementation(async () => {
-    throw refusal('payment link is no longer active');
+    throw Object.assign(refusal('internal gateway message'), { code: 'payment_link_inactive' });
   });
   renderLink();
-  expect((await screen.findByRole('alert')).textContent).toBe('payment link is no longer active');
+  expect((await screen.findByRole('alert')).textContent).toBe(
+    'This payment link is no longer active.',
+  );
   mocks.startPaymentLinkSession.mockImplementation(async () => ({
     object: 'checkout_session_start',
     id: SESSION,

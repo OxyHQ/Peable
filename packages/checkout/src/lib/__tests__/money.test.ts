@@ -38,7 +38,7 @@ test('formats a Unix instant as a UTC date', () => {
   expect(formatDate(null)).toBe('—');
 });
 
-test("a load failure keeps a gateway refusal's words, and nothing else of the provider's", () => {
+test('a load failure exposes a reason code only', () => {
   const limited = Object.assign(new Error('Peable request failed with status 429'), {
     statusCode: 429,
   });
@@ -49,15 +49,9 @@ test("a load failure keeps a gateway refusal's words, and nothing else of the pr
     statusCode: 400,
   });
   const gone = Object.assign(new Error('checkout session not found'), { statusCode: 404 });
-  expect(loadFailureOf(limited)).toEqual({ message: '', rateLimited: true });
-  expect(loadFailureOf(down)).toEqual({ message: '', rateLimited: false });
-  expect(loadFailureOf(unreadable)).toEqual({ message: '', rateLimited: false });
-  expect(loadFailureOf(gone)).toEqual({
-    message: 'checkout session not found',
-    rateLimited: false,
-  });
-  expect(loadFailureOf(new TypeError('Failed to fetch'))).toEqual({
-    message: '',
-    rateLimited: false,
-  });
+  expect(loadFailureOf(limited)).toBe('rate_limited');
+  expect(loadFailureOf(down)).toBe('load_failed');
+  expect(loadFailureOf(unreadable)).toBe('load_failed');
+  expect(loadFailureOf(gone)).toBe('load_failed');
+  expect(loadFailureOf(new TypeError('Failed to fetch'))).toBe('load_failed');
 });

@@ -12,7 +12,7 @@ import { brandingStyle } from '../lib/branding';
 import { beginContribution, getContributionOperation } from '../lib/contributionSession';
 import { reusableSessionForLink, rememberSession } from '../lib/linkSession';
 import { failureText } from '../lib/apiError';
-import { type LoadState, loadFailure } from '../lib/loadState';
+import { type CheckoutLoadState, loadFailure, loadFailureLabel } from '../lib/loadState';
 import { formatAmount } from '../lib/money';
 import { getPaymentLink, startPaymentLinkSession } from '../lib/sessionClient';
 
@@ -170,30 +170,24 @@ function LinkPage({ link, linkId }: { link: PublicPaymentLink; linkId: string })
   );
 }
 
-function Status({
-  messageKey,
-  text,
-}: {
-  messageKey: 'loadingLink' | 'loadFailed' | 'errRateLimited';
-  text?: string;
-}) {
+function Status({ messageKey }: { messageKey: 'loadingLink' | 'loadFailed' | 'errRateLimited' }) {
   const { t } = useI18n();
   return (
-    <p className="checkout-page__pending" role={messageKey === 'loadFailed' ? 'alert' : 'status'}>
-      {text || t(messageKey)}
+    <p className="checkout-page__pending" role={messageKey === 'loadingLink' ? 'status' : 'alert'}>
+      {t(messageKey)}
     </p>
   );
 }
 
 export function LinkRoute() {
   const { linkId } = useParams<{ linkId: string }>();
-  const [state, setState] = useState<LoadState<PublicPaymentLink>>({ status: 'loading' });
+  const [state, setState] = useState<CheckoutLoadState<PublicPaymentLink>>({ status: 'loading' });
   const [loadedFor, setLoadedFor] = useState<string>();
 
   useEffect(() => {
     setState({ status: 'loading' });
     if (!linkId) {
-      setState({ status: 'error', message: '' });
+      setState({ status: 'error', reason: 'load_failed' });
       return;
     }
     let cancelled = false;
@@ -224,10 +218,7 @@ export function LinkRoute() {
         {state.status === 'ready' && linkId && loadedFor === linkId ? (
           <LinkPage key={linkId} link={state.data} linkId={linkId} />
         ) : state.status === 'error' ? (
-          <Status
-            messageKey={state.rateLimited ? 'errRateLimited' : 'loadFailed'}
-            text={state.message}
-          />
+          <Status messageKey={loadFailureLabel(state.reason)} />
         ) : (
           <Status messageKey="loadingLink" />
         )}

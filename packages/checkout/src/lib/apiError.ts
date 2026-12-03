@@ -20,14 +20,16 @@ export function normalizeParam(param: string): string {
 /** What an error is, read off whatever the SDK threw. */
 function describe(error: unknown): { code?: string; status?: number; param?: string } {
   if (typeof error !== 'object' || error === null) return {};
-  const { code, statusCode, param } = error as {
+  const { code, status, statusCode, param } = error as {
     code?: unknown;
+    status?: unknown;
     statusCode?: unknown;
     param?: unknown;
   };
+  const httpStatus = statusCode ?? status;
   return {
     ...(typeof code === 'string' ? { code } : {}),
-    ...(typeof statusCode === 'number' ? { status: statusCode } : {}),
+    ...(typeof httpStatus === 'number' ? { status: httpStatus } : {}),
     ...(typeof param === 'string' && param.length > 0 ? { param } : {}),
   };
 }
@@ -40,7 +42,7 @@ function describe(error: unknown): { code?: string; status?: number; param?: str
  */
 export function payerMessageOf(error: unknown, fallback: string, t: Translate): string | null {
   const { code, status, param } = describe(error);
-  if (status === 429 || code === 'rate_limit') return t('errRateLimited');
+  if (isRateLimited(code, status)) return t('errRateLimited');
   if (status === undefined) return t('errOffline');
   switch (code) {
     case 'checkout_session_changed':
@@ -49,6 +51,8 @@ export function payerMessageOf(error: unknown, fallback: string, t: Translate): 
       return t('errSessionChanged');
     case 'checkout_session_expired':
       return t('sessionExpiredBody');
+    case 'payment_link_inactive':
+      return t('linkInactive');
     case 'tax_calculation_failed':
       return param?.startsWith('customer_details') ? t('taxNeedsAddress') : t('taxFailed');
     default:
@@ -68,39 +72,17 @@ export function fieldErrorOf(error: unknown, fallback: string, t?: Translate): F
   return { param: null, message: fallback };
 }
 
-/** How a failed page load reads: the gateway's own refusal, the rate-limit words, or the page's generic failure. */
-export interface LoadFailure {
-  /** The gateway's refusal text, or empty for the page's own words. */
-  readonly message: string;
-  readonly rateLimited: boolean;
+function isRateLimited(code?: string, status?: number): boolean {
+  return status === 429 || code === 'rate_limit' || code === 'rate_limited';
 }
 
-/**
- * The provider's fallback text (`Peable request failed with status N`) and any
- * answer that is not a gateway refusal of a request are never shown: they are
- * for logs. A rate limit asks for the page's retry words; a 4xx refusal keeps
- * its own sentence.
- */
+export type LoadFailure = 'rate_limited' | 'load_failed';
+
 export function loadFailureOf(error: unknown): LoadFailure {
   const { code, status } = describe(error);
-  if (status === 429 || code === 'rate_limit' || code === 'rate_limited')
-    return { message: '', rateLimited: true };
-  const refusal =
-    error instanceof Error &&
-    status !== undefined &&
-    status >= 400 &&
-    status < 500 &&
-    status !== 401 &&
-    status !== 403 &&
-    !error.message.startsWith('Peable request failed with status');
-  return { message: refusal ? error.message : '', rateLimited: false };
+  return isRateLimited(code, status) ? 'rate_limited' : 'load_failed';
 }
 
-/** What a payer reads for a failed action, in the page's own words unless the gateway refused a field. */
 export function failureText(error: unknown, fallback: string, t: Translate): string {
-  // Rate limit, offline and known codes are localized; the rest is the refusal's words or the fallback.
-  const localized = payerMessageOf(error, '', t);
-  if (localized) return localized;
-  const { message } = loadFailureOf(error);
-  return message || fallback;
+  return payerMessageOf(error, fallback, t) ?? fallback;
 }

@@ -466,6 +466,16 @@ describe('failureMessage', () => {
     expect(shown(new Error('boom'))).toBe(t('error.connection'));
   });
 
+  test('uses localized text for card declines and unrecognized request errors', () => {
+    const message = 'provider diagnostic';
+    expect(shown(errorFromResponse(402, { error: { type: 'card_error', message } }))).toBe(
+      t('error.declined'),
+    );
+    expect(
+      shown(errorFromResponse(400, { error: { type: 'invalid_request_error', message } })),
+    ).toBe(t('error.unavailable'));
+  });
+
   test("the gateway's own refusal of a field is kept", () => {
     const refusal = errorFromResponse(400, {
       error: { type: 'invalid_request_error', message: 'postal code is required', param: 'x' },

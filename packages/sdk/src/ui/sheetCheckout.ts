@@ -449,11 +449,8 @@ export function shippingDetailsParams(shipping: {
 }
 
 /**
- * What the payer reads when a gateway call fails. The gateway's own refusal of a
- * request (a field and what it needs) is shown as it is; a rate limit, an
- * outage, an auth refusal or an answer that is not the gateway's is NEVER shown
- * as its provider text (`Peable request failed with status 429`) but as the
- * sheet's own localized words, the provider text staying in the error for logs.
+ * Localize gateway errors for the payer. A Peable field validation error can
+ * still explain what to correct in that field.
  */
 export function failureMessage(
   failure: unknown,
@@ -466,10 +463,10 @@ export function failureMessage(
     if (failure.type === 'api_connection_error') return t('error.connection');
     if (failure.type === 'rate_limit_error' || failure.statusCode === 429)
       return t('error.rateLimited');
-    const refusal =
-      failure.raw !== undefined &&
-      (failure.type === 'invalid_request_error' || failure.type === 'card_error');
-    return refusal && failure.message ? failure.message : t('error.unavailable');
+    if (failure.type === 'card_error') return t('error.declined');
+    if (failure.type === 'invalid_request_error' && failure.param && failure.message)
+      return failure.message;
+    return t('error.unavailable');
   }
   return t('error.connection');
 }

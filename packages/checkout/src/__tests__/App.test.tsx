@@ -81,7 +81,7 @@ test('renders the payment intent route shell, then the CheckoutView once the cli
   expect(getPaymentIntentMock).toHaveBeenCalledWith('pi_test123', 'pi_test123_secret_abc');
 });
 
-test('shows the error state once the client rejects', async () => {
+test('localizes a failed payment intent load', async () => {
   getPaymentIntentMock.mockImplementation(async () => {
     throw refusal('Payment intent not found.');
   });
@@ -89,7 +89,8 @@ test('shows the error state once the client rejects', async () => {
   window.history.pushState({}, '', '/i/pi_test123#client_secret=pi_test123_secret_abc');
   render(<App />);
 
-  expect(await screen.findByText('Payment intent not found.')).toBeDefined();
+  expect((await screen.findByRole('alert')).textContent).toBe('This checkout could not be loaded.');
+  expect(screen.queryByText('Payment intent not found.')).toBeNull();
 });
 
 test('renders a not-found shell for an unknown route', () => {

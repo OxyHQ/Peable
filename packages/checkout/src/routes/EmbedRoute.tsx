@@ -10,20 +10,18 @@ import type { CheckoutSessionPublic } from '@peable.to/shared-types';
 import { CheckoutPage } from '../components/CheckoutPage';
 import { browserLanguages, I18nProvider, resolveLocale, useI18n } from '../i18n';
 import type { Appearance } from '../lib/branding';
-import { type LoadState, loadFailure } from '../lib/loadState';
+import { type CheckoutLoadState, loadFailure, loadFailureLabel } from '../lib/loadState';
 import { getCheckoutSession } from '../lib/sessionClient';
 
 function Message({
   messageKey,
-  text,
 }: {
   messageKey: 'loading' | 'missingParams' | 'loadFailed' | 'errRateLimited';
-  text?: string;
 }) {
   const { t } = useI18n();
   return (
     <p className="checkout-page__pending" role={messageKey === 'loading' ? 'status' : 'alert'}>
-      {text || t(messageKey)}
+      {t(messageKey)}
     </p>
   );
 }
@@ -45,7 +43,9 @@ export function EmbedRoute() {
   const { hash } = useLocation();
   const fragment = useMemo(() => parseEmbedFragment(hash), [hash]);
   const valid = Boolean(sessionId && fragment?.clientSecret.startsWith(`${sessionId}_secret_`));
-  const [state, setState] = useState<LoadState<CheckoutSessionPublic>>({ status: 'loading' });
+  const [state, setState] = useState<CheckoutLoadState<CheckoutSessionPublic>>({
+    status: 'loading',
+  });
   const [appearance, setAppearance] = useState<Appearance | undefined>(undefined);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
@@ -74,7 +74,7 @@ export function EmbedRoute() {
         post({
           type: 'error',
           session_id: sessionId,
-          message: failure.rateLimited ? 'rate_limited' : failure.message || 'load_failed',
+          message: failure.reason,
         });
       });
     return () => {
@@ -122,10 +122,7 @@ export function EmbedRoute() {
         ) : state.status === 'loading' ? (
           <Message messageKey="loading" />
         ) : state.status === 'error' ? (
-          <Message
-            messageKey={state.rateLimited ? 'errRateLimited' : 'loadFailed'}
-            text={state.message}
-          />
+          <Message messageKey={loadFailureLabel(state.reason)} />
         ) : (
           <CheckoutPage
             initialSession={state.data}

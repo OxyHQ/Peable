@@ -1,9 +1,9 @@
-import { failureText } from '../lib/apiError';
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import type { PublicInvoice } from '@peable.to/shared-types';
 import { GatewayError, getPublicInvoice, payPublicInvoice } from '../lib/billingClient';
 import { browserLanguages, I18nProvider, queryLocale, resolveLocale, useI18n } from '../i18n';
+import { failureText } from '../lib/apiError';
 import { INVOICE_STATUS_LABEL } from '../lib/billingLabels';
 import type { LoadState } from '../lib/loadState';
 import { formatBillingAmount, formatDate } from '../lib/money';

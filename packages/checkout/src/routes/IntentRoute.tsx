@@ -4,17 +4,17 @@ import type { PaymentIntent } from '@peable.to/shared-types';
 import { CheckoutView } from '../components/CheckoutView';
 import { browserLanguages, I18nProvider, queryLocale, resolveLocale, useI18n } from '../i18n';
 import { getPaymentIntent } from '../lib/intentClient';
-import { type LoadState, loadFailure } from '../lib/loadState';
+import { type CheckoutLoadState, loadFailure, loadFailureLabel } from '../lib/loadState';
 
 function IntentPage({ intentId }: { intentId: string | undefined }) {
   const { t } = useI18n();
   const { hash } = useLocation();
   const clientSecret = new URLSearchParams(hash.slice(1)).get('client_secret');
-  const [state, setState] = useState<LoadState<PaymentIntent>>({ status: 'loading' });
+  const [state, setState] = useState<CheckoutLoadState<PaymentIntent>>({ status: 'loading' });
 
   useEffect(() => {
     if (!intentId || !clientSecret) {
-      setState({ status: 'error', message: '' });
+      setState({ status: 'error', reason: 'load_failed' });
       return;
     }
     let cancelled = false;
@@ -43,9 +43,7 @@ function IntentPage({ intentId }: { intentId: string | undefined }) {
         <p className="checkout-page__pending" role="alert">
           {!intentId || !clientSecret
             ? t('missingIntentParams')
-            : state.rateLimited
-              ? t('errRateLimited')
-              : state.message || t('loadFailed')}
+            : t(loadFailureLabel(state.reason))}
         </p>
       )}
       {state.status === 'ready' && <CheckoutView intent={state.data} />}

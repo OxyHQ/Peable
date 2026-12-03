@@ -3,7 +3,7 @@ import { useLocation, useParams } from 'react-router-dom';
 import type { CheckoutSessionPublic } from '@peable.to/shared-types';
 import { CheckoutPage } from '../components/CheckoutPage';
 import { browserLanguages, I18nProvider, queryLocale, resolveLocale, useI18n } from '../i18n';
-import { type LoadState, loadFailure } from '../lib/loadState';
+import { type CheckoutLoadState, loadFailure, loadFailureLabel } from '../lib/loadState';
 import { getCheckoutSession } from '../lib/sessionClient';
 
 function Pending({ message }: { message: string }) {
@@ -30,12 +30,14 @@ export function SessionRoute() {
   const { sessionId } = useParams<{ sessionId: string }>();
   const { hash } = useLocation();
   const clientSecret = new URLSearchParams(hash.slice(1)).get('cs');
-  const [state, setState] = useState<LoadState<CheckoutSessionPublic>>({ status: 'loading' });
+  const [state, setState] = useState<CheckoutLoadState<CheckoutSessionPublic>>({
+    status: 'loading',
+  });
   const override = queryLocale();
 
   useEffect(() => {
     if (!sessionId || !clientSecret) {
-      setState({ status: 'error', message: '' });
+      setState({ status: 'error', reason: 'load_failed' });
       return;
     }
     let cancelled = false;
@@ -66,7 +68,7 @@ export function SessionRoute() {
       ) : state.status === 'loading' ? (
         <PendingKey messageKey="loading" />
       ) : state.status === 'error' ? (
-        <LoadError message={state.message} rateLimited={state.rateLimited} />
+        <LoadError messageKey={loadFailureLabel(state.reason)} />
       ) : (
         <main className="checkout-page">
           <CheckoutPage initialSession={state.data} clientSecret={clientSecret} />
@@ -76,12 +78,12 @@ export function SessionRoute() {
   );
 }
 
-export function LoadError({ message, rateLimited }: { message: string; rateLimited?: boolean }) {
+function LoadError({ messageKey }: { messageKey: 'errRateLimited' | 'loadFailed' }) {
   const { t } = useI18n();
   return (
     <main className="checkout-page">
       <p className="checkout-page__pending" role="alert">
-        {rateLimited ? t('errRateLimited') : message || t('loadFailed')}
+        {t(messageKey)}
       </p>
     </main>
   );

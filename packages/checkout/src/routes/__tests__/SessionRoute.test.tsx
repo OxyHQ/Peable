@@ -62,12 +62,12 @@ test('a ?locale= override wins over the merchant locale', async () => {
   window.history.pushState({}, '', '/');
 });
 
-test('a load failure is shown', async () => {
+test('an unrecognized gateway refusal uses localized fallback text', async () => {
   mocks.getCheckoutSession.mockImplementation(async () => {
     throw refusal('checkout session not found');
   });
   renderAt(`/c/cs_0123456789abcdef01234567#cs=${SECRET}`);
-  expect((await screen.findByRole('alert')).textContent).toBe('checkout session not found');
+  expect((await screen.findByRole('alert')).textContent).toBe('This checkout could not be loaded.');
 });
 
 test("a rate limit is shown in the page's own words, never the provider's text", async () => {

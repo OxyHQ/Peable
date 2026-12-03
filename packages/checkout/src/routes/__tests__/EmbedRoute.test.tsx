@@ -134,7 +134,7 @@ test('posts expired for an expired session', async () => {
   });
 });
 
-test('reports a load failure to the host', async () => {
+test('reports only a load failure code to the host', async () => {
   mocks.getCheckoutSession.mockImplementation(async () => {
     throw refusal('invalid client_secret');
   });
@@ -142,7 +142,7 @@ test('reports a load failure to the host', async () => {
   await waitFor(() => {
     expect(posted('error')).toHaveLength(1);
   });
-  expect(posted('error')[0]?.[0]).toMatchObject({ message: 'invalid client_secret' });
+  expect(posted('error')[0]?.[0]).toMatchObject({ message: 'load_failed' });
 });
 
 test('honours the locale the host passed', async () => {
