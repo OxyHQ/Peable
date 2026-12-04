@@ -48,3 +48,12 @@ The public `/@username` profile (`app/(tabs)/[username].tsx`, also the 404
 catch-all) is a bar-less route INSIDE that navigator, so a signed-in visitor
 keeps the rail there. The gate lets it through for a signed-out payer and
 renders no bar for them; moving it back to `app/` root drops the shell.
+
+peable.to's HTTP status and `<head>` are the Worker's
+(`packages/frontend/worker/seo.ts`): it reads the routes from `app/` with Expo
+Router's own manifest builder at bundle time, so a new screen needs no entry, and
+answers any other path with a 404 that still boots the app. A dynamic segment at
+the ROOT must be given a guard there (`ROOT_SEGMENT_GUARDS`), or it makes every
+unknown one-segment URL a 200. A new public page also goes in
+`public/sitemap.xml` and `public/llms.txt`.
+

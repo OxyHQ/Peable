@@ -5,7 +5,7 @@
  * `app/+not-found.tsx` for any URL expo-router cannot resolve, and
  * `app/(tabs)/[username].tsx` for the single-segment paths that root-level dynamic
  * route matches but that are not `@handle` profile URLs (see
- * `pay/profile-route.ts`).
+ * `pay/profile-handle.ts`).
  */
 
 import { View, Text, Image, Pressable } from 'react-native';

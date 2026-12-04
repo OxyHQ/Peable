@@ -50,13 +50,10 @@ import { oxyServices } from '../../src/services/oxy-services';
 import { reserveNextSocialAddress, KeylessRecipientError } from '../../src/services/gateway-client';
 import { useWalletStore } from '../../src/wallet/wallet-store';
 import { useTabScreenBottomInset } from '../../src/ui/navigation/tabs';
-import { parseProfileHandle, decideProfilePayAction } from '../../src/pay/profile-route';
+import { parseProfileHandle } from '../../src/pay/profile-handle';
+import { decideProfilePayAction } from '../../src/pay/profile-route';
 import { FONT_PHUDU_BLACK } from '../../src/utils/fonts';
 import { t } from '../../src/i18n';
-
-/** Matches ReceiveSheet's address QR, so the two read as one app. */
-
-/** Stripped for display only; the QR always encodes the full URL. */
 
 /** How long a resolved profile stays fresh — identities change rarely. */
 const PROFILE_STALE_TIME_MS = 5 * 60 * 1000;

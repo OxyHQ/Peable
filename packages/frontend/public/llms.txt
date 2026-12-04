@@ -1,0 +1,19 @@
+# Peable
+
+> Peable is a payments platform by Oxy. peable.to is the Peable app: a self-custodial FairCoin wallet with Oxy identity, public profiles, receive codes, contacts and pockets. Signing stays on the user's device.
+
+In a browser the app is read-only: you can receive and see your payments, and sending happens in the Peable app on your phone. Every Peable user has a public profile at `https://peable.to/@username`.
+
+## App
+
+- [Peable](https://peable.to/): sign in with your Oxy account to see your payments and your receive code
+
+## Businesses
+
+- [Orbit by Peable](https://orbit.peable.to): the merchant workspace for payments, webhook deliveries, merchant settings, tax and contributions
+
+## Developers
+
+- [Peable documentation](https://oxy.so/developers/docs/peable/): payments in FairCoin and cards, with Checkout, Billing and Connect on one API
+- [OpenAPI description](https://api.peable.to/openapi.json): every public route of the Peable API
+- [Source code](https://github.com/OxyHQ/Peable): the app, the API and the SDKs
