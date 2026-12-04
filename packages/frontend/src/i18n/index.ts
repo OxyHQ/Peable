@@ -7,6 +7,7 @@
 import { getLocales, getCalendars } from 'expo-localization';
 import { UNITS_PER_COIN } from '@fairco.in/core';
 import { getItemAsync, setItemAsync } from '../storage/kv-store';
+import { LANDING_COPY } from './landing-copy';
 import { isSupportedLanguage } from './languages';
 
 export {
@@ -550,8 +551,8 @@ const translations: Record<TranslatedLanguage, Record<string, string>> = {
 
     // ---------- Onboarding ----------
     'onboarding.logoAccessibility': 'Peable logo',
-    'onboarding.signInTitle': 'Welcome to Peable',
-    'onboarding.signInSubtitle': 'Sign in with your Oxy account — your money is just there.',
+    'onboarding.signInTitle': LANDING_COPY.title,
+    'onboarding.signInSubtitle': LANDING_COPY.subtitle,
     'onboarding.createIdentityTitle': 'Set up your Oxy ID',
     'onboarding.createIdentitySubtitle':
       'Your wallet is secured by your Oxy identity. Create it to continue.',

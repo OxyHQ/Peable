@@ -1,34 +1,15 @@
 /**
- * The public `/@username` profile route (`peable.to/@john`) — segment parsing
- * and the pure decision for what its pay action may offer.
+ * The public `/@username` profile route (`peable.to/@john`) — the pure decision
+ * for what its pay action may offer, and its shareable link. Which segments are
+ * profiles is `profile-handle.ts`.
  *
  * Kept side-effect-free so the whole table is unit-testable without a
  * renderer, mirroring `wallet/entry-route.ts` for `app/index.tsx`.
  */
 
-import { isValidUsername } from '@oxy.so/contracts';
 import type { NetworkType } from '@fairco.in/core';
 import { PROFILE_WEB_ORIGIN } from '../config';
 import { SOCIAL_PAY_NETWORK } from './social-network';
-
-/**
- * Read the Oxy handle out of the route's `[username]` segment.
- *
- * expo-router hands the WHOLE segment through, `@` included, so `/@john`
- * arrives as `"@john"`. The `@` is what tells a profile URL apart from every
- * other unknown single-segment path that this root-level dynamic route also
- * matches: without the check, `/typo` would query the Oxy identity API for a
- * user named "typo" instead of rendering the app's 404. `isValidUsername` is
- * Oxy's own rule (`@oxy.so/core`), so anything this accepts is a handle the
- * identity API can actually be asked about, and everything else 404s locally
- * without a round trip.
- */
-export function parseProfileHandle(segment: string | string[] | undefined): string | null {
-  const raw = Array.isArray(segment) ? segment[0] : segment;
-  if (typeof raw !== 'string' || !raw.startsWith('@')) return null;
-  const handle = raw.slice(1);
-  return isValidUsername(handle) ? handle : null;
-}
 
 /**
  * What the profile page's pay action can honestly offer right now.
@@ -104,8 +85,7 @@ export function decideProfilePayAction(input: {
  * string is produced on native, where there is no location to read, and in a
  * browser, where reading one would bake a preview deployment's hostname into a
  * QR someone photographs. Takes the BARE handle (no `@`) that
- * `parseProfileHandle` returns, and re-adds the prefix itself — the two
- * functions are the only places that know the URL shape.
+ * `parseProfileHandle` returns, and re-adds the prefix itself.
  */
 export function buildProfileUrl(handle: string): string {
   return `${PROFILE_WEB_ORIGIN}/@${handle}`;
