@@ -55,5 +55,8 @@ Router's own manifest builder at bundle time, so a new screen needs no entry, an
 answers any other path with a 404 that still boots the app. A dynamic segment at
 the ROOT must be given a guard there (`ROOT_SEGMENT_GUARDS`), or it makes every
 unknown one-segment URL a 200. A new public page also goes in
-`public/sitemap.xml` and `public/llms.txt`.
+`public/llms.txt`, and in `public/sitemap.xml` (with a `<lastmod>`) only when
+the Worker serves its content in the HTML. The words `/` says before the app
+mounts are `worker/landing.ts`: they restate the README and app strings, and a
+change to them moves that `<lastmod>`.
 

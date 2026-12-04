@@ -6,8 +6,8 @@
  * sees one anonymous shell with status 200 for any path at all.
  */
 
-import { LANDING_COPY } from '../src/i18n/landing-copy';
 import { parseProfileHandle } from '../src/pay/profile-handle';
+import { LANDING_BODY } from './landing';
 import { readAppRoutes } from './route-manifest' with { type: 'macro' };
 
 export const SITE_ORIGIN = 'https://peable.to';
@@ -125,6 +125,8 @@ function headTags({ path, description, indexable }: PageMeta): string {
 /** Link previews of the product root only: a shared account or payment link is not it. */
 const LANDING_PREVIEW = `
     <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="${SITE_NAME}" />
+    <meta property="og:locale" content="en_US" />
     <meta property="og:title" content="${SITE_NAME}" />
     <meta property="og:description" content="${escapeHtml(SITE_DESCRIPTION)}" />
     <meta property="og:url" content="${SITE_ORIGIN}/" />
@@ -134,25 +136,10 @@ const LANDING_PREVIEW = `
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="${SOCIAL_IMAGE_ALT}" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="${SITE_NAME}" />
+    <meta name="twitter:description" content="${escapeHtml(SITE_DESCRIPTION)}" />
     <meta name="twitter:image" content="${SOCIAL_IMAGE}" />
     <meta name="twitter:image:alt" content="${SOCIAL_IMAGE_ALT}" />`;
-
-/**
- * What `/` shows until the app mounts: React's first commit replaces the root
- * element's children. It copies the signed-out welcome screen in the app's
- * default (dark) theme — the space under the text is where its button lands —
- * so the app arriving reads as the page finishing, not as a flash.
- */
-const LANDING_BODY = `
-<div id="landing">
-  <style>
-    #landing { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 32px; text-align: center; background: #000f1e; color: #e3efff; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
-    #landing h1 { margin: 0 0 12px; font-size: 24px; line-height: 32px; font-weight: 400; }
-    #landing p { margin: 0 0 76px; font-size: 16px; line-height: 24px; color: #a9caed; }
-  </style>
-  <h1>${escapeHtml(LANDING_COPY.title)}</h1>
-  <p>${escapeHtml(LANDING_COPY.subtitle)}</p>
-</div>`;
 
 /**
  * The shell as `url` should be served: its page's head tags and a 200, or — for a
