@@ -1,4 +1,14 @@
 User-agent: *
 Allow: /
 
+# AI training crawlers. Search engines and fetches a person asks for stay allowed.
+User-agent: GPTBot
+User-agent: ClaudeBot
+User-agent: CCBot
+User-agent: Google-Extended
+User-agent: Applebot-Extended
+User-agent: Bytespider
+User-agent: meta-externalagent
+Disallow: /
+
 Sitemap: https://peable.to/sitemap.xml

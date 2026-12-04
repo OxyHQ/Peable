@@ -173,6 +173,25 @@ describe('head', () => {
     expect(graph[1].description).toBe(SITE_DESCRIPTION);
   });
 
+  test('the landing says what Peable is in real words under its one h1', async () => {
+    const { html } = await serve('/');
+    expect(html.match(/<h1[ >]/g)).toHaveLength(1);
+    const text = (html.match(/<div id="landing">.*<\/div>/s)?.[0] ?? '')
+      .replace(/<style>.*?<\/style>/s, '')
+      .replace(/<[^>]+>/g, ' ');
+    expect(text.split(/\s+/).filter(Boolean).length).toBeGreaterThanOrEqual(150);
+  });
+
+  test('the social preview is complete for Open Graph and Twitter', async () => {
+    const { html } = await serve('/');
+    for (const tag of ['site_name', 'locale', 'type', 'title', 'description', 'url', 'image']) {
+      expect(html).toContain(`property="og:${tag}" content="`);
+    }
+    for (const tag of ['card', 'title', 'description', 'image', 'image:alt']) {
+      expect(html).toContain(`name="twitter:${tag}" content="`);
+    }
+  });
+
   test('only the bare product root has the social preview and the welcome block', async () => {
     const { html } = await serve('/');
     expect(html).toContain(
@@ -198,6 +217,33 @@ describe('files', () => {
       expect(url.origin).toBe('https://peable.to');
       expect(resolvePage(url.pathname)?.indexable).toBe(true);
     }
+  });
+
+  test('every sitemap URL has a date it last changed', () => {
+    const entries = publicFile('sitemap.xml').match(/<url>.*?<\/url>/gs) ?? [];
+    expect(entries.length).toBeGreaterThan(0);
+    for (const entry of entries) {
+      const lastmod = entry.match(/<lastmod>(\d{4}-\d{2}-\d{2})<\/lastmod>/)?.[1] ?? '';
+      expect(Date.parse(lastmod)).toBeLessThanOrEqual(Date.now());
+    }
+  });
+
+  test('robots.txt refuses training crawlers and nobody else', () => {
+    const groups = publicFile('robots.txt')
+      .split(/\n\s*\n/)
+      .filter((group) => /^Disallow: \/$/m.test(group));
+    const refused = groups.flatMap((group) =>
+      [...group.matchAll(/^User-agent: (.+)$/gm)].map((match) => match[1]),
+    );
+    expect(refused).toEqual([
+      'GPTBot',
+      'ClaudeBot',
+      'CCBot',
+      'Google-Extended',
+      'Applebot-Extended',
+      'Bytespider',
+      'meta-externalagent',
+    ]);
   });
 
   test('robots.txt names the sitemap and llms.txt links only pages that exist', () => {
