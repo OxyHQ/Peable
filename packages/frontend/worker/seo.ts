@@ -139,7 +139,9 @@ const LANDING_PREVIEW = `
     <meta name="twitter:title" content="${SITE_NAME}" />
     <meta name="twitter:description" content="${escapeHtml(SITE_DESCRIPTION)}" />
     <meta name="twitter:image" content="${SOCIAL_IMAGE}" />
-    <meta name="twitter:image:alt" content="${SOCIAL_IMAGE_ALT}" />`;
+    <meta name="twitter:image:alt" content="${SOCIAL_IMAGE_ALT}" />
+    <style id="seo-prerender-hide">#landing{display:none!important}</style>
+    <noscript><style>#landing{display:flex!important}</style></noscript>`;
 
 /**
  * The shell as `url` should be served: its page's head tags and a 200, or — for a

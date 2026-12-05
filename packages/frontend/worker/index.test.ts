@@ -173,6 +173,25 @@ describe('head', () => {
     expect(graph[1].description).toBe(SITE_DESCRIPTION);
   });
 
+  test('the landing head hides the prerender for JS users but shows it without JS', async () => {
+    const { html } = await serve('/');
+    // The hide style must appear before <body> in <head>
+    const headEnd = html.indexOf('</head>');
+    const hideStyle = html.indexOf('id="seo-prerender-hide"');
+    const noscriptStyle = html.indexOf('<noscript><style>#landing');
+    expect(hideStyle).toBeGreaterThan(-1);
+    expect(noscriptStyle).toBeGreaterThan(-1);
+    expect(hideStyle).toBeLessThan(headEnd);
+    expect(noscriptStyle).toBeLessThan(headEnd);
+    // The prerender element still exists (for crawlers / no-js)
+    expect(html).toContain('<div id="landing">');
+    // Non-landing routes must NOT have the hide style
+    for (const path of ['/send', '/@john', '/pay/example']) {
+      const other = (await serve(path)).html;
+      expect(other).not.toContain('seo-prerender-hide');
+    }
+  });
+
   test('the landing says what Peable is in real words under its one h1', async () => {
     const { html } = await serve('/');
     expect(html.match(/<h1[ >]/g)).toHaveLength(1);
