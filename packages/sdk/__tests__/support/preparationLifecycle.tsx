@@ -46,6 +46,15 @@ let regionField: { value: string; onChangeText(value: string): void } | undefine
 let billingContinue: { disabled?: boolean; onPress?(): void } | undefined;
 /** Capture all TextFieldInput instances by label so we can fill name, line1, city, etc. */
 const textFieldFields: Record<string, { value: string; onChangeText(value: string): void }> = {};
+
+function clearCapturedBillingFields() {
+  regionField = undefined;
+  billingContinue = undefined;
+  Object.keys(textFieldFields).forEach((k) => {
+    delete textFieldFields[k];
+  });
+}
+
 mock.module('@oxy.so/bloom/text-field', () => ({
   TextFieldInput: (props: typeof regionField & { label?: string }) => {
     const key = props.label ?? 'unlabeled';
@@ -572,11 +581,7 @@ for (const scenario of [
 // US/CA tax cannot continue with just country and postcode; record the payer's region.
 for (const country of ['US', 'CA']) {
   // Clear previous field captures so each iteration gets fresh references.
-  regionField = undefined;
-  billingContinue = undefined;
-  Object.keys(textFieldFields).forEach((k) => {
-    delete textFieldFields[k];
-  });
+  clearCapturedBillingFields();
 
   payerSession = {
     ...publicSessionFixture,
