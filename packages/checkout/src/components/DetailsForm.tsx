@@ -79,13 +79,13 @@ export function collectsBillingAddress(session: CheckoutSessionPublic): boolean 
 }
 
 /**
- * Whether the billing address is only what tax needs: a country (and, where a
- * country's tax follows it, a state and postal code). Tax on a digital good is
- * decided by where the payer is, so no street address is asked for; a merchant
- * that requires the billing address gets the whole form.
+ * Whether the billing address is only what the merchant needs: a country.
+ * Street and city are hidden only when tax is off AND collection is not
+ * 'required' — the full form is shown whenever automatic tax is on or the
+ * merchant requires a full billing address.
  */
 export function billingAddressIsMinimal(session: CheckoutSessionPublic): boolean {
-  return session.automatic_tax.enabled && session.billing_address_collection !== 'required';
+  return !session.automatic_tax.enabled && session.billing_address_collection !== 'required';
 }
 
 /** The countries whose sales tax follows a state or province. */

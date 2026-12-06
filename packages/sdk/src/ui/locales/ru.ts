@@ -192,6 +192,9 @@ export default {
   'billing.state': 'Код штата / провинции (2 буквы)',
   'billing.title': 'Страна выставления счёта',
   'billing.hint': 'Налог рассчитывается по стране, из которой вы платите.',
+  'billing.name': 'Name',
+  'billing.line1': 'Street address',
+  'billing.city': 'City',
   'card.hosted.title': 'Оплатить картой',
   'card.hosted.description':
     'Откроется защищённая страница Peable для оплаты картой, Apple Pay или Google Pay. Вернитесь сюда после оплаты.',

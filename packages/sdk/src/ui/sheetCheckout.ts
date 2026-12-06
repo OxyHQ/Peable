@@ -280,13 +280,36 @@ export function sessionCollection(session: CheckoutSessionPublic): SessionCollec
 /** Whether the session still needs the payer's billing location before it can be confirmed. */
 export function needsBillingLocation(session: CheckoutSessionPublic): boolean {
   if (!sessionCollection(session).billingAddress) return false;
+  const details = session.customer_details;
   const address = session.customer_details.address;
+  const fullForm =
+    session.automatic_tax.enabled || session.billing_address_collection === 'required';
+  // automatic_tax or required collection: name, line1, city, country, postal_code (US/CA) and state (US/CA).
+  if (fullForm) {
+    if (
+      !address?.country ||
+      !details.name?.trim() ||
+      !address.line1?.trim() ||
+      !address.city?.trim()
+    ) {
+      return true;
+    }
+    const isUsOrCa = address.country === 'US' || address.country === 'CA';
+    if (
+      isUsOrCa &&
+      (!address.postal_code?.trim() ||
+        !validBillingRegion(address.country, address.state ?? undefined))
+    ) {
+      return true;
+    }
+    return false;
+  }
+  // Non-tax, non-required sessions: only country + postal code (for US/CA).
   return (
     !address?.country ||
-    (session.automatic_tax.enabled &&
-      (address.country === 'US' || address.country === 'CA') &&
-      (!validBillingRegion(address.country, address.state ?? undefined) ||
-        !address.postal_code?.trim()))
+    ((address.country === 'US' || address.country === 'CA') &&
+      (!address.postal_code?.trim() ||
+        !validBillingRegion(address.country, address.state ?? undefined)))
   );
 }
 
@@ -408,23 +431,36 @@ export type SheetOutcome = 'succeeded' | 'failed' | null;
 
 /** The sheet's billing-location draft for a session that needs one. */
 export interface BillingLocation {
+  readonly name: string;
   readonly country: string;
+  readonly line1: string;
+  readonly city: string;
   readonly postcode: string;
   readonly state?: string;
 }
 
-/** The gateway's `customer_details.address` for a billing location (country upper-cased). */
+/**
+ * The gateway's `customer_details.address` from the sheet's billing draft.
+ * Line1 and city are included so Peable Tax has location evidence on the wire
+ * when automatic_tax is on. Name is sent separately as customer_details.name.
+ */
 export function billingAddressParams(location: BillingLocation): {
   country: string;
   postal_code?: string;
   state?: string;
+  line1?: string;
+  city?: string;
 } {
   const state = location.state?.trim().toUpperCase();
   const postcode = location.postcode.trim();
+  const line1 = location.line1.trim();
+  const city = location.city.trim();
   return {
     country: location.country.trim().toUpperCase(),
     ...(postcode ? { postal_code: postcode } : {}),
     ...(state ? { state } : {}),
+    ...(line1 ? { line1 } : {}),
+    ...(city ? { city } : {}),
   };
 }
 

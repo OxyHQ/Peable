@@ -185,6 +185,9 @@ export default {
   'billing.state': '州 / 省代码（2个字母）',
   'billing.title': '账单国家或地区',
   'billing.hint': '税费根据你付款所在的国家或地区计算。',
+  'billing.name': 'Name',
+  'billing.line1': 'Street address',
+  'billing.city': 'City',
   'card.hosted.title': '用银行卡付款',
   'card.hosted.description':
     '将打开 Peable 的安全页面，使用银行卡、Apple Pay 或 Google Pay 付款。付款后请返回此处。',

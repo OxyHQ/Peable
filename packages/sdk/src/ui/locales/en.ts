@@ -191,6 +191,9 @@ const en = {
   'billing.state': 'State / province code (2 letters)',
   'billing.title': 'Billing country',
   'billing.hint': 'Tax is worked out from the country you pay from.',
+  'billing.name': 'Name',
+  'billing.line1': 'Street address',
+  'billing.city': 'City',
   'card.hosted.title': 'Pay by card',
   'card.hosted.description':
     "Peable's secure page opens to take your card, Apple Pay or Google Pay. Come back here once you've paid.",

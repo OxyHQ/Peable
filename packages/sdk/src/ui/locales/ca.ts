@@ -193,6 +193,9 @@ export default {
   'billing.state': 'Codi de l’estat / província (2 lletres)',
   'billing.title': 'País de facturació',
   'billing.hint': "Els impostos es calculen segons el país des d'on pagues.",
+  'billing.name': 'Name',
+  'billing.line1': 'Street address',
+  'billing.city': 'City',
   'card.hosted.title': 'Paga amb targeta',
   'card.hosted.description':
     "S'obre la pàgina segura de Peable perquè hi introdueixis la targeta, Apple Pay o Google Pay. Torna aquí quan hagis pagat.",

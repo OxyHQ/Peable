@@ -190,6 +190,9 @@ export default {
   'billing.state': 'রাজ্য / প্রদেশ কোড (২ অক্ষর)',
   'billing.title': 'বিলিংয়ের দেশ',
   'billing.hint': 'আপনি যে দেশ থেকে পেমেন্ট করছেন তার ভিত্তিতে কর হিসাব করা হয়।',
+  'billing.name': 'Name',
+  'billing.line1': 'Street address',
+  'billing.city': 'City',
   'card.hosted.title': 'কার্ডে পেমেন্ট',
   'card.hosted.description':
     'আপনার কার্ড, Apple Pay বা Google Pay নিতে Peable-এর সুরক্ষিত পেজ খুলবে। পেমেন্ট হয়ে গেলে এখানে ফিরে আসুন।',

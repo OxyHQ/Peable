@@ -189,6 +189,9 @@ export default {
   'billing.state': 'رمز الولاية / المقاطعة (حرفان)',
   'billing.title': 'بلد الفوترة',
   'billing.hint': 'تُحسب الضريبة حسب البلد الذي تدفع منه.',
+  'billing.name': 'Name',
+  'billing.line1': 'Street address',
+  'billing.city': 'City',
   'card.hosted.title': 'الدفع بالبطاقة',
   'card.hosted.description':
     'تُفتح صفحة Peable الآمنة لإدخال بطاقتك أو استخدام Apple Pay أو Google Pay. عُد إلى هنا بعد إتمام الدفع.',

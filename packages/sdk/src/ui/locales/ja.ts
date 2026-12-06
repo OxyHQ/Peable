@@ -195,6 +195,9 @@ export default {
   'billing.state': '州・省コード（2文字）',
   'billing.title': '請求先の国',
   'billing.hint': '税金はお支払いになる国に基づいて計算されます。',
+  'billing.name': 'Name',
+  'billing.line1': 'Street address',
+  'billing.city': 'City',
   'card.hosted.title': 'カードで支払う',
   'card.hosted.description':
     'Peable の安全なページが開き、カード、Apple Pay または Google Pay でお支払いいただけます。支払いが済んだらこちらに戻ってください。',

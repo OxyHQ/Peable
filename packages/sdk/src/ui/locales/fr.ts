@@ -197,6 +197,9 @@ export default {
   'billing.state': 'Code de l’État / province (2 lettres)',
   'billing.title': 'Pays de facturation',
   'billing.hint': 'Les taxes sont calculées selon le pays depuis lequel vous payez.',
+  'billing.name': 'Name',
+  'billing.line1': 'Street address',
+  'billing.city': 'City',
   'card.hosted.title': 'Payer par carte',
   'card.hosted.description':
     'La page sécurisée de Peable s’ouvre pour saisir votre carte, Apple Pay ou Google Pay. Revenez ici une fois le paiement effectué.',
