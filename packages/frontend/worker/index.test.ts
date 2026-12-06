@@ -77,6 +77,56 @@ const UNKNOWN = [
   '/+not-found',
 ];
 
+describe('redirects', () => {
+  for (const [path, location] of [
+    ['/terms', 'https://oxy.so/transparency/legal/terms/'],
+    ['/terms/', 'https://oxy.so/transparency/legal/terms/'],
+    ['/privacy', 'https://oxy.so/transparency/legal/privacy/'],
+    ['/privacy/', 'https://oxy.so/transparency/legal/privacy/'],
+  ] as const) {
+    test(`GET ${path} is a 301 to ${location}`, async () => {
+      const response = await worker.fetch(new Request(`https://peable.to${path}`), assets(shell()));
+      expect(response.status).toBe(301);
+      expect(response.headers.get('location')).toBe(location);
+    });
+
+    test(`HEAD ${path} is a 301 to ${location}`, async () => {
+      const response = await worker.fetch(
+        new Request(`https://peable.to${path}`, { method: 'HEAD' }),
+        assets(shell()),
+      );
+      expect(response.status).toBe(301);
+      expect(response.headers.get('location')).toBe(location);
+    });
+  }
+
+  test('POST /terms is not redirected', async () => {
+    const response = await worker.fetch(
+      new Request('https://peable.to/terms', { method: 'POST' }),
+      assets(shell()),
+    );
+    expect(response.status).not.toBe(301);
+    expect(response.headers.get('location')).toBeNull();
+  });
+
+  test('POST /privacy is not redirected', async () => {
+    const response = await worker.fetch(
+      new Request('https://peable.to/privacy', { method: 'POST' }),
+      assets(shell()),
+    );
+    expect(response.status).not.toBe(301);
+    expect(response.headers.get('location')).toBeNull();
+  });
+
+  test('redirect on a different hostname is unchanged', async () => {
+    const response = await worker.fetch(
+      new Request('https://api.peable.to/terms'),
+      assets(shell()),
+    );
+    expect(response.status).not.toBe(301);
+  });
+});
+
 describe('status', () => {
   test.each(ROUTES)('%s is a page of the app', async (path) => {
     const { response, html } = await serve(path);
