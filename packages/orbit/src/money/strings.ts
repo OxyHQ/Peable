@@ -184,12 +184,12 @@ export const MONEY_EN: Readonly<Record<string, string>> = {
   'account.description':
     'Your own payments account at the provider, opened and onboarded through Peable. Everything here is what the provider last reported.',
   'account.terms.accept':
-    'By registering your account, you agree to our Services Agreement and the Stripe Connected Account Agreement.',
+    'By registering your account, you agree to the Oxy Terms (Annex B: Peable) and the Stripe Connected Account Agreement.',
   'account.terms.fee': 'Peable charges a {rate}% application fee on direct card payments.',
-  'account.terms.merchant_terms': 'Services Agreement (Peable)',
-  'account.terms.privacy_notice': 'Privacy Policy (Peable)',
+  'account.terms.merchant_terms': 'Oxy Terms (Annex B: Peable)',
+  'account.terms.privacy_notice': 'Oxy Privacy Policy',
   'account.terms.stripe_connected_account_agreement': 'Stripe Connected Account Agreement',
-  'account.terms.stripe': 'Peable terms for Stripe payments',
+  'account.terms.stripe': 'Oxy terms for Stripe payments',
   'account.terms.continue': 'Continue',
   'account.terms.unavailable': 'Open Orbit in a browser to manage your payments account.',
   'account.firstParty.title': 'Payments through Oxy',
@@ -471,12 +471,12 @@ export const MONEY_ES: Readonly<Record<string, string>> = {
   'account.description':
     'Tu propia cuenta de pagos en el proveedor, abierta y verificada a través de Peable. Todo lo que ves aquí es lo último que informó el proveedor.',
   'account.terms.accept':
-    'Al registrar tu cuenta, aceptas nuestro Acuerdo de Servicios y el Contrato de Cuenta Conectada de Stripe.',
+    'Al registrar tu cuenta, aceptas los Términos de Oxy (Anexo B: Peable) y el Contrato de Cuenta Conectada de Stripe.',
   'account.terms.fee': 'Peable cobra una comisión del {rate}% en pagos directos con tarjeta.',
-  'account.terms.merchant_terms': 'Acuerdo de Servicios (Peable)',
-  'account.terms.privacy_notice': 'Política de Privacidad (Peable)',
+  'account.terms.merchant_terms': 'Términos de Oxy (Anexo B: Peable)',
+  'account.terms.privacy_notice': 'Política de Privacidad de Oxy',
   'account.terms.stripe_connected_account_agreement': 'Contrato de Cuenta Conectada de Stripe',
-  'account.terms.stripe': 'Condiciones de Peable para pagos con Stripe',
+  'account.terms.stripe': 'Condiciones de Oxy para pagos con Stripe',
   'account.terms.continue': 'Continuar',
   'account.terms.unavailable': 'Abre Orbit en un navegador para gestionar tu cuenta de pagos.',
   'account.firstParty.title': 'Pagos a través de Oxy',

@@ -1,6 +1,6 @@
 /**
  * Reads and writes for `account_terms_acceptances` — the evidence that an
- * account holder accepted the Peable Merchant Terms, the Peable Privacy Notice
+ * account holder accepted the Oxy Terms (Annex B: Peable), the Oxy Privacy Policy
  * and Stripe's Connected Account Agreement (ADR 0015 §1).
  *
  * Insert-only. A second acceptance of the same version is the same evidence

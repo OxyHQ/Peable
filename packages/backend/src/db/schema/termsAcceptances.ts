@@ -6,8 +6,8 @@ import { merchants } from './merchants';
 import { TERMS_ACCEPTANCE_SOURCES } from './valueSets';
 
 /**
- * Evidence that an account holder accepted the Peable Merchant Terms, the
- * Peable Privacy Notice and Stripe's Connected Account Agreement before Peable
+ * Evidence that an account holder accepted the Oxy Terms (Annex B: Peable), the
+ * Oxy Privacy Policy and Stripe's Connected Account Agreement before Peable
  * opened their card account (ADR 0015 §1). One row per account and agreement
  * version, never updated or deleted: a newer version is a new row.
  *

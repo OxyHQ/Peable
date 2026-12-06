@@ -34,8 +34,8 @@ charges. The arrangement requires legal review in the launch jurisdictions.
   requirements and shows Stripe's notification banner for later requirements.
   Card charges require an active card capability and provider authorization.
   Payouts have their own readiness and may require bank details or further KYC.
-- The store form includes an unticked checkbox linking the Peable Merchant
-  Terms, Peable Privacy Notice and Stripe Connected Account Agreement. Peable
+- The store form includes an unticked checkbox linking the Oxy Terms
+  (Annex B: Peable), Oxy Privacy Policy and Stripe Connected Account Agreement. Peable
   records the explicit acceptance with its timestamp, agreement version,
   platform merchant ID, seller account ID, Stripe account ID, user agent and
   a keyed IP hash when available. Orbit records the authenticated Oxy user

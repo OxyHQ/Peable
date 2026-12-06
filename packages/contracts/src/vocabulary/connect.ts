@@ -130,7 +130,7 @@ export type TransferReversalStatus = (typeof TRANSFER_REVERSAL_STATUSES)[number]
 /**
  * The agreements a merchant or a marketplace seller accepts before Peable opens
  * a card account for them (ADR 0015 §1). One version names the whole set: the
- * Peable Merchant Terms, the Peable Privacy Notice and Stripe's Connected
+ * Oxy Terms (Annex B: Peable), the Oxy Privacy Policy and Stripe's Connected
  * Account Agreement. Bump it whenever any of the three changes; an acceptance
  * of an older version is refused, so the person is shown the current set.
  */

@@ -995,7 +995,7 @@ Put `mountMerchantTerms` from `@peable.to/sdk/connect` in the platform's store
 creation form. Read its `acceptance()` when the seller submits the form and send
 that value to the platform's server. Version `2026-12-02.1` covers the
 [Oxy Terms (Peable Annex B)](https://oxy.so/transparency/legal/terms/#section-25),
-[Oxy Privacy Policy (Peable)](https://oxy.so/transparency/legal/privacy/#section-12),
+[Oxy Privacy Policy](https://oxy.so/transparency/legal/privacy/#section-12),
 and [Stripe Connected Account Agreement](https://stripe.com/connect-account/legal/full).
 The server verifies the signed-in seller
 and calls `peable.connectedAccounts.create` with its store ID as `external_ref`,
