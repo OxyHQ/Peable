@@ -258,7 +258,13 @@ function SheetCheckout({
   const [direction, setDirection] = useState<'forward' | 'backward'>('forward');
   const [methodView, setMethodView] = useState<MethodView | null>(null);
   const [draft, setDraft] = useState<CheckoutDraft>(emptyCheckoutDraft);
-  const [billing, setBilling] = useState<BillingLocation>({ country: '', postcode: '' });
+  const [billing, setBilling] = useState<BillingLocation>({
+    country: '',
+    postcode: '',
+    name: '',
+    line1: '',
+    city: '',
+  });
   const billingPrefilled = useRef(false);
   useEffect(() => {
     if (billingPrefilled.current || !preparationState.prepared) return;
@@ -268,6 +274,9 @@ function SheetCheckout({
         country: preparationState.details.shipping.country,
         postcode: preparationState.details.shipping.postalCode,
         state: preparationState.details.shipping.state.trim().toUpperCase(),
+        name: preparationState.details.shipping.name,
+        line1: preparationState.details.shipping.line1,
+        city: preparationState.details.shipping.city,
       });
     }
   }, [preparationState.prepared, preparationState.details, preparation?.request.requiresShipping]);
@@ -619,15 +628,25 @@ function SheetCheckout({
     if (source?.type !== 'checkout_session' || !session || session.payment_intent) return;
     if (!sessionCollection(session).billingAddress) return;
     const address = billingAddressParams(location);
-    const known = session.customer_details.address;
+    const known = session.customer_details;
+    const fullForm =
+      session.automatic_tax.enabled || session.billing_address_collection === 'required';
+    // Skip when nothing changed.
     if (
-      known?.country === address.country &&
-      (known.postal_code ?? undefined) === address.postal_code &&
-      (known.state ?? undefined) === address.state
+      known.address?.country === address.country &&
+      (known.address?.postal_code ?? undefined) === address.postal_code &&
+      (known.address?.state ?? undefined) === address.state &&
+      (!fullForm ||
+        ((known.address?.line1 ?? '') === (address.line1 ?? undefined) &&
+          (known.address?.city ?? '') === (address.city ?? undefined) &&
+          known.name === location.name.trim()))
     )
       return;
     const next = await client.updateCheckoutSession(source.id, source.clientSecret, {
-      customer_details: { address },
+      customer_details: {
+        address,
+        ...(fullForm ? { name: location.name.trim() || undefined } : {}),
+      },
     });
     accept({ type: 'checkout_session', session: next });
   }
@@ -668,6 +687,9 @@ function SheetCheckout({
           country: address.country,
           postcode: address.postal_code ?? '',
           state: address.state?.toUpperCase() ?? '',
+          name: session?.customer_details.name ?? '',
+          line1: address.line1 ?? '',
+          city: address.city ?? '',
         }
       : null;
   }
@@ -687,7 +709,9 @@ function SheetCheckout({
       return;
     }
     go('card');
-    void prepareSessionCard(recordedBilling() ?? { country: '', postcode: '' });
+    void prepareSessionCard(
+      recordedBilling() ?? { country: '', postcode: '', name: '', line1: '', city: '' },
+    );
   }
 
   async function continueToCard() {
@@ -1002,14 +1026,25 @@ function SheetCheckout({
     </Button>
   );
 
+  const fullBillingForm =
+    session?.automatic_tax.enabled || session?.billing_address_collection === 'required';
   const billingRegionRequired =
-    !!session?.automatic_tax.enabled && (billing.country === 'US' || billing.country === 'CA');
+    fullBillingForm && (billing.country === 'US' || billing.country === 'CA');
   const methodContent = (() => {
     if (step !== 'method' || methodDetails) return undefined;
     if (methodView === 'billing')
       return (
         <View style={{ gap: 12 }}>
           <Text>{t('billing.hint')}</Text>
+          {fullBillingForm && (
+            <TextFieldInput
+              label={t('billing.name')}
+              value={billing.name}
+              onChangeText={(name) => setBilling((value) => ({ ...value, name }))}
+              disabled={busy}
+              autoComplete="name"
+            />
+          )}
           <CardFormCountry
             label={t('provider.card.country')}
             value={billing.country}
@@ -1018,6 +1053,23 @@ function SheetCheckout({
             disabled={busy}
             required
           />
+          {fullBillingForm && (
+            <TextFieldInput
+              label={t('billing.line1')}
+              value={billing.line1}
+              onChangeText={(line1) => setBilling((value) => ({ ...value, line1 }))}
+              disabled={busy}
+              autoComplete="address-line1"
+            />
+          )}
+          {fullBillingForm && (
+            <TextFieldInput
+              label={t('billing.city')}
+              value={billing.city}
+              onChangeText={(city) => setBilling((value) => ({ ...value, city }))}
+              disabled={busy}
+            />
+          )}
           {(billing.country === 'US' || billing.country === 'CA') && (
             <TextFieldInput
               label={t('billing.state')}
@@ -1042,6 +1094,8 @@ function SheetCheckout({
             disabled={
               busy ||
               !billing.country ||
+              (fullBillingForm &&
+                (!billing.name.trim() || !billing.line1.trim() || !billing.city.trim())) ||
               ((billingNext === 'card' || billingRegionRequired) && !billing.postcode.trim()) ||
               (billingRegionRequired && !validBillingRegion(billing.country, billing.state))
             }

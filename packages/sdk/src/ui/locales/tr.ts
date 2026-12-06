@@ -190,6 +190,9 @@ export default {
   'billing.state': 'Eyalet / il kodu (2 harf)',
   'billing.title': 'Fatura ülkesi',
   'billing.hint': 'Vergi, ödeme yaptığın ülkeye göre hesaplanır.',
+  'billing.name': 'Name',
+  'billing.line1': 'Street address',
+  'billing.city': 'City',
   'card.hosted.title': 'Kartla öde',
   'card.hosted.description':
     "Kartın, Apple Pay veya Google Pay için Peable'ın güvenli sayfası açılır. Ödemeyi yaptıktan sonra buraya dön.",

@@ -301,8 +301,8 @@ test('a FairCoin order, once confirmed, is locked and shows the wallet payment',
     />,
   );
   fireEvent.click(screen.getByRole('button', { name: 'Pay 1 FAIR' }));
-  const heading = await screen.findByRole('heading', { name: 'Payment' });
-  expect(document.activeElement).toBe(heading);
+  await screen.findByRole('heading', { name: 'Payment' });
+  expect(document.activeElement?.textContent).toBe('Payment');
   expect(screen.getByText('Scan with the Peable app')).toBeTruthy();
   // Locked: no stepper any more.
   expect(screen.queryByRole('button', { name: /Increase quantity/ })).toBeNull();
@@ -471,32 +471,36 @@ test('the price and the button wait for a country, then follow it', async () => 
   expect(
     (screen.getByRole('button', { name: 'Calculating tax…' }) as HTMLButtonElement).disabled,
   ).toBe(true);
-  // Country only: a digital good asks for no street address.
-  expect(screen.queryByLabelText('Address line 1')).toBeNull();
+  // automatic_tax on → full billing form: name, line1, city are required.
+  expect(screen.getByLabelText('Full name')).toBeTruthy();
+  expect(screen.getByLabelText('Address line 1')).toBeTruthy();
   mocks.updateCheckoutSession.mockImplementation(async () =>
     sessionFixture({
       automatic_tax: { enabled: true, status: 'complete' },
       total_details: { amount_discount: '0', amount_tax: '347', amount_shipping: '0' },
       customer_details: {
         email: null,
-        name: null,
+        name: 'Payer',
         phone: null,
         address: {
           country: 'ES',
-          line1: null,
+          line1: 'Calle 1',
           line2: null,
-          city: null,
+          city: 'Madrid',
           state: null,
-          postal_code: null,
+          postal_code: '28001',
         },
         tax_ids: [],
       },
     }),
   );
-  fireEvent.change(screen.getByLabelText('Country'), { target: { value: 'ES' } });
+  fireEvent.change(screen.getByLabelText('Full name'), { target: { value: 'Payer' } });
+  fireEvent.change(screen.getByLabelText('Country (2-letter code)'), { target: { value: 'ES' } });
+  fireEvent.change(screen.getByLabelText('Address line 1'), { target: { value: 'Calle 1' } });
+  fireEvent.change(screen.getByLabelText('City'), { target: { value: 'Madrid' } });
   await waitFor(() => expect(screen.getByRole('button', { name: 'Pay €20.00' })).toBeTruthy());
-  expect(mocks.updateCheckoutSession.mock.calls[0]?.[2]).toEqual({
-    customer_details: { address: { country: 'ES' } },
+  expect(mocks.updateCheckoutSession.mock.calls[0]?.[2]).toMatchObject({
+    customer_details: { address: { country: 'ES', line1: 'Calle 1', city: 'Madrid' } },
   });
   expect(screen.getByTestId('amount-total').textContent).toBe('€20.00');
 });

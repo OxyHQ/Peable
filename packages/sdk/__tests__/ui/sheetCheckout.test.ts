@@ -174,6 +174,8 @@ describe('what a session asks for', () => {
     const taxed = session({ automatic_tax: { enabled: true, status: 'requires_location_inputs' } });
     expect(sessionCollection(taxed).billingAddress).toBe(true);
     expect(needsBillingLocation(taxed)).toBe(true);
+    // Tax needs name, line1, city, and country (postal/state only for US/CA).
+    // Just country without name/line1/city still requires the form.
     expect(
       needsBillingLocation({
         ...taxed,
@@ -187,6 +189,24 @@ describe('what a session asks for', () => {
             postal_code: null,
             country: 'ES',
           },
+        },
+      }),
+    ).toBe(true);
+    // With full address (name, line1, city, country), tax billing is done.
+    expect(
+      needsBillingLocation({
+        ...taxed,
+        customer_details: {
+          ...taxed.customer_details,
+          address: {
+            line1: 'Calle 1',
+            line2: null,
+            city: 'Madrid',
+            state: null,
+            postal_code: null,
+            country: 'ES',
+          },
+          name: 'Payer',
         },
       }),
     ).toBe(false);
@@ -393,34 +413,108 @@ test('US and Canadian tax billing retains the explicitly supplied region and req
       state: null,
       postal_code: '19802',
     };
+    // Missing name, line1, city: requires the form
     expect(
-      needsBillingLocation({ ...taxed, customer_details: { ...taxed.customer_details, address } }),
+      needsBillingLocation({
+        ...taxed,
+        customer_details: { ...taxed.customer_details, address },
+      }),
     ).toBe(true);
+    // Missing name: requires the form
     expect(
       needsBillingLocation({
         ...taxed,
         customer_details: {
           ...taxed.customer_details,
-          address: { ...address, state: country === 'US' ? 'DE' : 'ON' },
+          address,
+          name: null,
         },
       }),
-    ).toBe(false);
+    ).toBe(true);
+    // Missing line1: requires the form
     expect(
       needsBillingLocation({
         ...taxed,
         customer_details: {
           ...taxed.customer_details,
-          address: { ...address, state: country === 'US' ? 'DE' : 'ON', postal_code: '' },
+          address: { ...address, line1: null },
+          name: 'Payer',
+        },
+      }),
+    ).toBe(true);
+    // Missing city: requires the form
+    expect(
+      needsBillingLocation({
+        ...taxed,
+        customer_details: {
+          ...taxed.customer_details,
+          address: { ...address, line1: 'Calle 1', city: null },
+          name: 'Payer',
+        },
+      }),
+    ).toBe(true);
+    // Full address, invalid US region (XX not valid): requires form
+    expect(
+      needsBillingLocation({
+        ...taxed,
+        customer_details: {
+          ...taxed.customer_details,
+          address: { ...address, state: 'XX', line1: 'Calle 1', city: 'Madrid' },
+          name: 'Payer',
+        },
+      }),
+    ).toBe(true);
+    // Valid US state, all fields present: does not require
+    const fullAddr = {
+      ...address,
+      state: country === 'US' ? 'IL' : 'ON',
+      line1: 'Calle 1',
+      city: 'Madrid',
+    };
+    const result = needsBillingLocation({
+      ...taxed,
+      customer_details: {
+        ...taxed.customer_details,
+        address: fullAddr,
+        name: 'Payer',
+      },
+    });
+    expect(result).toBe(false);
+    // Empty postal_code: requires form
+    expect(
+      needsBillingLocation({
+        ...taxed,
+        customer_details: {
+          ...taxed.customer_details,
+          address: {
+            ...address,
+            state: country === 'US' ? 'IL' : 'ON',
+            postal_code: '',
+            line1: 'Calle 1',
+            city: 'Madrid',
+          },
+          name: 'Payer',
         },
       }),
     ).toBe(true);
   }
-  expect(billingAddressParams({ country: ' us ', postcode: ' 19802 ', state: ' de ' })).toEqual({
+  expect(
+    billingAddressParams({
+      country: ' us ',
+      postcode: ' 19802 ',
+      state: ' de ',
+      name: '',
+      line1: '',
+      city: '',
+    }),
+  ).toEqual({
     country: 'US',
     postal_code: '19802',
     state: 'DE',
   });
-  expect(billingAddressParams({ country: 'US', postcode: '19802' })).toEqual({
+  expect(
+    billingAddressParams({ country: 'US', postcode: '19802', name: '', line1: '', city: '' }),
+  ).toEqual({
     country: 'US',
     postal_code: '19802',
   });

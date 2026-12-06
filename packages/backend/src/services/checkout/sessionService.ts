@@ -1103,6 +1103,82 @@ export async function updateSessionAsPayer(
 
 // ---- Confirm --------------------------------------------------------------------
 
+/** US / CA state / province codes recognised as valid billing regions. */
+const BILLING_REGIONS: Readonly<Record<string, ReadonlySet<string>>> = {
+  US: new Set([
+    'AL',
+    'AK',
+    'AS',
+    'AZ',
+    'AR',
+    'CA',
+    'CO',
+    'CT',
+    'DE',
+    'DC',
+    'FL',
+    'GA',
+    'GU',
+    'HI',
+    'ID',
+    'IL',
+    'IN',
+    'IA',
+    'KS',
+    'KY',
+    'LA',
+    'ME',
+    'MD',
+    'MA',
+    'MI',
+    'MN',
+    'MS',
+    'MO',
+    'MT',
+    'NE',
+    'NV',
+    'NH',
+    'NJ',
+    'NM',
+    'NY',
+    'NC',
+    'ND',
+    'OH',
+    'OK',
+    'OR',
+    'PA',
+    'PR',
+    'RI',
+    'SC',
+    'SD',
+    'TN',
+    'TX',
+    'UT',
+    'VT',
+    'VA',
+    'WA',
+    'WV',
+    'WI',
+    'WY',
+    'AE',
+    'AP',
+    'AA',
+    'FM',
+    'MH',
+    'MP',
+    'PW',
+    'VI', // Armed Forces, freely associated states, US territories
+  ]),
+  CA: new Set(['AB', 'BC', 'MB', 'NB', 'NL', 'NT', 'NS', 'NU', 'ON', 'PE', 'QC', 'SK', 'YT']),
+};
+
+/** Whether the country needs a state / province and whether it is valid. */
+function needsValidState(address: { country: string | null; state: string | null }): boolean {
+  const country = address.country?.toUpperCase();
+  if (!country || !BILLING_REGIONS[country]) return false;
+  return BILLING_REGIONS[country].has((address.state ?? '').toUpperCase());
+}
+
 /** What the order still needs before it can be paid, by the field that needs it. */
 function missingField(
   session: CheckoutSessionRow,
@@ -1116,14 +1192,61 @@ function missingField(
   }
   const addressNeeded = collection.billingAddressCollection === 'required' || session.automaticTax;
   if (addressNeeded) {
-    if (!details?.address?.country) {
+    const address = details?.address;
+    if (!address?.country) {
       return invalid(
         'parameter_missing',
         'enter your billing address',
         'customer_details[address]',
       );
     }
-    if (collection.billingAddressCollection === 'required' && !details.name) {
+    // automaticTax requires a complete billing address (name, line1, city, and
+    // for US/CA also postal_code and a valid state/province) so Peable Tax has
+    // location evidence to file with OSS.
+    if (session.automaticTax) {
+      if (!details?.name) {
+        return invalid('parameter_missing', 'enter your name', 'customer_details[name]');
+      }
+      if (!address.line1) {
+        return invalid(
+          'parameter_missing',
+          'enter your billing address',
+          'customer_details[address]',
+        );
+      }
+      if (!address.city) {
+        return invalid(
+          'parameter_missing',
+          'enter your billing address',
+          'customer_details[address]',
+        );
+      }
+      // postal_code is only required for US and CA; other countries vary.
+      const isUsOrCa =
+        address.country.toUpperCase() === 'US' || address.country.toUpperCase() === 'CA';
+      if (isUsOrCa && !address.postal_code) {
+        return invalid(
+          'parameter_missing',
+          'enter your billing address',
+          'customer_details[address]',
+        );
+      }
+      if (isUsOrCa && !address.state) {
+        return invalid(
+          'parameter_missing',
+          'enter your billing address',
+          'customer_details[address]',
+        );
+      }
+      if (isUsOrCa && !needsValidState(address)) {
+        return invalid(
+          'parameter_invalid',
+          'enter a valid state or province',
+          'customer_details[address]',
+        );
+      }
+    }
+    if (collection.billingAddressCollection === 'required' && !details?.name) {
       return invalid('parameter_missing', 'enter your name', 'customer_details[name]');
     }
   }

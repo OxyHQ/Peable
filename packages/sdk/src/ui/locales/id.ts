@@ -194,6 +194,9 @@ export default {
   'billing.state': 'Kode negara bagian / provinsi (2 huruf)',
   'billing.title': 'Negara penagihan',
   'billing.hint': 'Pajak dihitung berdasarkan negara tempat kamu membayar.',
+  'billing.name': 'Name',
+  'billing.line1': 'Street address',
+  'billing.city': 'City',
   'card.hosted.title': 'Bayar dengan kartu',
   'card.hosted.description':
     'Halaman aman Peable akan terbuka untuk menerima kartu, Apple Pay, atau Google Pay. Kembali ke sini setelah kamu membayar.',

@@ -189,6 +189,9 @@ export default {
   'billing.state': 'राज्य / प्रांत कोड (2 अक्षर)',
   'billing.title': 'बिलिंग देश',
   'billing.hint': 'टैक्स उस देश के आधार पर तय होता है जहाँ से आप भुगतान करते हैं।',
+  'billing.name': 'Name',
+  'billing.line1': 'Street address',
+  'billing.city': 'City',
   'card.hosted.title': 'कार्ड से भुगतान करें',
   'card.hosted.description':
     'आपका कार्ड, Apple Pay या Google Pay लेने के लिए Peable का सुरक्षित पेज खुलेगा। भुगतान के बाद यहाँ वापस आएँ।',

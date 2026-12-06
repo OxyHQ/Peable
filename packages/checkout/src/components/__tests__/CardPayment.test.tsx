@@ -46,8 +46,8 @@ mock.module('../../lib/intentClient', () => ({
   getClientAction: getClientActionMock,
 }));
 
-/** What the provider's SDK was asked to do. */
-const mounted: { type: string; node: HTMLElement }[] = [];
+/** Provider element types the page asked to mount. */
+const mounted: string[] = [];
 let confirmResult: { error?: { message?: string } } = {};
 const confirmMock = mock(async () => confirmResult);
 const destroyMock = mock(() => undefined);
@@ -73,8 +73,8 @@ mock.module('../../lib/providerJs', () => ({
         return {
           create: (type: string) => {
             const element = {
-              mount: (node: HTMLElement) => {
-                mounted.push({ type, node });
+              mount: (_node: HTMLElement) => {
+                mounted.push(type);
               },
               on: (event: string, callback: (event?: Record<string, unknown>) => void) => {
                 elementHandlers.set(`${type}:${event}`, callback);
@@ -142,7 +142,7 @@ test('fetches the credential from the resume operation and mounts the provider f
   render(<CardPayment intent={intent} />);
 
   await waitFor(() => {
-    expect(mounted.map((entry) => entry.type)).toEqual(['expressCheckout', 'payment']);
+    expect(mounted).toEqual(['expressCheckout', 'payment']);
   });
 
   // The credential comes from `POST …/client_action`, authorized by the

@@ -607,20 +607,172 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('the payer', () => {
     const taxed = await payer(session, 'POST', '', {
       customer_details: {
         email: 'p@example.com',
-        address: { country: 'ES', postal_code: '28001' },
+        name: 'Payer',
+        address: {
+          country: 'ES',
+          line1: 'Calle Mayor 1',
+          city: 'Madrid',
+          postal_code: '28001',
+        },
       },
     });
     expect(taxed.body.automatic_tax.status).toBe('complete');
     expect(taxed.body.total_details.amount_tax).toBe('210');
     expect(taxed.body.amount_total).toBe('1210');
     const failed = await payer(session, 'POST', '', {
-      customer_details: { address: { country: 'XX' } },
+      customer_details: {
+        name: 'Other',
+        address: {
+          country: 'XX',
+          line1: 'Somewhere',
+          city: 'Nowhere',
+          postal_code: '00000',
+        },
+      },
     });
     expect(failed.body.automatic_tax.status).toBe('failed');
     expect(failed.body.amount_total).toBe('1000');
     const refused = await payer(session, 'POST', '/confirm', {});
     expect(refused.status).toBe(400);
     expect(refused.body.error.code).toBe('tax_calculation_failed');
+  });
+
+  test('automatic_tax with collection auto requires a full billing address', async () => {
+    const price = await seedPrice(merchant, { currency: 'FAIR', unitAmount: '1000' });
+    const { body: session } = await createSession({
+      line_items: [{ price: price.publicId, quantity: 1 }],
+      automatic_tax: { enabled: true },
+      // Explicit 'auto' collection — not 'required'
+      billing_address_collection: 'auto',
+    });
+    // Email still required first — confirm with no details.
+    expect((await payer(session, 'POST', '/confirm', {})).body.error.param).toBe(
+      'customer_details[email]',
+    );
+    // Name required when automatic_tax is on: update first, then confirm.
+    await payer(session, 'POST', '', {
+      customer_details: {
+        email: 'p@example.com',
+        address: {
+          country: 'ES',
+          line1: 'Calle Mayor 1',
+          city: 'Madrid',
+          postal_code: '28001',
+        },
+      },
+    });
+    expect((await payer(session, 'POST', '/confirm', {})).body.error.param).toBe(
+      'customer_details[name]',
+    );
+    // line1 required: already have email+name, add full address, confirm.
+    await payer(session, 'POST', '', {
+      customer_details: {
+        email: 'p2@example.com',
+        name: 'Payer',
+        address: { country: 'ES', city: 'Madrid', postal_code: '28001' },
+      },
+    });
+    expect((await payer(session, 'POST', '/confirm', {})).body.error.param).toBe(
+      'customer_details[address]',
+    );
+    // city required.
+    await payer(session, 'POST', '', {
+      customer_details: {
+        email: 'p3@example.com',
+        name: 'Payer',
+        address: { country: 'ES', line1: 'Calle 1', postal_code: '28001' },
+      },
+    });
+    expect((await payer(session, 'POST', '/confirm', {})).body.error.param).toBe(
+      'customer_details[address]',
+    );
+    // Non-US/CA: postal_code is NOT required — ES goes through without it.
+    const esNoPostal = await payer(session, 'POST', '', {
+      customer_details: {
+        email: 'es@example.com',
+        name: 'ES Payer',
+        address: { country: 'ES', line1: 'Calle 1', city: 'Madrid' },
+      },
+    });
+    expect(esNoPostal.body.automatic_tax.status).toBe('complete');
+    // Confirm with full ES address succeeds.
+    expect((await payer(session, 'POST', '/confirm', {})).status).toBe(200);
+    // US: state and postal_code required.
+    const { body: session2 } = await createSession({
+      line_items: [{ price: price.publicId, quantity: 1 }],
+      automatic_tax: { enabled: true },
+      billing_address_collection: 'auto',
+    });
+    // No state: update first, then confirm.
+    await payer(session2, 'POST', '', {
+      customer_details: {
+        email: 'us@example.com',
+        name: 'US Payer',
+        address: {
+          country: 'US',
+          line1: '123 Main St',
+          city: 'Springfield',
+          postal_code: '62701',
+        },
+      },
+    });
+    expect((await payer(session2, 'POST', '/confirm', {})).body.error.param).toBe(
+      'customer_details[address]',
+    );
+    // Invalid state rejected.
+    await payer(session2, 'POST', '', {
+      customer_details: {
+        email: 'us2@example.com',
+        name: 'US2 Payer',
+        address: {
+          country: 'US',
+          line1: '123 Main St',
+          city: 'Springfield',
+          state: 'XX',
+          postal_code: '62701',
+        },
+      },
+    });
+    expect((await payer(session2, 'POST', '/confirm', {})).body.error.param).toBe(
+      'customer_details[address]',
+    );
+    // Valid US address goes through.
+    const usOk = await payer(session2, 'POST', '', {
+      customer_details: {
+        email: 'us-ok@example.com',
+        name: 'US OK',
+        address: {
+          country: 'US',
+          line1: '123 Main St',
+          city: 'Springfield',
+          state: 'IL',
+          postal_code: '62701',
+        },
+      },
+    });
+    expect(usOk.body.automatic_tax.status).toBe('complete');
+    expect((await payer(session2, 'POST', '/confirm', {})).status).toBe(200);
+    // CA: province and postal_code required.
+    const { body: session3 } = await createSession({
+      line_items: [{ price: price.publicId, quantity: 1 }],
+      automatic_tax: { enabled: true },
+      billing_address_collection: 'auto',
+    });
+    const caOk = await payer(session3, 'POST', '', {
+      customer_details: {
+        email: 'ca@example.com',
+        name: 'CA Payer',
+        address: {
+          country: 'CA',
+          line1: '100 Yonge St',
+          city: 'Toronto',
+          state: 'ON',
+          postal_code: 'M5H 2Y2',
+        },
+      },
+    });
+    expect(caOk.body.automatic_tax.status).toBe('complete');
+    expect((await payer(session3, 'POST', '/confirm', {})).status).toBe(200);
   });
 
   test('prices the order when it loads, with the country the connection is in', async () => {
@@ -662,7 +814,16 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('the payer', () => {
       automatic_tax: { enabled: true },
     });
     await payer(session, 'POST', '', {
-      customer_details: { email: 'p@example.com', address: { country: 'ES' } },
+      customer_details: {
+        email: 'p@example.com',
+        name: 'Payer',
+        address: {
+          country: 'ES',
+          line1: 'Calle Mayor 1',
+          city: 'Madrid',
+          postal_code: '28001',
+        },
+      },
     });
     taxProviderDown = true;
     try {
