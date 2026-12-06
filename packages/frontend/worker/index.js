@@ -22,8 +22,23 @@ const IMMUTABLE = 'public, max-age=31536000, immutable';
 
 export default {
   async fetch(request, env) {
-    const response = await env.ASSETS.fetch(request);
     const url = new URL(request.url);
+    // 301 redirect for legal pages hosted on oxy.so (peable.to only, GET/HEAD).
+    if (url.hostname === 'peable.to' && (request.method === 'GET' || request.method === 'HEAD')) {
+      if (url.pathname === '/terms' || url.pathname === '/terms/') {
+        return new Response(null, {
+          status: 301,
+          headers: { Location: 'https://oxy.so/transparency/legal/terms/' },
+        });
+      }
+      if (url.pathname === '/privacy' || url.pathname === '/privacy/') {
+        return new Response(null, {
+          status: 301,
+          headers: { Location: 'https://oxy.so/transparency/legal/privacy/' },
+        });
+      }
+    }
+    const response = await env.ASSETS.fetch(request);
     const isHtml = (response.headers.get('content-type') ?? '').startsWith('text/html');
     if (!url.pathname.startsWith(HASHED_PREFIX)) {
       // `.well-known` answers stay the asset server's: verifiers read them, not people.
