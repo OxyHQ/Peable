@@ -645,12 +645,12 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('the payer', () => {
       // Explicit 'auto' collection — not 'required'
       billing_address_collection: 'auto',
     });
-    // Email still required first.
+    // Email still required first — confirm with no details.
     expect((await payer(session, 'POST', '/confirm', {})).body.error.param).toBe(
       'customer_details[email]',
     );
-    // Name required when automatic_tax is on.
-    const noName = await payer(session, 'POST', '/confirm', {
+    // Name required when automatic_tax is on: update first, then confirm.
+    await payer(session, 'POST', '', {
       customer_details: {
         email: 'p@example.com',
         address: {
@@ -661,28 +661,31 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('the payer', () => {
         },
       },
     });
-    expect(noName.status).toBe(400);
-    expect(noName.body.error.param).toBe('customer_details[name]');
-    // line1 required.
-    const noLine1 = await payer(session, 'POST', '/confirm', {
+    expect((await payer(session, 'POST', '/confirm', {})).body.error.param).toBe(
+      'customer_details[name]',
+    );
+    // line1 required: already have email+name, add full address, confirm.
+    await payer(session, 'POST', '', {
       customer_details: {
-        email: 'p@example.com',
+        email: 'p2@example.com',
         name: 'Payer',
         address: { country: 'ES', city: 'Madrid', postal_code: '28001' },
       },
     });
-    expect(noLine1.status).toBe(400);
-    expect(noLine1.body.error.param).toBe('customer_details[address]');
+    expect((await payer(session, 'POST', '/confirm', {})).body.error.param).toBe(
+      'customer_details[address]',
+    );
     // city required.
-    const noCity = await payer(session, 'POST', '/confirm', {
+    await payer(session, 'POST', '', {
       customer_details: {
-        email: 'p@example.com',
+        email: 'p3@example.com',
         name: 'Payer',
         address: { country: 'ES', line1: 'Calle 1', postal_code: '28001' },
       },
     });
-    expect(noCity.status).toBe(400);
-    expect(noCity.body.error.param).toBe('customer_details[address]');
+    expect((await payer(session, 'POST', '/confirm', {})).body.error.param).toBe(
+      'customer_details[address]',
+    );
     // Non-US/CA: postal_code is NOT required — ES goes through without it.
     const esNoPostal = await payer(session, 'POST', '', {
       customer_details: {
@@ -700,7 +703,8 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('the payer', () => {
       automatic_tax: { enabled: true },
       billing_address_collection: 'auto',
     });
-    const noState = await payer(session2, 'POST', '/confirm', {
+    // No state: update first, then confirm.
+    await payer(session2, 'POST', '', {
       customer_details: {
         email: 'us@example.com',
         name: 'US Payer',
@@ -712,10 +716,11 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('the payer', () => {
         },
       },
     });
-    expect(noState.status).toBe(400);
-    expect(noState.body.error.param).toBe('customer_details[address]');
+    expect((await payer(session2, 'POST', '/confirm', {})).body.error.param).toBe(
+      'customer_details[address]',
+    );
     // Invalid state rejected.
-    const badState = await payer(session2, 'POST', '/confirm', {
+    await payer(session2, 'POST', '', {
       customer_details: {
         email: 'us2@example.com',
         name: 'US2 Payer',
@@ -728,8 +733,9 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('the payer', () => {
         },
       },
     });
-    expect(badState.status).toBe(400);
-    expect(badState.body.error.param).toBe('customer_details[address]');
+    expect((await payer(session2, 'POST', '/confirm', {})).body.error.param).toBe(
+      'customer_details[address]',
+    );
     // Valid US address goes through.
     const usOk = await payer(session2, 'POST', '', {
       customer_details: {

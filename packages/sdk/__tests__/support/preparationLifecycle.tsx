@@ -44,9 +44,13 @@ mock.module('react-native', () => ({
 }));
 let regionField: { value: string; onChangeText(value: string): void } | undefined;
 let billingContinue: { disabled?: boolean; onPress?(): void } | undefined;
+/** Capture all TextFieldInput instances by label so we can fill name, line1, city, etc. */
+const textFieldFields: Record<string, { value: string; onChangeText(value: string): void }> = {};
 mock.module('@oxy.so/bloom/text-field', () => ({
-  TextFieldInput: (props: typeof regionField) => {
-    regionField = props;
+  TextFieldInput: (props: typeof regionField & { label?: string }) => {
+    const key = props.label ?? 'unlabeled';
+    textFieldFields[key] = props;
+    if (props.label === 'State / province code (2 letters)') regionField = props;
     return null;
   },
 }));
@@ -567,6 +571,13 @@ for (const scenario of [
 }
 // US/CA tax cannot continue with just country and postcode; record the payer's region.
 for (const country of ['US', 'CA']) {
+  // Clear previous field captures so each iteration gets fresh references.
+  regionField = undefined;
+  billingContinue = undefined;
+  Object.keys(textFieldFields).forEach((k) => {
+    delete textFieldFields[k];
+  });
+
   payerSession = {
     ...publicSessionFixture,
     id: result.source.id,
@@ -587,6 +598,12 @@ for (const country of ['US', 'CA']) {
   assert.ok(regionField);
   assert.equal(regionField.value, '');
   assert.equal(billingContinue?.disabled, true);
+  // Fill name, line1, city, then the region.
+  await act(async () => {
+    textFieldFields.Name?.onChangeText('Payer');
+    textFieldFields['Street address']?.onChangeText('123 Main St');
+    textFieldFields.City?.onChangeText('Springfield');
+  });
   for (const invalid of ['ZZ', 'California']) {
     await act(async () => {
       regionField?.onChangeText(invalid);
@@ -596,13 +613,21 @@ for (const country of ['US', 'CA']) {
   await act(async () => {
     regionField?.onChangeText(country === 'US' ? 'DE' : 'ON');
   });
+  // All fields filled (name, line1, city, country, state, postal_code) → Continue enables.
   assert.equal(billingContinue?.disabled, false);
   await act(async () => {
     billingContinue?.onPress?.();
   });
   assert.deepEqual(updates.at(-1)?.body, {
     customer_details: {
-      address: { country, postal_code: '19802', state: country === 'US' ? 'DE' : 'ON' },
+      name: 'Payer',
+      address: {
+        country,
+        postal_code: '19802',
+        state: country === 'US' ? 'DE' : 'ON',
+        line1: '123 Main St',
+        city: 'Springfield',
+      },
     },
   });
   await reset();
@@ -650,7 +675,16 @@ await act(async () => {
   billingContinue?.onPress?.();
 });
 assert.deepEqual(updates.at(-1)?.body, {
-  customer_details: { address: { country: 'US', postal_code: '19802', state: 'DE' } },
+  customer_details: {
+    name: 'Alex',
+    address: {
+      country: 'US',
+      postal_code: '19802',
+      state: 'DE',
+      line1: '10 Example Street',
+      city: 'Wilmington',
+    },
+  },
 });
 await reset();
 await act(async () => root.unmount());
