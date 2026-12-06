@@ -134,7 +134,10 @@ export function mountMerchantTerms(container: HTMLElement, labels?: MerchantTerm
   label.append(checkbox, labels?.accept ?? 'I agree to the payment terms below.');
   const agreements = document.createElement('ul');
   const links = [
-    [PEABLE_MERCHANT_TERMS_URLS.merchant_terms, labels?.merchantTerms ?? 'Oxy Terms (Annex B: Peable)'],
+    [
+      PEABLE_MERCHANT_TERMS_URLS.merchant_terms,
+      labels?.merchantTerms ?? 'Oxy Terms (Annex B: Peable)',
+    ],
     [PEABLE_MERCHANT_TERMS_URLS.privacy_notice, labels?.privacyNotice ?? 'Oxy Privacy Policy'],
     [
       PEABLE_MERCHANT_TERMS_URLS.stripe_connected_account_agreement,
