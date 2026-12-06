@@ -73,7 +73,7 @@ mock.module('../../lib/providerJs', () => ({
         return {
           create: (type: string) => {
             const element = {
-              mount: (node: HTMLElement) => {
+              mount: (_node: HTMLElement) => {
                 mounted.push(type);
               },
               on: (event: string, callback: (event?: Record<string, unknown>) => void) => {

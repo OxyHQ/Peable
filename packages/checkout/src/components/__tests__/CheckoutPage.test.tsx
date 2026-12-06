@@ -301,7 +301,7 @@ test('a FairCoin order, once confirmed, is locked and shows the wallet payment',
     />,
   );
   fireEvent.click(screen.getByRole('button', { name: 'Pay 1 FAIR' }));
-  const heading = await screen.findByRole('heading', { name: 'Payment' });
+  await screen.findByRole('heading', { name: 'Payment' });
   expect(document.activeElement?.textContent).toBe('Payment');
   expect(screen.getByText('Scan with the Peable app')).toBeTruthy();
   // Locked: no stepper any more.
