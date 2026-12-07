@@ -14,7 +14,9 @@ import type {
 import { isBaseUnitString } from '@peable.to/shared-types';
 import { PAYMENT_INTENT_MAX_EXPIRES_IN_SECONDS } from '@peable.to/contracts/vocabulary';
 import { getDb } from '../db/postgres';
+import { findMerchantById } from '../db/merchants/merchantRepository';
 import type { MerchantRow } from '../db/merchants/merchantRepository';
+
 import {
   faircoinStatusOf,
   findAccountByPublicId,
@@ -573,6 +575,33 @@ async function resolveCardMethodsOrRefuse(
 }
 
 /**
+ * First-party allowlist: only these two keys may flow from the gateway's
+ * payment intent metadata into a Stripe PaymentIntent for a verified
+ * first-party merchant.  All other merchant metadata stays dropped.
+ */
+const FIRST_PARTY_METADATA_KEYS = ['oxy_product_id', 'oxy_offer_id'] as const;
+
+/**
+ * Forward only the first-party allowlist keys from `intent.metadata` when the
+ * merchant is a verified first-party merchant.  Empty or missing values are
+ * omitted.  Non-first-party merchants get an empty object.
+ *
+ * The helper is exported so tests can cover it in isolation.
+ */
+export function filterFirstPartyMetadata(
+  intentMetadata: Record<string, string> | undefined,
+  merchantFirstParty: boolean,
+): Record<string, string> {
+  if (!merchantFirstParty) return {};
+  const out: Record<string, string> = {};
+  for (const key of FIRST_PARTY_METADATA_KEYS) {
+    const value = intentMetadata?.[key];
+    if (value !== undefined && value !== '') out[key] = value;
+  }
+  return out;
+}
+
+/**
  * Create the payment at the provider and link it to the row we already wrote.
  *
  * The idempotency key is derived from the intent's PUBLIC id and nothing else,
@@ -594,17 +623,25 @@ async function attachProviderPayment(
   } = {},
 ): Promise<ProviderClientAction | undefined> {
   const offered = await offeredMethodsFor(intent, provider, extras.paymentMethodObjectId);
+  // The merchant's own metadata is deliberately NOT forwarded: it is the
+  // merchant's, it can contain anything, and a provider's metadata is
+  // readable by everyone with dashboard access.  The adapter adds the one
+  // correlation key that has to survive — `peable_intent_id`.  The same goes
+  // for `description`, `receipt_email` and `shipping`: Orbit's, not the
+  // provider's (a provider receipt would be the provider's brand).
+  //
+  // Exception: verified first-party merchants (ADR 0049) may carry two
+  // internal-use tags through to the provider — `oxy_product_id` and
+  // `oxy_offer_id` — so Finn's revenue tracker can attribute Stripe charges
+  // to the correct Oxy product and offer.  A non-first-party merchant
+  // (third-party Connect) still receives an empty object.
+  const merchant = await findMerchantById(db, intent.merchantId);
+  const metadata = filterFirstPartyMetadata(intent.metadata, merchant?.firstParty ?? false);
   const result = await provider.createPayment({
     intentId: intent.publicId,
     amount: { amount: intent.amount, currency: intent.currency },
     idempotencyKey: `pay:${intent.publicId}`,
-    // The merchant's own metadata is deliberately NOT forwarded: it is the
-    // merchant's, it can contain anything, and a provider's metadata is
-    // readable by everyone with dashboard access. The adapter adds the one
-    // correlation key that has to survive — `peable_intent_id`. The same goes
-    // for `description`, `receipt_email` and `shipping`: Orbit's, not the
-    // provider's (a provider receipt would be the provider's brand).
-    metadata: {},
+    metadata,
     captureMethod: intent.captureMethod,
     ...(intent.setupFutureUsage !== null ? { setupFutureUsage: intent.setupFutureUsage } : {}),
     ...(intent.statementDescriptorSuffix !== null
