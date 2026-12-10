@@ -120,12 +120,12 @@ developers (events, request logs), settings (business, team); and in the shell t
 (⌘K), the shortcuts' help, the notifications bell, the terms notice banner, the FairCoin wallet setup card on Home and the
 card rail's risk section on a payment.
 
-Bloom gaps met: the DOM now draws `Table` (with `.minWidth`, `.sort`, `.emptyState`), `Breadcrumb` (with `.collapses`),
-`Picker`, `Fill` and `.link` on a `ListItem`, but Android's Compose backend draws none of `Table`, `Breadcrumb` or `Picker`
-yet, so Orbit (web and Android) keeps its stand-ins until it does: the payments as Bloom's `ListItem` rows, the trail as plain
-link buttons, the status filter as a `Menu` with a selection; and a view built
-inside a plain function's closure (a `SidebarNavItem`'s `icon`) imports `Icon` twice on the DOM (a SyntaxError that stops the
-page) unless the glyph is its own view.
+Bloom gaps met: the DOM draws `Table` (with `.minWidth`, `.sort`, `.emptyState`), `Breadcrumb` (with `.collapses`), `Picker`,
+`Fill` and `.link` on a `ListItem`, and Android's Compose backend draws `Table`, `Breadcrumb` and `Picker` too, so Orbit uses them on
+both: the payments are the original's table (its six columns, 720 wide at least, a row opening the payment), the trail is Bloom's
+collapsing breadcrumb, the status filter a `Picker`. The space scale has no 130 or 90, so the status and method columns start at
+128 and 96. A view built inside a plain function's closure (a `SidebarNavItem`'s `icon`) imports `Icon` twice on the DOM (a
+SyntaxError that stops the page) unless the glyph is its own view.
 
 DEBUG builds only: `localStorage['orbit.preview']` names a fixture server that answers Oxy's and the gateway's reads, so the
 signed-in screens can be looked at without an account; a release build has no such path.

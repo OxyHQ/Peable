@@ -1,4 +1,5 @@
-// A table of payments (`src/payments/PaymentsTable.tsx`): each row opens the payment.
+// A table of payments (`src/payments/PaymentsTable.tsx`), Stripe's dense table: the amount on the right, its currency, the status, the
+// method, what it was for and when; a row opens the payment.
 
 import OrbitApi
 import OrbitFormat
@@ -16,37 +17,48 @@ public struct PaymentsTable: View {
   @Environment(\.locale) private var locale
 
   public var body: some View {
-    if payments.isEmpty {
-      empty
-    } else {
-      // Bloom's `Table` is not drawn on the DOM yet (B0960; docs/bloom-migration.md): until it is, each payment is Bloom's list row, its
-      // amount and currency as the title, its description (or id) and creation under it, its status and fee at the end, in the table's
-      // order. The original's columns come back with `Table`.
-      VStack(alignment: .leading, spacing: .none) {
+    // The columns (`COLUMNS`), the header's and so every row's: amount 2 shares from 120 at the end, the currency 64, status 2 from 130,
+    // method 1 from 90, description 3 from 200, created 2 from 140; 720 wide at least, the frame scrolling it sideways below that. The
+    // space scale has no 130 or 90: status keeps 128 and method 96, its nearest rungs.
+    Table(
+      TableHeader(
+        TableColumn(String(localized: "payments.column.amount")).share(2).minWidth("120").align(.end),
+        TableColumn("").width("64"),
+        TableColumn(String(localized: "payments.column.status")).share(2).minWidth("128"),
+        TableColumn(String(localized: "payments.column.rail")).share(1).minWidth("96"),
+        TableColumn(String(localized: "payments.column.description")).share(3).minWidth("200"),
+        TableColumn(String(localized: "payments.column.created")).share(2).minWidth("140"),
+      ),
+      TableBody {
         for payment in payments {
           let what = describePayment(payment)
-          let amount = formatAmountValue(payment.amount, payment.currency) ?? payment.amount
-          ListItem("\(amount) \(payment.currency.uppercased())")
-            .supporting("\(what.text) · \(railLabel(payment.rail)) · \(formatShortInstant(payment.created, locale: locale.identifier))")
-            .supportingLines(1)
-            .trailing(
-              HStack(alignment: .center, spacing: .sm) {
-                if let fee = paymentApplicationFee(payment) {
-                  Text(fee).font("caption-1").foreground(.muted).monospacedDigit().hidden().when(.md) { v in v.hidden(false) }
-                }
-                PaymentStatusBadge(status: payment.status)
-              },
-            )
-            .density(.compact)
-            .onPress { push(href: "/payments/\(payment.id)") }
-            .label("\(String(localized: "payment.title")) \(payment.id)")
-            .id(payment.id)
+          TableRow(
+            TableCell(
+              Text(formatAmountValue(payment.amount, payment.currency) ?? payment.amount)
+                .font("body-2")
+                .weight(.semibold)
+                .monospacedDigit()
+                .selectable(),
+            ),
+            TableCell(Text(payment.currency.uppercased()).font("body-2").foreground(.muted)),
+            TableCell(PaymentStatusBadge(status: payment.status)),
+            TableCell(railLabel(payment.rail)),
+            TableCell(
+              what.mono
+                ? Text(what.text).font("body-2").font("mono").foreground(.muted).lines(1)
+                : Text(what.text).font("body-2").lines(1),
+            ),
+            TableCell(Text(formatShortInstant(payment.created, locale: locale.identifier)).font("body-2").foreground(.muted)),
+          )
+          .onPress { push(href: "/payments/\(payment.id)") }
+          .label("\(String(localized: "payment.title")) \(payment.id)")
+          .id(payment.id)
         }
       }
-      .border(.border, .hairline)
-      .corner(.xl)
-      .clipped()
-      .label(String(localized: "payments.title"))
-    }
+      .emptyState(empty),
+    )
+    .size(.sm)
+    .minWidth("720")
+    .label(String(localized: "payments.title"))
   }
 }

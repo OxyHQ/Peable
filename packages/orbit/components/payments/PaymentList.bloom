@@ -12,26 +12,16 @@ public struct PaymentStatusFilter: View {
   @Binding var status: String
 
   public var body: some View {
-    // Bloom's `Picker` is not drawn on the DOM yet (B0960): the filter is Bloom's menu with a selection, its trigger the choice in view.
-    Menu(
-      Button {
-        Text(status == ALL_STATUSES ? String(localized: "payments.allStatuses") : paymentStatusLabel(status)).lines(1)
-        Spacer()
-        Icon(.arrowDownS).size(.sm)
+    // The original's `Choice` (a select, `sm`, 224 wide): Bloom's `Picker`.
+    Picker($status) {
+      Option(ALL_STATUSES, String(localized: "payments.allStatuses"))
+      for value in ORBIT_PAYMENT_STATUSES {
+        Option(value, paymentStatusLabel(value))
       }
-      .style(.outline)
-      .size(.sm)
-      .frame(width: "224")
-      .label(String(localized: "payments.filter")),
-    ) {
-      Section {
-        Item(String(localized: "payments.allStatuses")).tag(ALL_STATUSES)
-        for value in ORBIT_PAYMENT_STATUSES {
-          Item(paymentStatusLabel(value)).tag(value).id(value)
-        }
-      }
-      .selection($status)
     }
+    .size(.sm)
+    .frame(width: "224")
+    .label(String(localized: "payments.filter"))
   }
 }
 
