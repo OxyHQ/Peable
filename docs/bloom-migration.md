@@ -85,17 +85,31 @@ Order: the shell and sign-in, then home, payments (list and detail), balances an
 ## The wallet (FAIRWallet and Peable's `frontend`)
 
 `packages/frontend` is FAIRWallet's history with Peable's parts on top, kept in step by `scripts/fairwallet-pick.sh`
-(upstream `FairCoinOfficial/FAIRWallet`). On Bloom the sharing becomes a dependency instead of picks:
+(upstream `FairCoinOfficial/FAIRWallet`, checked out beside Peable at `../FAIRWallet`). Today the two share 169 files of
+`app/` and `src/` (98 of them identical); Peable adds 84 (`src/wallet` 37, `src/pay` 11, its storage, services and
+components, the `pay` and `connect` routes) and drops FAIRWallet's buy screens (the product boundary). The owner decided
+that both move to Bloom and keep sharing code, as a dependency instead of picks:
 
-- **FAIRWallet** (`FairCoinOfficial/FAIRWallet`, branch `bloom`) holds the generic wallet as a Bloom package
-  (`FAIRWallet`: the accounts, balances, history, send and receive screens, the chain over the Explorer HTTP API, the
-  wallet's state) and its own app around it.
-- **Peable's wallet** (`packages/frontend` on `bloom`) is a Bloom app that depends on that package by path and adds only
-  Peable's parts (Oxy identity, payments to people, the organization wallet, the checkout hand-off).
-- `scripts/fairwallet-pick.sh` and `docs/agent-rules/frontend-is-fairwallet.md` go once Peable's wallet builds on the
-  package.
-- Keys, seeds and signing need a Bloom crypto module reviewed on its own (the Keystore on Android, WebCrypto on the web);
-  nothing of it is written before that review. It is the wallet's first blocker.
+- **FAIRWallet** (branch `bloom`) is two packages: `kit/` (**FAIRWalletKit**, a Bloom library: the wallet's model and
+  state, accounts and pockets, balances and history, contacts, send and receive, coin selection, the PIN lock, the
+  Explorer HTTP chain source, the strings) and its app at the root (`bloom.json`, `app/`) built on the kit, with what is
+  FAIRWallet's alone: buying FAIR, the map, masternodes, the SPV peers.
+- **Peable's wallet** (`packages/frontend` on `bloom`) is a Bloom app that depends on the kit by path
+  (`"FAIRWalletKit": { "path": "../../../FAIRWallet/kit" }`) and adds only Peable's parts: the Oxy identity, paying
+  people (`src/pay`), the organization wallet, the checkout hand-off (PeablePay). Nothing of buying reaches it: the buy
+  screens are FAIRWallet's app, never the kit (a kit module that names buying fails Peable's product boundary).
+- **The chain source is the kit's protocol.** Peable reads the chain only over the Explorer HTTP API (its rule), and the
+  kit's default source is that one; FAIRWallet's SPV peers implement the same protocol in its app (they need a TCP socket
+  module Bloom does not have yet).
+- A generic wallet fix lands in FAIRWallet's kit and reaches Peable by moving the path dependency's commit (CI checks
+  out FAIRWallet's `bloom` beside Peable, as it does Bloom and oxy). `scripts/fairwallet-pick.sh` and
+  `docs/agent-rules/frontend-is-fairwallet.md` go once Peable's wallet builds on the kit.
+- **Keys, seeds and signing** need a Bloom crypto module reviewed on its own (secp256k1, BIP32/39, the Keystore on
+  Android, WebCrypto on the web); nothing of it is written before that review. It is the wallet's first blocker, before
+  any screen that sends.
+
+Order: after checkout, Orbit and PeablePay. First the read-only kit (balances, history, receive, contacts) on the Explorer
+source, then FAIRWallet's app on it, then Peable's wallet, then send once the crypto module is reviewed.
 
 ## CI
 
