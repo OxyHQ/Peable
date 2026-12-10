@@ -26,6 +26,7 @@ public struct CheckoutPage: View {
     VStack(spacing: .none) {
       VStack(alignment: .leading, spacing: .lg) { content }
         .frame(width: .full, maxWidth: CHECKOUT_COLUMN)
+        .alignSelf(.center)
     }
     .align(.center)
     .padding(.md)

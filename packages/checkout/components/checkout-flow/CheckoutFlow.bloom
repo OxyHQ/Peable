@@ -278,6 +278,7 @@ public struct CheckoutSessionView: View {
             onPromotionCode: { code in await applyPromotionCode(code) },
           )
           .frame(width: .full)
+          .alignSelf(.start)
           .when(.lg) { v in v.frame(width: "1/2") }
           VStack(alignment: .leading, spacing: .sm) {
             if step == .details {
