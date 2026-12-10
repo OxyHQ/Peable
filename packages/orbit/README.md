@@ -9,7 +9,7 @@ bloom dev web --port 4362     # the page, compiled from memory, hot-reloaded
 ```
 
 - `bloom.json`: the app (id `to.peable.orbit`) and its Bloom dependencies (BloomUI, and oxy's OxyCore and OxyServices by path).
-- `app/`: the screens, at the original's URLs (`/`, `/payments`, `/payments/<id>`); `_layout.bloom` decides between the page colour
+- `app/`: every screen of the original, at its URL (`/`, `/payments/<id>`, `/tax/collection`…); `_layout.bloom` decides between the page colour
   (the session restoring), sign-in and the shell.
 - `components/shell`: BloomUI's `AppShell` and Orbit's sidebar (the registry's destinations, the organization and application switcher,
   the person's menu). `components/orbit-page`: the page template, its states (skeletons, the first run, refusals) and the top bar.
@@ -19,5 +19,5 @@ bloom dev web --port 4362     # the page, compiled from memory, hot-reloaded
   application and Test/Live choice), `state/shell-kit`.
 - `locales/`: the original's catalogs (`src/i18n.ts` and its parts), English and Spanish, key for key.
 
-The screens not ported yet, and the features each one has, are listed in `main`'s `packages/orbit/README.md` and in the plan.
+Every screen of `main`'s Expo app is ported; what is left (some permission gating, the palette on Android) is in the plan.
 `package.json` keeps only the workspace's entry in `bun.lock` until the lockfile is cleaned.
