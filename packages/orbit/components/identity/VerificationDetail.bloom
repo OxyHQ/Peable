@@ -1,0 +1,317 @@
+// One verification session (`app/(orbit)/identity/[id].tsx`): its check, status and id with its key facts, the hosted link while it waits
+// for the person, the last failed attempt, the redaction note, cancel and redact (each confirmed), and its attempts beside every attribute.
+//
+// TODO(orbit: permissions): the original disables cancel and redact for a person who may not move money (`can('money')`, with its
+// `PermissionNotice`); Orbit's scope does not read the application's `callerMembership.permissions` yet, so the gateway's 403 says so.
+
+import IdentityKit
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+import Payments
+
+/// Cancel and redact, each confirmed first (`Actions`).
+struct VerificationActions: View {
+  let scope: DashboardScope
+  let session: VerificationSession
+  let onChanged: (VerificationSession?) -> Void
+  @State private var confirming: String? = none
+  @State private var asking = false
+  @State private var acting: String? = none
+
+  func act(_ action: String) {
+    acting = action
+    Task {
+      do {
+        let updated = try await OrbitSession.shared.dashboard().actOnVerificationSession(scope, session.id, action: action)
+        toast(String(localized: "verification.done.\(action)"), type: "success")
+        onChanged(updated)
+      } catch {
+        toast(identityErrorMessage(error), type: "error")
+        // A refusal for a session that moved: show where it stands now.
+        onChanged(none)
+      }
+      acting = none
+    }
+  }
+
+  var body: some View {
+    let redacted = session.redaction != none
+    let actions = verificationActions(status: session.status, redacted: redacted)
+    let waits = redactWaitsForProcessing(status: session.status, redacted: redacted)
+    let redact = confirming == "redact"
+    if !actions.isEmpty || waits {
+      VStack(alignment: .leading, spacing: .md) {
+        HStack(alignment: .center, spacing: .sm) {
+          for action in actions {
+            Button(String(localized: "verification.action.\(action)"))
+              .style(.outline)
+              .tint(.danger)
+              .size(.sm)
+              .disabled(acting != none)
+              .onPress {
+                confirming = action
+                asking = true
+              }
+              .id(action)
+          }
+        }
+        .wrap()
+        if waits {
+          Text(String(localized: "verification.redactWaits")).font("caption-1").foreground(.muted)
+        }
+        // The confirmation (the original's destructive `AlertDialog`): Bloom's dialog, its message and action row as its content, as the
+        // DOM does not draw `.alert` and Compose does not draw a dialog's `.message` or `.buttons` yet.
+        Dialog(
+          VStack(alignment: .leading, spacing: .lg) {
+            Text(String(localized: redact ? "verification.confirmRedact.body" : "verification.confirmCancel.body")).foreground(.muted)
+            HStack(alignment: .center, spacing: .sm) {
+              Button(String(localized: "verification.confirm.keep")).style(.outline).onPress {
+                confirming = none
+                asking = false
+              }
+              Button(String(localized: redact ? "verification.confirmRedact.action" : "verification.confirmCancel.action"))
+                .style(.solid)
+                .tint(.danger)
+                .onPress {
+                  if let action = confirming { act(action) }
+                  confirming = none
+                  asking = false
+                }
+            }
+            .wrap()
+            .justify(.end)
+          },
+        )
+        .title(String(localized: redact ? "verification.confirmRedact.title" : "verification.confirmCancel.title"))
+        .presented($asking)
+      }
+    }
+  }
+}
+
+/// The checks an attempt can have, in order (`CHECKS`).
+let VERIFICATION_CHECKS: [String] = ["document", "id_number", "selfie"]
+
+func checkOf(_ report: VerificationReport, _ check: String) -> VerificationCheck? {
+  switch check {
+  case "document":
+    return report.document
+  case "id_number":
+    return report.idNumber
+  default:
+    return report.selfie
+  }
+}
+
+/// One attempt: its id and time, then each check that ran with its outcome (`ReportRow`).
+struct ReportRow: View {
+  let report: VerificationReport
+  @Environment(\.locale) private var locale
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .sm) {
+      HStack(alignment: .center, spacing: .sm) {
+        Text(String(localized: "verification.report", args: ["id": report.id])).font("body-2").weight(.semibold).font("mono").selectable()
+        Text(formatShortInstant(report.created, locale: locale.identifier)).font("body-2").foreground(.muted)
+      }
+      .wrap()
+      .justify(.between)
+      for check in VERIFICATION_CHECKS {
+        if let outcome = checkOf(report, check) {
+          HStack(alignment: .center, spacing: .md) {
+            Text(String(localized: "verification.check.\(check)")).font("body-2").weight(.medium).frame(minWidth: "128")
+            CheckStatusBadge(status: outcome.status)
+            if let error = outcome.error {
+              Text(error.reason).font("caption-1").foreground(.muted).grow().frame(minWidth: "192")
+            }
+          }
+          .wrap()
+          .id(check)
+        }
+      }
+    }
+    .padding(.vertical, .md)
+    .border(.border, .hairline, .bottom)
+    .frame(width: .full)
+  }
+}
+
+/// The session's attempts (`Reports`): never the person's data, only each check's outcome.
+struct VerificationReports: View {
+  let scope: DashboardScope
+  let id: String
+  /// Bumped after an action, so the attempts are read again with the session.
+  let generation: Int
+  @State private var reports: [VerificationReport] = []
+  @State private var loading = true
+  @State private var failure: String? = none
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      reports = try await OrbitSession.shared.dashboard().verificationReports(scope, session: id)
+    } catch {
+      failure = String(localized: "verification.reportsFailed", args: ["reason": describeError(error, fallback: String(localized: "error.generic"))])
+    }
+    loading = false
+  }
+
+  func list() -> View {
+    VStack(alignment: .leading, spacing: .sm) {
+      Text(String(localized: "verification.noPersonalData")).font("caption-1").foreground(.muted)
+      if loading {
+        PageSkeleton(kind: .table, rows: 3, label: String(localized: "verification.reports"))
+      } else if let message = failure {
+        Text(message).font("body-2").foreground(.destructive)
+      } else if reports.isEmpty {
+        Text(String(localized: "verification.reportsEmpty")).font("body-2").foreground(.muted)
+      } else {
+        VStack(alignment: .leading, spacing: .none) {
+          for report in reports {
+            ReportRow(report: report).id(report.id)
+          }
+        }
+      }
+    }
+  }
+
+  var body: some View {
+    PageSection(title: String(localized: "verification.reports"), content: list())
+      .task(id: "\(id)|\(generation)") { await load() }
+  }
+}
+
+func requiredWord(_ value: Bool?) -> String {
+  String(localized: value == true ? "verification.required" : "verification.notRequired")
+}
+
+/// Every attribute of the session, in the side panel.
+struct VerificationAttributes: View {
+  let session: VerificationSession
+
+  var body: some View {
+    let document = session.options.document
+    VStack(alignment: .leading, spacing: .none) {
+      Field(label: String(localized: "verification.field.id"), value: session.id, mono: true, stacked: true)
+      Field(label: String(localized: "verification.field.type"), value: labelFor("verificationType", session.type), stacked: true)
+      if let options = document {
+        let allowed = options.allowedTypes ?? []
+        Field(
+          label: String(localized: "verification.field.allowedTypes"),
+          value: allowed.isEmpty ? String(localized: "verification.field.allowedTypesAll") : allowed.map { labelFor("documentType", $0) }.joined(separator: ", "),
+          stacked: true,
+        )
+        Field(label: String(localized: "verification.field.liveCapture"), value: requiredWord(options.requireLiveCapture), stacked: true)
+        Field(label: String(localized: "verification.field.selfie"), value: requiredWord(options.requireMatchingSelfie), stacked: true)
+        Field(label: String(localized: "verification.field.idNumber"), value: requiredWord(options.requireIdNumber), stacked: true)
+      }
+      if let returnUrl = session.returnUrl {
+        Field(label: String(localized: "verification.field.returnUrl"), value: returnUrl, mono: true, stacked: true)
+      }
+      if let redaction = session.redaction {
+        Field(label: String(localized: "verification.field.redaction"), value: labelFor("redactionStatus", redaction.status), stacked: true)
+      }
+    }
+  }
+}
+
+/// The session's page once it is read (`SessionDetail`).
+struct VerificationSessionView: View {
+  let scope: DashboardScope
+  let session: VerificationSession
+  let generation: Int
+  let onChanged: (VerificationSession?) -> Void
+  @Environment(\.locale) private var locale
+
+  var body: some View {
+    let link = hostedLinkOf(status: session.status, redacted: session.redaction != none, url: session.url)
+    VStack(alignment: .leading, spacing: "2xl") {
+      DetailHeader(
+        headline: labelFor("verificationType", session.type),
+        status: VerificationStatusBadge(status: session.status),
+        id: session.id,
+        facts: [
+          Fact(label: String(localized: "verification.field.reference"), value: session.clientReferenceId ?? "—"),
+          Fact(label: String(localized: "list.column.created"), value: formatShortInstant(session.created, locale: locale.identifier)),
+        ],
+      )
+      if let url = link {
+        HostedLink(url: url)
+      }
+      if let error = session.lastError, session.status == "requires_input" {
+        Admonition {
+          Text(String(localized: "verification.lastError")).weight(.semibold)
+          Text(error.reason)
+          Text(String(localized: "verification.lastErrorHint"))
+        }
+        .style(.warning)
+      }
+      if session.redaction != none {
+        Admonition { Text(String(localized: "verification.redactedNote")) }.style(.info)
+      }
+      VerificationActions(scope: scope, session: session, onChanged: onChanged)
+      DetailLayout(
+        main: VerificationReports(scope: scope, id: session.id, generation: generation),
+        aside: PageSection(title: String(localized: "verification.details"), content: VerificationAttributes(session: session)),
+      )
+    }
+  }
+}
+
+/// One verification session, read by its id (`SessionLoader`).
+public struct VerificationDetail: View {
+  public let scope: DashboardScope
+  public let id: String
+  @State private var session: VerificationSession? = none
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+  @State private var generation = 0
+
+  func load() async {
+    failure = none
+    do {
+      session = try await OrbitSession.shared.dashboard().verificationSession(scope, id)
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func changed(_ updated: VerificationSession?) {
+    if let next = updated { session = next }
+    generation += 1
+    // The list, the session and its attempts are read again (`identityKeys.all`).
+    Task { await load() }
+  }
+
+  func isNotFound(_ state: ErrorState) -> Bool {
+    if case .notFound(_, _) = state { return true }
+    return false
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: .none) {
+      if loading {
+        PageSkeleton(kind: .detail, label: String(localized: "verification.title"))
+      } else if let state = failure, session == none {
+        if isNotFound(state) {
+          // A 404 for this object: it does not exist in this mode.
+          NotFoundState(title: String(localized: "verification.notFound"))
+        } else {
+          StateView(state: state, onRetry: { Task { await load() } })
+        }
+      } else if let current = session {
+        VerificationSessionView(scope: scope, session: current, generation: generation, onChanged: { updated in changed(updated) })
+      }
+    }
+    .frame(width: .full)
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(id)") {
+      loading = true
+      session = none
+      await load()
+    }
+  }
+}

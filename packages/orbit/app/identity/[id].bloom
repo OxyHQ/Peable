@@ -1,0 +1,11 @@
+import Identity
+import OrbitPage
+
+/// One verification session (`/identity/<vs_…>`).
+struct VerificationSessionScreen: View {
+  let id: String
+
+  var body: some View {
+    OrbitScreen(title: String(localized: "verification.title"), content: { scope in VerificationDetail(scope: scope, id: id) })
+  }
+}

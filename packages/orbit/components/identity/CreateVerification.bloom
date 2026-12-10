@@ -1,0 +1,190 @@
+// "Verify someone" (`src/identity/CreateVerification.tsx`): the check and its options, then one create, under one idempotency key per
+// attempt, kept while the outcome is unknown so a retry makes one session, not two. The created session (with its one-time link) goes to
+// `onCreated`.
+
+import IdentityKit
+import OrbitApi
+import OrbitPage
+import OrbitSession
+import Payments
+
+/// One create in flight or whose outcome is unknown: the body and the key it is sent under.
+struct PendingCreate: Equatable {
+  let key: String
+  let params: JSONValue
+}
+
+public struct CreateVerification: View {
+  public let scope: DashboardScope
+  public let onCreated: (VerificationSession) -> Void
+  public let onClose: () -> Void
+  @State private var check = "document"
+  @State private var allowedTypes: [String] = []
+  @State private var requireLiveCapture = false
+  @State private var requireMatchingSelfie = false
+  @State private var requireIdNumber = false
+  @State private var returnUrl = ""
+  @State private var clientReferenceId = ""
+  @State private var invalid: VerificationFormError? = none
+  @State private var failure: String? = none
+  @State private var pending: PendingCreate? = none
+  @State private var creating = false
+
+  func send(_ request: PendingCreate) {
+    creating = true
+    Task {
+      do {
+        let session = try await OrbitSession.shared.dashboard().createVerificationSession(scope, request.params, idempotencyKey: request.key)
+        pending = none
+        failure = none
+        creating = false
+        onCreated(session)
+      } catch {
+        failure = String(localized: "identity.form.failed", args: ["reason": identityErrorMessage(error)])
+        // An answer means the gateway decided; only an unknown outcome keeps the key.
+        if let refusal = orbitApiError(error), refusal.status > 0 && refusal.status < 500 { pending = none }
+        creating = false
+      }
+    }
+  }
+
+  func submit() {
+    if let request = pending {
+      send(request)
+      return
+    }
+    let form = VerificationForm(
+      type: check,
+      allowedTypes: allowedTypes,
+      requireLiveCapture: requireLiveCapture,
+      requireMatchingSelfie: requireMatchingSelfie,
+      requireIdNumber: requireIdNumber,
+      returnUrl: returnUrl,
+      clientReferenceId: clientReferenceId,
+    )
+    switch buildVerificationBody(form) {
+    case let .invalid(field):
+      invalid = field
+    case let .ok(params):
+      invalid = none
+      let request = PendingCreate(key: SecureRandom.string(length: 32), params: params)
+      pending = request
+      send(request)
+    }
+  }
+
+  func hint(_ field: VerificationFormError) -> String? {
+    invalid == field ? String(localized: "identity.form.error.\(field.rawValue)") : none
+  }
+
+  func toggleType(_ document: String, _ on: Bool) {
+    let current = allowedTypes
+    if on {
+      if !current.contains(document) { allowedTypes = current + [document] }
+    } else {
+      allowedTypes = current.filter { $0 != document }
+    }
+  }
+
+  public var body: some View {
+    let locked = pending != none || creating
+    VStack(alignment: .leading, spacing: .lg) {
+      Text(String(localized: "identity.form.title")).font("body").weight(.medium)
+      if let message = failure {
+        Admonition { Text(message) }.style(.error)
+      }
+      VStack(alignment: .leading, spacing: "6") {
+        Text(String(localized: "identity.form.type")).font("caption-1").weight(.medium).foreground(.muted)
+        Segmented($check) {
+          for value in ORBIT_VERIFICATION_TYPES {
+            Option(value, labelFor("verificationType", value))
+          }
+        }
+        .size(.sm)
+        .disabled(locked)
+        .label(String(localized: "identity.form.type"))
+      }
+      if check == "document" {
+        VStack(alignment: .leading, spacing: .sm) {
+          VStack(alignment: .leading, spacing: .xs) {
+            Text(String(localized: "identity.form.allowedTypes")).font("caption-1").weight(.medium).foreground(.muted)
+            Text(String(localized: "identity.form.allowedTypesHint")).font("caption-1").foreground(.muted)
+          }
+          for document in ORBIT_DOCUMENT_TYPES {
+            DocumentTypeToggle(document: document, on: allowedTypes.contains(document), disabled: locked, onChange: { on in toggleType(document, on) })
+              .id(document)
+          }
+          ToggleField(
+            label: String(localized: "identity.form.liveCapture"),
+            value: $requireLiveCapture,
+            hint: String(localized: "identity.form.liveCaptureHint"),
+            disabled: locked,
+          )
+          ToggleField(
+            label: String(localized: "identity.form.selfie"),
+            value: $requireMatchingSelfie,
+            hint: String(localized: "identity.form.selfieHint"),
+            disabled: locked,
+          )
+          ToggleField(
+            label: String(localized: "identity.form.idNumber"),
+            value: $requireIdNumber,
+            hint: String(localized: "identity.form.idNumberHint"),
+            disabled: locked,
+          )
+        }
+      }
+      HStack(alignment: .top, spacing: .lg) {
+        FormField(
+          label: String(localized: "identity.form.returnUrl"),
+          value: $returnUrl,
+          hint: hint(.returnUrl) ?? String(localized: "identity.form.returnUrlHint"),
+          placeholder: "https://example.com/verified",
+          invalid: hint(.returnUrl) != none,
+          disabled: locked,
+          keyboard: .url,
+        )
+        .grow()
+        .frame(minWidth: "224")
+        FormField(
+          label: String(localized: "identity.form.reference"),
+          value: $clientReferenceId,
+          hint: hint(.clientReferenceId) ?? String(localized: "identity.form.referenceHint"),
+          invalid: hint(.clientReferenceId) != none,
+          disabled: locked,
+        )
+        .grow()
+        .frame(minWidth: "224")
+      }
+      .wrap()
+      HStack(alignment: .center, spacing: .sm) {
+        Button(String(localized: "identity.form.close")).style(.outline).disabled(creating).onPress { onClose() }
+        Button(pending != none && !creating ? String(localized: "identity.form.retry") : String(localized: "identity.form.create"))
+          .style(.solid)
+          .disabled(creating)
+          .onPress { submit() }
+      }
+      .wrap()
+      .justify(.end)
+    }
+    .padding(.lg)
+    .border(.border, .hairline)
+    .corner(.lg)
+    .frame(width: .full)
+  }
+}
+
+/// One accepted document's switch: on while the form lists it.
+struct DocumentTypeToggle: View {
+  let document: String
+  let on: Bool
+  let disabled: Bool
+  let onChange: (Bool) -> Void
+  @State private var value: Bool = on
+
+  var body: some View {
+    ToggleField(label: labelFor("documentType", document), value: $value, disabled: disabled)
+      .onChange(of: value) { _, next in if next != on { onChange(next) } }
+      .onChange(of: on) { _, next in value = next }
+  }
+}

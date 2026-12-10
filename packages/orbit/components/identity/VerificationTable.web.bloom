@@ -1,0 +1,44 @@
+// Verification sessions as a table (`VerificationTable` of `src/identity/IdentityParts.tsx`): status, check, your reference, id, created;
+// a row opens the session. The web draws Bloom's `Table`; `VerificationTable.bloom` is the platforms whose backend does not draw it yet.
+
+import OrbitApi
+import OrbitFormat
+import Payments
+
+public struct VerificationTable: View {
+  public let sessions: [VerificationSession]
+  /// What the table's body shows with no rows.
+  public let empty: View
+  @Environment(\.locale) private var locale
+
+  public var body: some View {
+    Table(
+      TableHeader(
+        TableColumn(String(localized: "list.column.status")).share(2).minWidth("160"),
+        TableColumn(String(localized: "identity.column.type")).share(2).minWidth("160"),
+        TableColumn(String(localized: "identity.column.reference")).share(2).minWidth("160"),
+        TableColumn(String(localized: "verification.field.id")).share(3).minWidth("200"),
+        TableColumn(String(localized: "list.column.created")).share(2).minWidth("128"),
+      ),
+      TableBody {
+        for session in sessions {
+          TableRow(
+            TableCell(VerificationStatusBadge(status: session.status)),
+            TableCell(Text(labelFor("verificationType", session.type)).font("body-2").lines(1)),
+            TableCell(Text(session.clientReferenceId ?? "—").font("body-2").font("mono").lines(1)),
+            TableCell(Text(session.id).font("body-2").font("mono").lines(1)),
+            TableCell(Text(formatShortInstant(session.created, locale: locale.identifier)).font("body-2").foreground(.muted)),
+          )
+          .onPress { push(href: "/identity/\(session.id)") }
+          .label("\(String(localized: "verification.title")) \(session.id)")
+          .id(session.id)
+        }
+      }
+      .emptyState(empty),
+    )
+    .size(.sm)
+    // The original's least width is 800, which is not on Bloom's space scale: 768, its nearest.
+    .minWidth("768")
+    .label(String(localized: "identity.title"))
+  }
+}

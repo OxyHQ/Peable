@@ -1,0 +1,80 @@
+// Identity's shared parts (`src/identity/IdentityParts.tsx`): the statuses as badges, a failed write in words, and the person's hosted
+// verification link.
+
+import IdentityKit
+import OrbitApi
+import Payments
+
+/// A tone's name (`warning`, `info`…) as the badge's tint.
+func toneOf(_ name: String) -> Tone {
+  switch name {
+  case "warning":
+    return .warning
+  case "info":
+    return .info
+  case "success":
+    return .success
+  case "danger":
+    return .danger
+  default:
+    return .neutral
+  }
+}
+
+public func verificationStatusLabel(_ status: String) -> String { labelFor("verificationStatus", status) }
+
+public struct VerificationStatusBadge: View {
+  public let status: String
+
+  public var body: some View {
+    Badge(verificationStatusLabel(status)).style(.subtle).tint(toneOf(verificationStatusTone(status))).size(.labelSmall)
+  }
+}
+
+public struct CheckStatusBadge: View {
+  public let status: String
+
+  public var body: some View {
+    Badge(labelFor("checkStatus", status)).style(.subtle).tint(toneOf(checkStatusTone(status))).size(.labelSmall)
+  }
+}
+
+/// What a failed identity write says: Identity not enabled for this mode, a session that moved, or the gateway's own message, never a
+/// bare failure.
+public func identityErrorMessage(_ error: Error) -> String {
+  guard let refusal = identityRefusal(error) else { return describeError(error, fallback: String(localized: "error.generic")) }
+  switch refusal {
+  case .unavailable:
+    return String(localized: "identity.unavailable")
+  case .state:
+    return String(localized: "identity.state")
+  }
+}
+
+/// The person's hosted verification link: single use, 48 hours. Shown right after a create and on the detail while the session waits for
+/// the person.
+public struct HostedLink: View {
+  public let url: String
+  public var footer: View? = none
+
+  public var body: some View {
+    Admonition {
+      VStack(alignment: .leading, spacing: .sm) {
+        Text(String(localized: "identity.link.title")).font("body-2").weight(.semibold)
+        Text(String(localized: "identity.link.body"))
+        HStack(alignment: .center, spacing: .sm) {
+          Text(url).font("body-2").font("mono").selectable().grow().frame(minWidth: "192")
+          Button(String(localized: "action.copy")).style(.outline).size(.sm).onPress {
+            Task {
+              await Pasteboard.general.setString(url)
+              toast(String(localized: "identity.link.copied"), type: "success")
+            }
+          }
+          if let footer = footer { footer }
+        }
+        .wrap()
+      }
+    }
+    .style(.info)
+  }
+}

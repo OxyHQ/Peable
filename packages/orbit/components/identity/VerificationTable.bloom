@@ -1,0 +1,39 @@
+// Verification sessions (`VerificationTable` of `src/identity/IdentityParts.tsx`), for the platforms whose backend does not draw Bloom's
+// `Table` yet (Android's Compose): each session is Bloom's list row, its check as the title, its reference (or id) and creation under it,
+// its status at the end; a row opens the session. `VerificationTable.web.bloom` is the web's `Table`.
+//
+// TODO(bloom: Compose draws `Table`): then this file goes and `VerificationTable.web.bloom` becomes `VerificationTable.bloom`.
+
+import OrbitApi
+import OrbitFormat
+import Payments
+
+public struct VerificationTable: View {
+  public let sessions: [VerificationSession]
+  /// What the list shows with no rows.
+  public let empty: View
+  @Environment(\.locale) private var locale
+
+  public var body: some View {
+    if sessions.isEmpty {
+      empty
+    } else {
+      VStack(alignment: .leading, spacing: .none) {
+        for session in sessions {
+          ListItem(labelFor("verificationType", session.type))
+            .supporting("\(session.clientReferenceId ?? session.id) · \(formatShortInstant(session.created, locale: locale.identifier))")
+            .supportingLines(1)
+            .trailing(VerificationStatusBadge(status: session.status))
+            .density(.compact)
+            .onPress { push(href: "/identity/\(session.id)") }
+            .label("\(String(localized: "verification.title")) \(session.id)")
+            .id(session.id)
+        }
+      }
+      .border(.border, .hairline)
+      .corner(.xl)
+      .clipped()
+      .label(String(localized: "identity.title"))
+    }
+  }
+}
