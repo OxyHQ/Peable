@@ -1,0 +1,48 @@
+{
+  "$schema": "https://unpkg.com/@oxy.so/bloom-language-compiler/schema/bloom.schema.json",
+  // Orbit by Peable, the merchant dashboard (orbit.peable.to), as a Bloom app for the web and Android (docs/bloom-migration.md).
+  // There is no JavaScript here: `bloom build web` compiles these sources to the DOM and `bloom build android` to Compose.
+  // The folders are the app: app/ its screens (file routes, the original's `app/(orbit)` URLs), components/ lib/ state/ its
+  // modules (each folder is one: lib/orbit-api is `import OrbitApi`), each test beside its module, locales/ the strings,
+  // public/ what the web serves as it is (`_headers`). The original Expo app is on `main`, where the unported screens are
+  // ported from.
+  "name": "Orbit",
+  "app": {
+    // The Expo app's identity (`app.config.js`): `to.peable.orbit`, which Commons' and Oxy's caller allow-lists hold.
+    "id": "to.peable.orbit",
+    "version": "0.1.0",
+    "build": 1,
+    "displayName": "Orbit by Peable",
+    "description": "Orbit by Peable, the merchant dashboard: payments, balances, payouts, customers, products and the rest of a Peable merchant's account.",
+    "url": "https://orbit.peable.to",
+    "schemes": ["peable-orbit"],
+    "icon": "assets/icon.png",
+    "adaptiveIcon": {
+      "foreground": "assets/adaptive-icon-foreground.png",
+      "background": "#FFFFFF",
+    },
+    "splash": "#FFFFFF",
+    // The Oxy session (as Gemies' and Mention's): the two signature permissions the other Oxy apps' providers check, and the
+    // provider authorities this app may see on Android 11+ (`withOxySharedPermissions` of @oxy.so/services lists the same).
+    "permissions": ["so.oxy.permission.IDENTITY", "so.oxy.permission.DEVICE_SESSION"],
+    "queries": [
+      { "provider": "so.oxy.commons.identity" },
+      { "provider": "so.oxy.commons.dev.identity" },
+      { "provider": "so.oxy.commons.devicesession" },
+      { "provider": "so.oxy.commons.dev.devicesession" },
+      { "provider": "so.oxy.accounts.devicesession" },
+      { "provider": "so.oxy.accounts.dev.devicesession" },
+    ],
+    "platforms": { "android": 26, "web": true },
+  },
+  "dependencies": {
+    "Bloom": "24.5.0",
+    // BloomUI's AppShell and Sidebar: the frame every Oxy app draws.
+    "BloomUI": { "path": "../../../Bloom/ui" },
+    // The Oxy account (oxy's core package: OxyCore, OxyClient, OxyHost) from the checkout beside this one (OxyHQ/Peable and
+    // OxyHQ/oxy side by side).
+    "OxyCore": { "path": "../../../oxy/packages/core" },
+    // Oxy's sign-in dialog (oxy's services package: the OxyAccountSheet every "Sign in" opens).
+    "OxyServices": { "path": "../../../oxy/packages/services" },
+  },
+}

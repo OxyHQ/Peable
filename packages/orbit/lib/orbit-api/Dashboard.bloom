@@ -1,0 +1,94 @@
+// The gateway's dashboard routes the ported screens read (`src/api/dashboard.ts`): everything under
+// `/v1/dashboard/applications/:applicationId/*`, scoped by the application and Test or Live, as the signed-in person.
+
+/// Test or Live, as the gateway names them.
+public enum OrbitEnvironment: String, Equatable {
+  case development
+  case production
+}
+
+/// What every dashboard call is scoped by.
+public struct DashboardScope: Equatable {
+  public let applicationId: String
+  public let environment: OrbitEnvironment
+}
+
+/// The path under the application (`dashboardPath`); the client percent-encodes each segment, so an id is written as it is.
+public func dashboardPath(_ scope: DashboardScope, _ rest: String) -> String {
+  "/v1/dashboard/applications/\(scope.applicationId)\(rest)"
+}
+
+func scoped(_ scope: DashboardScope, _ query: [String: String] = [:]) -> [String: String] {
+  query.setting("environment", scope.environment.rawValue)
+}
+
+/// The application has no merchant in this environment (`resolveMerchantByApp`'s 404 `merchant_missing`).
+public func isMerchantMissing(_ error: Error) -> Bool {
+  if case .merchantMissing = errorState(error) { return true }
+  return false
+}
+
+/// The merchant has no fiat provider account in this mode (ADR 0015): 404 `account_missing`. A screen shows "open an account", never a
+/// zero balance.
+public func isAccountMissing(_ error: Error) -> Bool {
+  guard let refusal = orbitApiError(error) else { return false }
+  return refusal.status == 404 && refusal.code == "account_missing"
+}
+
+/// The dashboard API as the signed-in person.
+public struct DashboardApi {
+  public let transport: OrbitTransport
+
+  public init(transport: OrbitTransport) { self.transport = transport }
+
+  /// The application's merchant in this environment; `none` when it has none yet (this route has no other 404).
+  public func merchant(_ scope: DashboardScope) async throws -> Merchant? {
+    do {
+      return try await transport.get(dashboardPath(scope, "/merchant"), query: scoped(scope), as: Merchant.self)
+    } catch {
+      if let refusal = orbitApiError(error), refusal.status == 404 { return none }
+      throw error
+    }
+  }
+
+  /// The balance; `none` for `account_missing`: no account has no balance, never zeros.
+  public func balance(_ scope: DashboardScope) async throws -> Balance? {
+    do {
+      return try await transport.get(dashboardPath(scope, "/balance"), query: scoped(scope), as: Balance.self)
+    } catch {
+      if isAccountMissing(error) { return none }
+      throw error
+    }
+  }
+
+  /// A page of payouts, newest first; `status` narrows it.
+  public func payouts(_ scope: DashboardScope, status: String? = none, startingAfter: String? = none) async throws -> PayoutList {
+    var query: [String: String] = [:]
+    if let status = status { query = query.setting("status", status) }
+    if let after = startingAfter { query = query.setting("starting_after", after) }
+    return try await transport.get(dashboardPath(scope, "/payouts"), query: scoped(scope, query), as: PayoutList.self)
+  }
+
+  /// A page of payments, newest first; `status` narrows it.
+  public func paymentIntents(_ scope: DashboardScope, status: String? = none, limit: Int? = none, startingAfter: String? = none) async throws -> PaymentIntentList {
+    var query: [String: String] = [:]
+    if let status = status { query = query.setting("status", status) }
+    if let limit = limit { query = query.setting("limit", "\(limit)") }
+    if let after = startingAfter { query = query.setting("starting_after", after) }
+    return try await transport.get(dashboardPath(scope, "/payment_intents"), query: scoped(scope, query), as: PaymentIntentList.self)
+  }
+
+  /// One payment.
+  public func paymentIntent(_ scope: DashboardScope, _ id: String) async throws -> PaymentIntent {
+    try await transport.get(dashboardPath(scope, "/payment_intents/\(id)"), query: scoped(scope), as: PaymentIntent.self)
+  }
+
+  /// The events about one payment.
+  public func paymentEvents(_ scope: DashboardScope, _ paymentId: String) async throws -> WebhookEventList {
+    try await transport.get(
+      dashboardPath(scope, "/events"),
+      query: scoped(scope, ["payment_intent": paymentId, "limit": "100"]),
+      as: WebhookEventList.self,
+    )
+  }
+}

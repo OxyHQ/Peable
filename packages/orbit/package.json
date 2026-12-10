@@ -2,18 +2,8 @@
   "name": "@peable.to/orbit",
   "version": "0.1.0",
   "private": true,
-  "description": "Orbit by Peable \u2014 the merchant dashboard: payments, webhooks, merchant settings, tax and contributions. Expo web first, at orbit.peable.to.",
+  "description": "Orbit by Peable, the merchant dashboard (orbit.peable.to): a Bloom app now (bloom.json, app/, components/, lib/, state/). This file holds no scripts and only keeps bun.lock's workspace entry until the lockfile is cleaned.",
   "license": "SEE LICENSE IN LICENSE",
-  "main": "expo-router/entry",
-  "scripts": {
-    "dev": "expo start --web --clear --port 8082",
-    "start": "expo start --port 8082",
-    "web": "expo start --web --port 8082",
-    "build": "expo export --platform web",
-    "typecheck": "tsc --noEmit",
-    "test": "bun test src",
-    "lint": "expo lint ."
-  },
   "dependencies": {
     "@expo/app-integrity": "~58.0.2",
     "@expo/vector-icons": "^15.1.1",

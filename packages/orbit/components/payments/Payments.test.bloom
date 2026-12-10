@@ -1,0 +1,60 @@
+import OrbitApi
+import Payments
+
+func intent(
+  status: String = "succeeded",
+  rail: String = "faircoin",
+  currency: String = "EUR",
+  received: String = "1000",
+  refunded: String = "0",
+  created: Int = 1000,
+  faircoin: PaymentFaircoin? = none,
+) -> PaymentIntent {
+  PaymentIntent(
+    id: "pi", status: status, rail: rail, amount: "1000", currency: currency, amountReceived: received, amountRefunded: refunded,
+    customer: none, paymentMethod: none, latestCharge: none, review: none, lastPaymentError: none, cancellationReason: none, canceledAt: none,
+    description: none, receiptEmail: none, faircoin: faircoin, connectedAccount: none, applicationFeeAmount: none, applicationFeeRateBps: none,
+    expiresAt: 2000, created: created, updatedAt: 1500,
+  )
+}
+
+test("sums only succeeded payments inside the window, per currency, largest first") {
+  let result = volumeSince(
+    [
+      intent(received: "1500", created: 2000),
+      intent(currency: "USD", received: "700", created: 1900),
+      intent(received: "250", created: 1800),
+      intent(status: "canceled", received: "0", created: 1700),
+      intent(received: "9999", created: 500),
+    ],
+    1000,
+    false,
+  )
+  #expect(result.succeeded == 3)
+  #expect(result.volume == [CurrencyVolume(currency: "EUR", amount: "1750", count: 2), CurrencyVolume(currency: "USD", amount: "700", count: 1)])
+  // The sample reaches before the window: the figure is whole.
+  #expect(result.covered)
+}
+
+test("says when the sample does not reach back to the window start") {
+  #expect(!volumeSince([intent(created: 2000)], 1000, false).covered)
+  #expect(volumeSince([intent(created: 2000)], 1000, true).covered)
+}
+
+test("shows a fresh chain payment waiting on its payer, the chain steps ahead, and its expiry") {
+  let steps = paymentTimeline(intent(status: "requires_action", received: "0"))
+  #expect(steps.map { "\($0.key):\($0.state)" } == ["requires_action:current", "processing:upcoming", "succeeded:upcoming", "expires:upcoming"])
+  #expect(steps[0].at == 1000)
+  #expect(steps[3].at == 2000)
+}
+
+test("walks the card rail, a detour drawn only when the payment is on it") {
+  #expect(paymentTimeline(intent(rail: "card")).map { $0.key } == ["requires_payment_method", "processing", "succeeded"])
+  #expect(paymentTimeline(intent(status: "requires_action", rail: "card")).map { $0.key } == ["requires_payment_method", "requires_action", "processing", "succeeded", "expires"])
+}
+
+test("appends money back as an amount, never as a status") {
+  let steps = paymentTimeline(intent(refunded: "400"))
+  #expect(steps.last?.key == "refunded")
+  #expect(steps.last?.at == none)
+}

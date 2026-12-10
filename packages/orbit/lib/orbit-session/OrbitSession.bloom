@@ -1,0 +1,70 @@
+// Who is signed in to Orbit, and the gateway and Oxy as that person: a thin face over ONE `OxyAccount` (oxy's `OxyHost`), as Gemies'
+// and Mention's sessions are. Orbit has no account of its own: the person's Oxy identity and their membership of the organization are the
+// whole of their authority (`SignInScreen`). On Android the account runs on the device's Oxy session, on the web on this origin's
+// credential; every "Sign in" opens Oxy's account dialog, which the root draws once (`OxyAccountSheet`).
+
+import OrbitApi
+import OxyClient
+import OxyCore
+import OxyHost
+
+#if DEBUG
+/// DEBUG builds only (never a release): a fixture server that answers Oxy's and the gateway's reads, named in this origin's storage
+/// (`orbit.preview`), so the signed-in screens can be looked at with example data and no account. A release build has no such path.
+func previewServer() -> String? { RawLocalStorage.string("orbit.preview") }
+#else
+func previewServer() -> String? { none }
+#endif
+
+@Observable
+@MainActor
+public final class OrbitSession {
+  /// The app's one session, on Peable's Oxy client (the one the wallet signs in with).
+  public static let shared = OrbitSession(account: OxyAccount(clientId: OXY_CLIENT_ID))
+
+  /// The Oxy account every read and verb hands to.
+  public let account: OxyAccount
+
+  public init(account: OxyAccount) { self.account = account }
+
+  /// The boot has not said yet whether anyone is signed in (the original's `!isAuthResolved`): the page shows its colour alone.
+  public var resolving: Bool { previewServer() == none && account.phase == .resolving }
+
+  /// Someone is signed in.
+  public var signedIn: Bool {
+    if previewServer() != none { return true }
+    if case .signedIn(_) = account.phase { return true }
+    return false
+  }
+
+  /// The signed-in person's id, or none.
+  public var userId: String? {
+    if previewServer() != none { return "preview" }
+    if case let .signedIn(id) = account.phase { return id }
+    return none
+  }
+
+  /// The person, once `GET /users/me` answered.
+  public var user: OxyUser? { account.user }
+
+  /// The cold boot, once: the credential this app or the device holds, or nobody. It never signs in by itself.
+  public func start() async { await account.start() }
+
+  /// Opens Oxy's sign-in dialog, from the press.
+  public func signIn() { account.openSignIn() }
+
+  /// Signs out of the device.
+  public func signOut() async { await account.signOut() }
+
+  /// The gateway as the person: every request carries the session's bearer, and a 401 asks for a new one once.
+  public func dashboard() -> DashboardApi {
+    if let preview = previewServer() { return DashboardApi(transport: OrbitTransport(client: HTTPClient(baseURL: URL.parse(preview) ?? fatal("no URL")))) }
+    return DashboardApi(transport: OrbitTransport(client: account.client(HTTPClient(baseURL: URL.parse(GATEWAY_API_URL) ?? fatal("no URL")))))
+  }
+
+  /// Oxy's API as the person (the organizations and their applications).
+  public func oxy() -> HTTPClient {
+    if let preview = previewServer() { return HTTPClient(baseURL: URL.parse(preview) ?? fatal("no URL")) }
+    return account.client(HTTPClient(baseURL: URL.parse(account.apiURL) ?? fatal("no URL")))
+  }
+}

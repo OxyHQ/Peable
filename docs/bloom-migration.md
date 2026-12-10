@@ -72,6 +72,39 @@ OxyCore and the sign-in dialog of OxyServices.
 
 Order: the shell and sign-in, then home, payments (list and detail), balances and payouts, then the rest by use.
 
+**Status on `bloom`.** `packages/orbit` is the Bloom app (`bloom.json`, id `to.peable.orbit`); the Expo sources left in the same
+commit (they are on `main`). Ported, from the original's code:
+
+- The root: the page colour while the session restores, sign-in in place while nobody is signed in (`SignInScreen`), Oxy's
+  sign-in dialog once (`OxyAccountSheet`), Bloom's blue preset.
+- The shell: BloomUI's `AppShell` (docked from `lg`, the drawer below it) and `Sidebar` with the registry (`lib/destinations`,
+  its tests ported): the main rows, the Products and Business sections with their groups, Developers and Settings at the foot,
+  every destination an icon while folded (the fold kept); the organization and application switcher; the person's menu
+  (manage the Oxy account, Settings, sign out). The top bar: the drawer's button and the Test mode switch, the test strip.
+- The scope (`state/scope-kit`): Oxy's organizations and their active applications, the remembered choice, Test or Live, and
+  the merchant probe that gates every merchant page (the first run, refusals, a degraded page).
+- The page template and its states (`components/orbit-page`): skeletons, Set up payments, Account missing, permission, session,
+  not found, the failure banner (Bloom's `Admonition`).
+- Home (`/`), Payments (`/payments`, status filter, paging) and a payment (`/payments/<id>`: header and facts, timeline, events,
+  metadata, every attribute). Money is Orbit's own exact string arithmetic (`lib/orbit-format`); PeablePay's money module can
+  take its place once both agree on Orbit's rules (FAIR keeps two decimals, thousands grouped).
+- The catalogs: `src/i18n.ts` and its parts as `locales/en.json` and `es.json`, every key.
+
+Not ported yet (each is in `main`'s `packages/orbit`): balances, payouts, customers, products, disputes, radar, reviews, links,
+terminal, subscriptions, invoices, quotes, billing, connect, reports, tax (8 pages), contributions, account, identity, branding,
+developers (events, request logs), settings (business, team); and in the shell the object search (`/`), the command palette
+(⌘K), the shortcuts' help, the notifications bell, the terms notice banner, the FairCoin wallet setup card on Home and the
+card rail's risk section on a payment.
+
+Bloom gaps met (worked around in Orbit, to be closed in Bloom): `Table` is not drawn on the DOM (the payments are Bloom's
+`ListItem` rows until it is), nor `Breadcrumb` (a trail of plain link buttons), `Picker` (a `Menu` with a selection),
+`Fill` (an empty stack with a fill), `Breadcrumb.collapses`, `Table.minWidth` and `.link` on a `ListItem`; and a view built
+inside a plain function's closure (a `SidebarNavItem`'s `icon`) imports `Icon` twice on the DOM (a SyntaxError that stops the
+page) unless the glyph is its own view.
+
+DEBUG builds only: `localStorage['orbit.preview']` names a fixture server that answers Oxy's and the gateway's reads, so the
+signed-in screens can be looked at without an account; a release build has no such path.
+
 ## What Bloom does not have yet
 
 | Need | Where | Plan |

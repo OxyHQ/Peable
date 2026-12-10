@@ -1,0 +1,19 @@
+import OrbitApi
+
+test("reads the gateway's envelope: message, code, param and request id") {
+  let body = "{\"error\":{\"type\":\"invalid_request_error\",\"code\":\"merchant_missing\",\"message\":\"No merchant\",\"request_id\":\"req_1\"}}"
+  let error = errorFromResponse(404, body, [:])
+  #expect(error.status == 404)
+  #expect(error.type == "invalid_request_error")
+  #expect(error.code == "merchant_missing")
+  #expect(error.message == "No merchant")
+  #expect(error.requestId == "req_1")
+}
+
+test("a body that is not the envelope keeps only its status and the Request-Id header") {
+  let error = errorFromResponse(502, "<html>Bad gateway</html>", ["request-id": "req_9"])
+  #expect(error.type == "api_error")
+  #expect(error.message == "Request failed (HTTP 502)")
+  #expect(error.requestId == "req_9")
+  #expect(error.code == none)
+}

@@ -1,0 +1,16 @@
+// Orbit's configuration (`src/config.ts`): the production values the original falls back to. No URL or client id is written anywhere else.
+
+/// Peable's registered Oxy client (an ApplicationCredential's public key), the same client the wallet signs in with. Public.
+public let OXY_CLIENT_ID = "oxy_dk_857cabdaba3f79ec5c931706424f439b67f3bc7b7bc34fca"
+
+/// The Peable gateway: its `/v1/dashboard/*` routes take the signed-in person's Oxy bearer.
+public let GATEWAY_API_URL = "https://api.peable.to"
+
+/// Oxy Console, where an organization's members, roles and permissions are managed.
+public let OXY_CONSOLE_URL = "https://console.oxy.so"
+
+/// Peable's integration guide: where an empty list or the first-run state sends a developer.
+public let PEABLE_DOCS_URL = "https://github.com/OxyHQ/Peable/blob/main/docs/integrating-peable.md"
+
+/// Peable, the wallet: where an owner creates the wallet that receives the merchant's FairCoin (ADR 0021 D5).
+public let PEABLE_WALLET_URL = "https://peable.to"

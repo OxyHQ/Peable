@@ -1,0 +1,9 @@
+import OrbitPage
+import Payments
+
+/// Home (`/`): the overview of the chosen application in this mode.
+struct HomeScreen: View {
+  var body: some View {
+    OrbitScreen(title: String(localized: "home.title"), content: { scope in HomeOverview(scope: scope) })
+  }
+}

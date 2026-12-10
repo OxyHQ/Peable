@@ -1,0 +1,66 @@
+// The one way Orbit talks to the gateway (`src/api/transport.ts`): Bloom's `HTTPClient` on the gateway with the person's Oxy bearer
+// (the account's `client`, which mints and refreshes it and sends a request once more after a 401), and a refusal read in the gateway's
+// own words. A gateway error is `{error: {type, code?, param?, message, request_id}}` (ADR 0014 D1): reading it keeps the message and the
+// request id, which is what support needs to find the cause.
+
+/// A refusal from the gateway, in its own words. `status` 0 means no HTTP answer was read at all.
+public struct OrbitApiError: Error, Equatable {
+  public let status: Int
+  public let type: String
+  public let message: String
+  public var code: String? = none
+  public var param: String? = none
+  public var requestId: String? = none
+}
+
+func nonEmpty(_ value: String?) -> String? {
+  guard let value = value else { return none }
+  return value.isEmpty ? none : value
+}
+
+/// A non-2xx answer as an `OrbitApiError`, whatever shape its body has.
+public func errorFromResponse(_ status: Int, _ body: String, _ headers: [String: String]) -> OrbitApiError {
+  let headerRequestId = headers["request-id"]
+  // `json()` throws on a body that is not JSON (an HTML error page): then it is no envelope.
+  let parsed = try? HTTPResponse(status: status, headers: headers, text: body).json()
+  if let envelope = parsed?["error"], envelope.object != none {
+    return OrbitApiError(
+      status: status,
+      type: nonEmpty(envelope["type"]?.string) ?? "api_error",
+      message: nonEmpty(envelope["message"]?.string) ?? "Request failed (HTTP \(status))",
+      code: nonEmpty(envelope["code"]?.string),
+      param: nonEmpty(envelope["param"]?.string),
+      requestId: nonEmpty(envelope["request_id"]?.string) ?? headerRequestId,
+    )
+  }
+  // Every gateway answer is the ONE envelope. A body that is not one came from something in front of the gateway (a load balancer's
+  // 502 page): only its status and the Request-Id header mean anything.
+  return OrbitApiError(status: status, type: "api_error", message: "Request failed (HTTP \(status))", requestId: headerRequestId)
+}
+
+/// Whatever was thrown, as the gateway's refusal when it is one (an `HTTPError` read in the envelope's words); `none` for no answer.
+public func orbitApiError(_ error: Error) -> OrbitApiError? {
+  if let http = HTTPError.cast(error) { return errorFromResponse(http.status, http.body, http.response.headers) }
+  return none
+}
+
+/// The gateway as the signed-in person: `client` already carries the bearer.
+public struct OrbitTransport {
+  public let client: HTTPClient
+
+  public init(client: HTTPClient) { self.client = client }
+
+  /// `GET path` decoded as a `T`. A refusal throws the client's `HTTPError`, which `orbitApiError` reads in the gateway's words.
+  public func get<T>(_ path: String, query: [String: String] = [:], as codec: Codec<T>, cancellation: TaskSignal? = none) async throws -> T {
+    try await client.get(path, as: codec, query: query, cancellation: cancellation)
+  }
+}
+
+/// A user-facing sentence for any thrown value, with the request id when there is one (`describeError`).
+public func describeError(_ error: Error, fallback: String) -> String {
+  if let refusal = orbitApiError(error) {
+    if let id = refusal.requestId { return "\(refusal.message) (request \(id))" }
+    return refusal.message
+  }
+  return fallback
+}

@@ -1,0 +1,32 @@
+import OrbitApi
+import ScopeKit
+
+test("keeps a remembered choice only while it is still on offer") {
+  let apps = [OxyApplication(id: "app_1", name: "Shop", status: "active"), OxyApplication(id: "app_2", name: "Blog", status: "active")]
+  #expect(reconcileApplication("app_2", apps) == "app_2")
+  #expect(reconcileApplication("app_gone", apps) == "app_1")
+  #expect(reconcileApplication(none, []) == none)
+}
+
+test("offers only active applications") {
+  let apps = [OxyApplication(id: "a", name: "A", status: "active"), OxyApplication(id: "b", name: "B", status: "archived")]
+  #expect(activeApplications(apps).map { $0.id } == ["a"])
+}
+
+test("Test is the default and only production is Live") {
+  #expect(environmentOf(OrbitSelection()) == OrbitEnvironment.development)
+  #expect(environmentOf(OrbitSelection(organizationId: none, applicationId: none, environment: "production")) == OrbitEnvironment.production)
+  #expect(environmentOf(OrbitSelection(organizationId: none, applicationId: none, environment: "nonsense")) == OrbitEnvironment.development)
+}
+
+test("the page gate: the first run, a degraded page, a whole-page state") {
+  #expect(pageGate(false, .loading) == PageGate.page)
+  #expect(pageGate(true, .loading) == PageGate.loading)
+  #expect(pageGate(true, .missing) == PageGate.setup)
+  #expect(pageGate(true, .found) == PageGate.page)
+  #expect(pageGate(true, .failed(.merchantMissing)) == PageGate.setup)
+  let failure = ErrorState.failure(reason: "server", message: none, requestId: none)
+  #expect(pageGate(true, .failed(failure)) == PageGate.degraded(failure))
+  let session = ErrorState.session(requestId: none)
+  #expect(pageGate(true, .failed(session)) == PageGate.state(session))
+}

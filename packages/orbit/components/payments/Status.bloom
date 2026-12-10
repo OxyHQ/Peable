@@ -1,0 +1,68 @@
+// A payment's status and rail as Orbit names them (`src/payments/status.ts`), and its application fee (`applicationFee.ts`).
+
+import OrbitApi
+import OrbitFormat
+
+/// The statuses a payment list filters by, in the order of a payment's life.
+public let ORBIT_PAYMENT_STATUSES: [String] = [
+  "requires_payment_method",
+  "requires_confirmation",
+  "requires_action",
+  "processing",
+  "requires_capture",
+  "succeeded",
+  "canceled",
+]
+
+/// The words for one value of a vocabulary (`labelFor`): the catalog's, or the raw value itself when no catalog has it (a status the gateway
+/// added after this build still shows, as its identifier).
+public func labelFor(_ prefix: String, _ value: String) -> String {
+  let key = "\(prefix).\(value)"
+  let label = String(localized: key)
+  return label == key ? value : label
+}
+
+public func paymentStatusLabel(_ status: String) -> String { labelFor("paymentStatus", status) }
+
+public func cancellationReasonLabel(_ reason: String?) -> String {
+  guard let reason = reason else { return String(localized: "cancellation.none") }
+  return labelFor("cancellation", reason)
+}
+
+/// A status's tone (`PAYMENT_TONES`).
+public func paymentStatusTone(_ status: String) -> Tone {
+  switch status {
+  case "requires_action", "requires_capture":
+    return .warning
+  case "processing":
+    return .info
+  case "succeeded":
+    return .success
+  case "canceled":
+    return .danger
+  default:
+    return .neutral
+  }
+}
+
+/// A rail's name (`payments.rail.card`, `payments.rail.faircoin`).
+public func railLabel(_ rail: String) -> String { labelFor("payments.rail", rail) }
+
+/// A payment's status as a badge (`PaymentStatusBadge`).
+public struct PaymentStatusBadge: View {
+  public let status: String
+
+  public var body: some View {
+    Badge(paymentStatusLabel(status)).style(.subtle).tint(paymentStatusTone(status)).size(.labelSmall)
+  }
+}
+
+/// What the platform takes of a payment (`paymentApplicationFee`): the amount, with its rate when the gateway reports one; `none` when it
+/// reports neither.
+public func paymentApplicationFee(_ payment: PaymentIntent) -> String? {
+  guard let rate = payment.applicationFeeRateBps else {
+    guard let amount = payment.applicationFeeAmount else { return none }
+    return formatAmount(amount, payment.currency)
+  }
+  return "\(formatAmount(payment.applicationFeeAmount ?? "0", payment.currency)) (\(percentOfBps(rate))%)"
+}

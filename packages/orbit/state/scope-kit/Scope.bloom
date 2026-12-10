@@ -1,0 +1,76 @@
+// What Orbit is looking at (`src/scope/scope.ts`): one organization, one of its applications, and Test or Live. Pure: `ScopeStore` holds
+// it and keeps it on the device.
+
+import OrbitApi
+
+/// One organization the person belongs to, as Oxy lists it (`AccountNode`).
+public struct OxyAccountNode: Codable, Equatable {
+  public let accountId: String
+  public let kind: String
+  /// The person's membership: `none` for their own root account, where ownership is implicit.
+  public let callerMembership: JSONValue?
+  public let account: JSONValue?
+}
+
+public struct OxyAccountList: Codable, Equatable {
+  public var accounts: [OxyAccountNode] = []
+}
+
+/// One application an organization owns (`Application`).
+public struct OxyApplication: Codable, Equatable {
+  @CodingKey("_id") public let id: String
+  public let name: String
+  public let status: String
+}
+
+public struct OxyApplicationList: Codable, Equatable {
+  public var applications: [OxyApplication] = []
+}
+
+/// The person's choice, as it is kept (`OrbitSelection`).
+public struct OrbitSelection: Codable, Equatable {
+  public var organizationId: String? = none
+  public var applicationId: String? = none
+  public var environment: String = "development"
+}
+
+/// Test is the default: nothing a merchant clicks around in should touch live money first.
+public let DEFAULT_ENVIRONMENT: OrbitEnvironment = .development
+
+/// `production` is Live, anything else Test.
+public func environmentOf(_ selection: OrbitSelection) -> OrbitEnvironment {
+  selection.environment == "production" ? .production : DEFAULT_ENVIRONMENT
+}
+
+/// Whether the environment is Live.
+public func isLive(_ environment: OrbitEnvironment) -> Bool { environment == .production }
+
+/// The organizations the person belongs to. The ROLE is not judged here: each dashboard route asks Oxy for the caller's membership itself,
+/// and a screen shows the gateway's 403 in its own words.
+public func eligibleOrganizations(_ nodes: [OxyAccountNode]) -> [OxyAccountNode] {
+  nodes.filter { node in node.kind == "organization" && node.callerMembership != none && node.callerMembership?.object != none }
+}
+
+/// Only active applications can hold a merchant.
+public func activeApplications(_ apps: [OxyApplication]) -> [OxyApplication] {
+  apps.filter { $0.status == "active" }
+}
+
+/// `name.displayName`, else the handle, else the id: never a recomposed name.
+public func organizationLabel(_ node: OxyAccountNode) -> String {
+  if let display = node.account?["name"]?["displayName"]?.string, !display.trimmed().isEmpty { return display.trimmed() }
+  if let handle = node.account?["username"]?.string, !handle.isEmpty { return handle }
+  return node.accountId
+}
+
+/// A remembered organization while it is still on offer, else the first there is (or none).
+public func reconcileOrganization(_ remembered: String?, _ organizations: [OxyAccountNode]) -> String? {
+  if let id = remembered, organizations.contains(where: { $0.accountId == id }) { return id }
+  return organizations.first?.accountId
+}
+
+/// A remembered application while it is still on offer, else the first there is (or none).
+public func reconcileApplication(_ remembered: String?, _ applications: [OxyApplication]) -> String? {
+  if let id = remembered, applications.contains(where: { $0.id == id }) { return id }
+  return applications.first?.id
+}

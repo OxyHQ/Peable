@@ -1,0 +1,61 @@
+import OrbitFormat
+
+test("formats fiat in cents with both places") {
+  #expect(formatAmountValue("1250", "EUR") == "12.50")
+  #expect(formatAmountValue("5", "USD") == "0.05")
+  #expect(formatAmountValue("0", "USD") == "0.00")
+}
+
+test("formats a zero-decimal currency without a fraction") {
+  #expect(formatAmountValue("1500", "JPY") == "1,500")
+  #expect(formatAmountValue("0", "JPY") == "0")
+  #expect(formatAmountValue("1250", "GBP") == "12.50")
+}
+
+test("groups thousands of the whole part") {
+  #expect(formatAmountValue("123456789", "USD") == "1,234,567.89")
+}
+
+test("formats FAIR from its 8 decimals, keeping two and dropping trailing zeros") {
+  #expect(formatAmountValue("100000000", "FAIR") == "1.00")
+  #expect(formatAmountValue("12345", "FAIR") == "0.00012345")
+  #expect(formatAmountValue("150000000", "FAIR") == "1.50")
+}
+
+test("is exact past the largest safe integer") {
+  #expect(formatAmountValue("9007199254740993", "FAIR") == "90,071,992.54740993")
+}
+
+test("refuses an amount or currency the gateway never sends") {
+  #expect(formatAmountValue("12.5", "EUR") == none)
+  #expect(formatAmountValue("-1", "EUR") == none)
+  #expect(formatAmountValue("007", "EUR") == none)
+  #expect(formatAmountValue("100", "BRL") == none)
+}
+
+test("appends the currency") {
+  #expect(formatAmount("1250", "EUR") == "12.50 EUR")
+}
+
+test("adds exactly, digit by digit") {
+  #expect((try? sumBaseUnits(["9007199254740993", "1"])) == "9007199254740994")
+  #expect((try? sumBaseUnits([])) == "0")
+  #expect(addBaseUnits("999", "1") == "1000")
+}
+
+test("refuses a float") {
+  #expect((try? sumBaseUnits(["1.5"])) == none)
+}
+
+test("formats a ledger figure with its sign, whatever case the currency is in") {
+  #expect(formatSignedAmount("-1500", "eur") == "-15.00 EUR")
+  #expect(formatSignedAmount("2395", "EUR") == "23.95 EUR")
+  #expect(formatSignedAmount("0", "usd") == "0.00 USD")
+}
+
+test("writes a rate in basis points as an exact percentage") {
+  #expect(percentOfBps(150) == "1.5")
+  #expect(percentOfBps(200) == "2")
+  #expect(percentOfBps(5) == "0.05")
+  #expect(percentOfBps(290) == "2.9")
+}

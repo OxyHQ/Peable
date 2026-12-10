@@ -1,0 +1,11 @@
+import OrbitPage
+import Payments
+
+/// One payment (`/payments/<pi_…>`).
+struct PaymentScreen: View {
+  let id: String
+
+  var body: some View {
+    OrbitScreen(title: String(localized: "payment.title"), content: { scope in PaymentDetail(scope: scope, id: id) })
+  }
+}

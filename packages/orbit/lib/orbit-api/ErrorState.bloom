@@ -1,0 +1,56 @@
+// What a failed call means for the screen (`src/ui/errorState.ts`): one classification, so every screen says the same thing for the
+// same refusal.
+
+/// Why a page or a figure could not be drawn.
+public enum ErrorState: Equatable {
+  /// No merchant in this mode: the first run, "Set up payments".
+  case merchantMissing
+  /// No fiat provider account in this mode.
+  case accountMissing
+  /// A paid feature this application has not turned on (tax).
+  case featureUnavailable
+  /// A membership or permission refusal (403).
+  case permission(permission: String?, membership: Bool, requestId: String?)
+  /// The session ended (401).
+  case session(requestId: String?)
+  /// The object does not exist (in this mode).
+  case notFound(message: String, requestId: String?)
+  /// The gateway refused the request as invalid (another 4xx).
+  case invalid(message: String, requestId: String?)
+  /// The request failed: no answer, the server's fault, or a rate limit (`network`, `server`, `rate_limited`, `unknown`).
+  case failure(reason: String, message: String?, requestId: String?)
+}
+
+/// The state an error is (`errorState`).
+public func errorState(_ error: Error) -> ErrorState {
+  guard let refusal = orbitApiError(error) else {
+    // No HTTP answer at all: the network.
+    return .failure(reason: "network", message: none, requestId: none)
+  }
+  let requestId = refusal.requestId
+  let status = refusal.status
+  let code = refusal.code
+  if status == 404 && code == "merchant_missing" { return .merchantMissing }
+  if status == 404 && code == "account_missing" { return .accountMissing }
+  if status == 404 && code == "tax_not_enabled" { return .featureUnavailable }
+  if status == 403 || refusal.type == "permission_error" {
+    let membership = code == "application_membership_required" || code == "account_membership_required"
+    return .permission(permission: code == "permission_required" ? refusal.param : none, membership: membership, requestId: requestId)
+  }
+  if status == 401 { return .session(requestId: requestId) }
+  if status == 404 { return .notFound(message: refusal.message, requestId: requestId) }
+  if status == 429 { return .failure(reason: "rate_limited", message: refusal.message, requestId: requestId) }
+  if status >= 500 || status == 0 { return .failure(reason: "server", message: refusal.message, requestId: requestId) }
+  if status >= 400 { return .invalid(message: refusal.message, requestId: requestId) }
+  return .failure(reason: "unknown", message: refusal.message, requestId: requestId)
+}
+
+/// The state is a failure the page still renders under (a banner, not an explanation).
+public func isDegrading(_ state: ErrorState) -> Bool {
+  switch state {
+  case .invalid(_, _), .failure(_, _, _):
+    return true
+  default:
+    return false
+  }
+}

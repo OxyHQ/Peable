@@ -1,0 +1,207 @@
+// Orbit's sidebar (`src/shell/OrbitShell.tsx` and `useSidebarIdentities.ts`): BloomUI's `Sidebar` with Orbit's own parts. At its head the
+// organization and application switcher, then the navigation from the registry (`Destinations`) in Stripe's sections, with Developers and
+// Settings pinned to the foot over the person's own menu. Collapsible to icons (where every destination is an icon row), and the drawer's
+// form below `lg`.
+
+import Destinations
+import OrbitApi
+import OrbitSession
+import OxyClient
+import OxyHost
+import ScopeKit
+import ShellKit
+import Sidebar
+
+/// A destination's row as BloomUI's sidebar takes it.
+func sidebarItem(_ row: NavRow, secondary: Bool = false) -> SidebarNavItem {
+  let glyph = row.icon
+  return SidebarNavItem(
+    id: row.key,
+    label: String(localized: row.labelKey),
+    icon: { _, size in DestinationGlyph(glyph: glyph, size: size) },
+    href: row.href,
+    secondary: secondary,
+  )
+}
+
+/// A destination's glyph at the row's size: a view of its own, as a row's icon builder runs outside any view (Mention's `DestinationIcon`).
+struct DestinationGlyph: View {
+  let glyph: Glyph
+  let size: IconSize
+
+  var body: some View { Icon(glyph).size(size) }
+}
+
+/// The first letter of a name, for its initials avatar.
+func initialOf(_ name: String?) -> String {
+  guard let name = name?.trimmed(), !name.isEmpty else { return "?" }
+  return name.prefix(1).uppercased()
+}
+
+public struct OrbitSidebar: View {
+  public var form: SidebarForm = .responsive
+  @Environment(\.pathname) private var pathname
+  private let shell = ShellState.shared
+  /// The sections and groups the person folded (`groupOpen`); open by default.
+  @State private var closed: Set<String> = Set()
+
+  func hrefOf(_ key: String) -> String? { ORBIT_DESTINATIONS.first(where: { $0.key == key })?.href }
+
+  func go(_ key: String) {
+    // On a phone the sidebar is a drawer: choosing where to go puts it away.
+    shell.closeDrawer()
+    if let href = hrefOf(key), href != pathname { push(href: href) }
+  }
+
+  func toggle(_ key: String) {
+    if closed.contains(key) { closed.remove(key) } else { closed.insert(key) }
+  }
+
+  public var body: some View {
+    let collapsed = form == .rail || (form != .drawer && shell.sidebar.collapsed)
+    let model = navModel(collapsed: collapsed)
+    let active = activeDestination(pathname)
+    // A group holding the page in view is open, whatever was chosen before.
+    let openGroup = groupOf(active?.key)
+    Sidebar(
+      state: shell.sidebar,
+      items: model.items.map { sidebarItem($0) } + model.footer.map { sidebarItem($0, secondary: true) },
+      selected: active?.key,
+      onNavigate: { key in go(key) },
+      size: .sm,
+      footer: { folded in AccountMenu(collapsed: folded) },
+      onClose: { shell.closeDrawer() },
+      toolbar: { folded in ScopeSwitcher(collapsed: folded) },
+      content: {
+        VStack(alignment: .leading, spacing: .md) {
+          for section in model.sections {
+            let sectionKey = "section:\(section.labelKey)"
+            VStack(alignment: .leading, spacing: "2xs") {
+              Button {
+                Text(String(localized: section.labelKey)).font("caption-1").weight(.semibold).foreground(.muted)
+                Spacer()
+                Icon(closed.contains(sectionKey) ? .arrowRightS : .arrowDownS).size(.sm).foreground(.muted)
+              }
+              .style(.plain)
+              .size(.sm)
+              .frame(width: .full)
+              .onPress { toggle(sectionKey) }
+              if !closed.contains(sectionKey) {
+                for row in section.rows {
+                  if row.children.isEmpty {
+                    SidebarItem(item: sidebarItem(row), selected: row.key == active?.key, collapsed: false, size: .sm, onPress: { go(row.key) }).id(row.key)
+                  } else {
+                    let open = !closed.contains(row.key) || openGroup == row.key
+                    SidebarItem(item: sidebarItem(row), selected: false, collapsed: false, size: .sm, onPress: { toggle(row.key) }).id(row.key)
+                    if open {
+                      VStack(alignment: .leading, spacing: "2xs") {
+                        for child in row.children {
+                          SidebarItem(item: sidebarItem(child), selected: child.key == active?.key, collapsed: false, size: .sm, onPress: { go(child.key) }).id(child.key)
+                        }
+                      }
+                      .padding(.leading, .lg)
+                      .id("\(row.key)-children")
+                    }
+                  }
+                }
+              }
+            }
+            .id(sectionKey)
+          }
+        }
+        .padding(.top, .md)
+      },
+      form: form,
+    )
+    .label(String(localized: "shell.sidebar.label"))
+  }
+}
+
+/// The organization and application this dashboard works in (`useScopeTeam`): the application's name with its organization under it, and a
+/// menu of the person's organizations and the chosen one's applications.
+struct ScopeSwitcher: View {
+  let collapsed: Bool
+  private let scope = ScopeStore.shared
+
+  var body: some View {
+    let app = scope.application
+    let name = app?.name ?? (scope.organizationsLoading ? String(localized: "shell.scope.loading") : String(localized: "shell.scope.choose"))
+    Menu(
+      HStack(alignment: .center, spacing: .sm) {
+        Avatar("", { name: initialOf(app?.name) }).size(.sm)
+        if !collapsed {
+          VStack(alignment: .leading, spacing: "2xs") {
+            Text(name).font("body-2").weight(.semibold).lines(1)
+            if let organization = scope.organization {
+              Text(organizationLabel(organization)).font("caption-1").foreground(.muted).lines(1)
+            }
+          }
+          .grow()
+          .shrink(.normal)
+          Icon(.expandUpDown).size(.sm).foreground(.muted)
+        }
+      }
+      .padding(.sm)
+      .corner(.lg)
+      .frame(width: .full)
+      .label(String(localized: "shell.scope.menu")),
+    ) {
+      if !scope.organizations.isEmpty {
+        Section {
+          for node in scope.organizations {
+            Item(organizationLabel(node)).checked(node.accountId == scope.organizationId).onPress { scope.setOrganization(node.accountId) }.id(node.accountId)
+          }
+        }
+        .title(String(localized: "shell.scope.organizations"))
+      }
+      if !scope.applications.isEmpty {
+        Section {
+          for app in scope.applications {
+            Item(app.name).checked(app.id == scope.applicationId).onPress { scope.setApplication(app.id) }.id(app.id)
+          }
+        }
+        .title(String(localized: "shell.scope.applications"))
+      }
+    }
+  }
+}
+
+/// The person at the sidebar's foot (`useAccountIdentity`): their name and handle, and a menu to manage the Oxy account, open Settings or
+/// sign out.
+struct AccountMenu: View {
+  let collapsed: Bool
+  private let session = OrbitSession.shared
+  private let shell = ShellState.shared
+
+  var body: some View {
+    if let user = session.user {
+      let name = user.name?.displayName?.trimmed() ?? user.username ?? ""
+      let handle = user.email ?? user.username.map { "@\($0)" }
+      Menu(
+        HStack(alignment: .center, spacing: .sm) {
+          Avatar(avatarURL(user) ?? "", { name: name }).size(.sm)
+          if !collapsed {
+            VStack(alignment: .leading, spacing: "2xs") {
+              Text(name).font("body-2").weight(.semibold).lines(1)
+              if let handle = handle { Text(handle).font("caption-1").foreground(.muted).lines(1) }
+            }
+            .grow()
+            .shrink(.normal)
+          }
+        }
+        .padding(.sm)
+        .corner(.lg)
+        .frame(width: .full)
+        .label(String(localized: "shell.account.menu")),
+      ) {
+        Item(String(localized: "shell.account.manage")).icon(.user).onPress { session.account.showScreen("ManageAccount") }
+        Item(String(localized: "nav.settings")).icon(.settings3).onPress {
+          shell.closeDrawer()
+          push(href: "/settings")
+        }
+        Divider()
+        Item(String(localized: "shell.account.signOut")).icon(.logoutBoxR).destructive().onPress { Task { await session.signOut() } }
+      }
+    }
+  }
+}

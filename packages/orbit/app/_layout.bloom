@@ -1,0 +1,39 @@
+// Orbit's root view (`app/_layout.tsx` and `app/(orbit)/_layout.tsx` of the original), the ONE place that decides what a signed-out visitor
+// sees, so no screen decides it again:
+//   auth unresolved  nothing but the page colour (a reload on /payments must not flash sign-in before the session restores)
+//   signed out       sign-in, drawn in place (never a redirect)
+//   signed in        the shell (BloomUI's AppShell and Orbit's sidebar) around the stack of app/'s screens
+// Oxy's sign-in dialog is drawn once around the whole app; the app wears Bloom's blue in the device's scheme (`defaultColorPreset="blue"`).
+
+import OrbitSession
+import OxyAccountSheet
+import Routes
+import ScopeKit
+import Shell
+
+struct RootLayout: View {
+  private let session = OrbitSession.shared
+  private let scope = ScopeStore.shared
+
+  var body: some View {
+    OxyAccountSheet(account: session.account, appName: "Orbit") {
+      VStack(alignment: .leading, spacing: .none) {
+        if session.resolving {
+          // The page colour alone while the session restores.
+          Spacer()
+        } else if !session.signedIn {
+          SignInScreen(onSignIn: { session.signIn() })
+        } else {
+          OrbitShell(main: NavigationStack(root: Route.home) { route in RouteScreen(route: route) })
+        }
+      }
+      .frame(width: .full, minHeight: "100%")
+      .background(.background)
+    }
+    // The cold boot of the Oxy session: the credential this app or the device holds. It never signs in by itself.
+    .task { await session.start() }
+    // The person's organizations and applications, once per person.
+    .task(id: session.userId ?? "") { await scope.load() }
+    .colorPreset(.blue)
+  }
+}

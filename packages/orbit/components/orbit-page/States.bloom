@@ -1,0 +1,278 @@
+// What a page shows instead of its content (`src/ui/states.tsx`): skeletons while it loads (never a spinner), and for every failure the
+// one state that names it, so every screen says the same thing for the same refusal.
+
+import OrbitApi
+import OrbitSession
+import ScopeKit
+
+/// Test or Live, as a sentence names it.
+func modeWord(_ environment: OrbitEnvironment) -> String {
+  isLive(environment) ? String(localized: "state.mode.live") : String(localized: "state.mode.test")
+}
+
+/// The docs page for a topic (`docsUrl`).
+func docsUrl(_ anchor: String) -> String { "\(PEABLE_DOCS_URL)#\(anchor)" }
+
+/// Opens an address outside Orbit (the docs, Oxy Console) in the browser.
+public func openExternal(_ address: String) {
+  if let url = URL.parse(address) { Browser.open(url) }
+}
+
+/// A table's bones: the widths of its five columns.
+let BONE_WIDTHS: [Length] = ["18%", "14%", "10%", "30%", "16%"]
+
+/// The skeleton a page loads under: a table's bones, a detail's two columns, or the tiles (`PageSkeleton`).
+public enum SkeletonKind {
+  case table
+  case detail
+  case tiles
+}
+
+public struct PageSkeleton: View {
+  public var kind: SkeletonKind = .table
+  public var rows: Int = 6
+  public var label: String? = none
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: .lg) {
+      switch kind {
+      case .table:
+        VStack(alignment: .leading, spacing: .none) {
+          HStack(spacing: .lg) {
+            for width in BONE_WIDTHS { Skeleton("rect").frame(width: width, height: "10") }
+          }
+          .padding(.horizontal, .md)
+          .padding(.vertical, .md)
+          .border(.border, .hairline, .bottom)
+          for row in Array(0..<max(1, min(rows, 10))) {
+            HStack(spacing: .lg) {
+              for width in BONE_WIDTHS { Skeleton("rect").frame(width: width, height: "11") }
+            }
+            .padding(.horizontal, .md)
+            .padding(.vertical, "14")
+            .id("row-\(row)")
+          }
+        }
+        .border(.border, .hairline)
+        .corner(.xl)
+        .clipped()
+      case .tiles:
+        HStack(spacing: .lg) {
+          for tile in [0, 1, 2, 3] {
+            VStack(alignment: .leading, spacing: .md) {
+              Skeleton("rect").frame(width: "1/2", height: "10")
+              Skeleton("rect").frame(width: "3/4", height: "2xl")
+            }
+            .padding(.lg)
+            .border(.border, .hairline)
+            .corner(.xl)
+            .grow()
+            .frame(minWidth: "160")
+            .id("tile-\(tile)")
+          }
+        }
+        .wrap()
+      case .detail:
+        VStack(alignment: .leading, spacing: .md) {
+          Skeleton("rect").frame(width: "224", height: "28")
+          Skeleton("rect").frame(width: "320", height: "11")
+        }
+        HStack(alignment: .top, spacing: "2xl") {
+          VStack(alignment: .leading, spacing: .lg) {
+            Skeleton("rect").frame(width: .full, height: "160").corner(.xl)
+            Skeleton("rect").frame(width: .full, height: "120").corner(.xl)
+          }
+          .grow()
+          .frame(minWidth: "480")
+          VStack(alignment: .leading, spacing: .md) {
+            for row in [0, 1, 2, 3, 4] {
+              VStack(alignment: .leading, spacing: .xs) {
+                Skeleton("rect").frame(width: "40%", height: "10")
+                Skeleton("rect").frame(width: "80%", height: "11")
+              }
+              .id("field-\(row)")
+            }
+          }
+          .frame(minWidth: "280")
+        }
+        .wrap()
+      }
+    }
+    .frame(width: .full)
+    .label(label ?? String(localized: "state.loading"))
+  }
+}
+
+/// A failure the page still renders under: the sentence, the gateway's own detail and the request id, with Retry and Dismiss
+/// (`FailureBanner`).
+public struct FailureBanner: View {
+  public let state: ErrorState
+  public var sentence: String? = none
+  public var onRetry: (() -> Void)? = none
+  @State private var dismissed = false
+
+  func lead() -> String {
+    if let sentence = sentence { return sentence }
+    switch state {
+    case .invalid(_, _):
+      return String(localized: "state.failure.invalid")
+    case let .failure(reason, _, _):
+      return String(localized: "state.failure.\(reason)")
+    default:
+      return String(localized: "state.failure.unknown")
+    }
+  }
+
+  func detail() -> String? {
+    switch state {
+    case let .invalid(message, _):
+      return message == lead() ? none : message
+    case let .failure(_, message, _):
+      if let message = message, message != lead() { return message }
+      return none
+    default:
+      return none
+    }
+  }
+
+  func requestId() -> String? {
+    switch state {
+    case let .invalid(_, id):
+      return id
+    case let .failure(_, _, id):
+      return id
+    default:
+      return none
+    }
+  }
+
+  public var body: some View {
+    if !dismissed {
+      let text = detail().map { "\(lead()) \($0)" } ?? lead()
+      Admonition {
+        Text(text)
+        if let id = requestId() {
+          Text(String(localized: "state.failure.requestId", args: ["id": id]))
+        }
+        if let retry = onRetry {
+          Button(String(localized: "state.failure.retry")).style(.outline).onPress { retry() }
+        }
+        Button(String(localized: "state.failure.dismiss")).style(.plain).onPress { dismissed = true }
+      }
+      .style(isInvalid(state) ? .warning : .error)
+      .frame(width: .full)
+      .role(.alert)
+    }
+  }
+}
+
+func isInvalid(_ state: ErrorState) -> Bool {
+  if case .invalid(_, _) = state { return true }
+  return false
+}
+
+/// The first run: no merchant in this mode, "Set up payments" (`SetupPayments`).
+public struct SetupPayments: View {
+  public let environment: OrbitEnvironment
+  private let scope = ScopeStore.shared
+
+  public var body: some View {
+    let live = isLive(environment)
+    EmptyState(String(localized: "state.setup.title", args: ["mode": modeWord(environment)]))
+      .description(live ? String(localized: "state.setup.body.live") : String(localized: "state.setup.body.test"))
+      .action(Button(String(localized: "state.setup.action")).onPress { push(href: "/settings") })
+      .secondaryAction(
+        live
+          ? Button(String(localized: "state.setup.useTest")).onPress { scope.setEnvironment(.development) }
+          : Button(String(localized: "state.setup.docs")).onPress { openExternal(docsUrl("testMode")) },
+      )
+  }
+}
+
+/// The merchant has no provider account in this mode (`AccountMissing`).
+public struct AccountMissing: View {
+  public let environment: OrbitEnvironment
+
+  public var body: some View {
+    EmptyState(String(localized: "money.accountMissing.title"))
+      .description(String(localized: "money.accountMissing.body", args: ["mode": modeWord(environment)]))
+      .action(Button(String(localized: "money.accountMissing.action")).onPress { push(href: "/account") })
+  }
+}
+
+/// An empty list: what it is, what to do first, and the docs (`ListEmpty`).
+public struct ListEmpty: View {
+  public let title: String
+  public let description: String
+  public var actionLabel: String? = none
+  public var onAction: (() -> Void)? = none
+  /// The docs anchor of the object, when there is one.
+  public var docs: String? = none
+
+  public var body: some View {
+    let base = EmptyState(title).style(.compact).description(description)
+    if let label = actionLabel, let action = onAction {
+      if let anchor = docs {
+        base.action(Button(label).onPress { action() }).secondaryAction(Button(String(localized: "state.docs")).onPress { openExternal(docsUrl(anchor)) })
+      } else {
+        base.action(Button(label).onPress { action() })
+      }
+    } else {
+      base
+    }
+  }
+}
+
+/// The object does not exist in this mode (`NotFound`).
+public struct NotFoundState: View {
+  public let title: String
+  private let scope = ScopeStore.shared
+
+  public var body: some View {
+    EmptyState(title).style(.compact).description(String(localized: "state.notFound.body", args: ["mode": modeWord(scope.environment)]))
+  }
+}
+
+/// The one state an error is (`StateFor`).
+public struct StateView: View {
+  public let state: ErrorState
+  public var onRetry: (() -> Void)? = none
+  private let scope = ScopeStore.shared
+
+  func permissionTitle(_ membership: Bool) -> String {
+    membership ? String(localized: "state.permission.membershipTitle") : String(localized: "state.permission.title")
+  }
+
+  func permissionBody(_ permission: String?, _ membership: Bool) -> String {
+    if membership { return String(localized: "state.permission.bodyMembership") }
+    if let name = permission { return String(localized: "state.permission.body", args: ["permission": name]) }
+    return String(localized: "state.permission.bodyGeneric")
+  }
+
+  public var body: some View {
+    switch state {
+    case .merchantMissing:
+      SetupPayments(environment: scope.environment)
+    case .accountMissing:
+      AccountMissing(environment: scope.environment)
+    case .featureUnavailable:
+      EmptyState(String(localized: "state.tax.title")).style(.compact).description(String(localized: "state.tax.body"))
+    case let .permission(permission, membership, _):
+      EmptyState(permissionTitle(membership))
+        .style(.compact)
+        .description(permissionBody(permission, membership))
+        .action(Button(String(localized: "state.permission.action")).onPress { openExternal(OXY_CONSOLE_URL) })
+    case .session(_):
+      EmptyState(String(localized: "state.session.title"))
+        .style(.compact)
+        .description(String(localized: "state.session.body"))
+        .action(Button(String(localized: "state.session.action")).onPress { OrbitSession.shared.signIn() })
+    case .notFound(_, _):
+      EmptyState(String(localized: "state.notFound.title"))
+        .style(.compact)
+        .description(String(localized: "state.notFound.body", args: ["mode": modeWord(scope.environment)]))
+    case .invalid(_, _), .failure(_, _, _):
+      FailureBanner(state: state, onRetry: onRetry)
+    }
+  }
+}

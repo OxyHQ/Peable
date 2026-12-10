@@ -1,0 +1,116 @@
+// The gateway's objects as Orbit reads them (`@peable.to/shared-types`, from `@peable.to/contracts`): the fields the ported screens
+// draw, in the wire's own form. Amounts are base-unit strings and stay strings; instants are Unix seconds. A field the gateway may
+// leave out or send as null is optional; a reference that may come expanded (`customer`, `payment_method`…) is kept as JSON and read
+// with `referenceId`.
+
+/// A Peable list (ADR 0014 D1) of payments.
+public struct PaymentIntentList: Codable, Equatable {
+  public let data: [PaymentIntent]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+public struct PaymentError: Codable, Equatable {
+  public let message: String
+}
+
+public struct FaircoinOutput: Codable, Equatable {
+  public let address: String
+  public let amount: String
+}
+
+/// A FairCoin payment's chain side (ADR 0019, 0021): the outputs of its one transaction and how deep it is.
+public struct PaymentFaircoin: Codable, Equatable {
+  public let network: String
+  public var outputs: [FaircoinOutput] = []
+  public let txid: String?
+  public var confirmations: Int = 0
+  @CodingKey("required_confirmations") public var requiredConfirmations: Int = 0
+}
+
+/// A payment (`pi_…`).
+public struct PaymentIntent: Codable, Equatable {
+  public let id: String
+  public let status: String
+  public let rail: String
+  public let amount: String
+  public let currency: String
+  @CodingKey("amount_capturable") public var amountCapturable: String = "0"
+  @CodingKey("amount_received") public var amountReceived: String = "0"
+  @CodingKey("amount_refunded") public var amountRefunded: String = "0"
+  @CodingKey("capture_method") public var captureMethod: String = "automatic"
+  public let customer: JSONValue?
+  @CodingKey("payment_method") public let paymentMethod: JSONValue?
+  @CodingKey("latest_charge") public let latestCharge: JSONValue?
+  public let review: JSONValue?
+  @CodingKey("last_payment_error") public let lastPaymentError: PaymentError?
+  @CodingKey("cancellation_reason") public let cancellationReason: String?
+  @CodingKey("canceled_at") public let canceledAt: Int?
+  public let description: String?
+  @CodingKey("receipt_email") public let receiptEmail: String?
+  public let faircoin: PaymentFaircoin?
+  @CodingKey("connected_account") public let connectedAccount: JSONValue?
+  @CodingKey("application_fee_amount") public let applicationFeeAmount: String?
+  @CodingKey("application_fee_rate_bps") public let applicationFeeRateBps: Int?
+  public var metadata: [String: String] = [:]
+  public var livemode: Bool = false
+  @CodingKey("expires_at") public let expiresAt: Int?
+  @CodingKey("can_expire") public var canExpire: Bool = true
+  public let created: Int
+  @CodingKey("updated_at") public let updatedAt: Int
+}
+
+/// A reference the gateway sends as an id or, expanded, as the object itself: its id either way.
+public func referenceId(_ reference: JSONValue?) -> String? {
+  guard let reference = reference else { return none }
+  if let id = reference.string { return id }
+  return reference["id"]?.string
+}
+
+/// One currency of a balance.
+public struct BalanceAmount: Codable, Equatable {
+  public let amount: String
+  public let currency: String
+}
+
+/// The merchant's balance at the provider (ADR 0015).
+public struct Balance: Codable, Equatable {
+  public var available: [BalanceAmount] = []
+  public var pending: [BalanceAmount] = []
+}
+
+/// A payout (`po_…`): what the provider sends to the merchant's bank.
+public struct Payout: Codable, Equatable {
+  public let id: String
+  public let amount: String
+  public let currency: String
+  public let status: String
+  @CodingKey("arrival_date") public let arrivalDate: Int?
+  public let created: Int
+}
+
+public struct PayoutList: Codable, Equatable {
+  public let data: [Payout]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// The application's merchant in one environment (`merch_…`): what the page gate asks for.
+public struct Merchant: Codable, Equatable {
+  public let id: String
+}
+
+public struct EventRequest: Codable, Equatable {
+  public let id: String?
+}
+
+/// One event of the merchant's (`evt_…`): what a payment's detail lists.
+public struct WebhookEvent: Codable, Equatable {
+  public let id: String
+  public let type: String
+  public let created: Int
+  public let request: EventRequest?
+}
+
+public struct WebhookEventList: Codable, Equatable {
+  public let data: [WebhookEvent]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}

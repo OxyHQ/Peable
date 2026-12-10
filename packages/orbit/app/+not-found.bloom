@@ -1,0 +1,16 @@
+import OrbitPage
+
+/// Any address Orbit has no screen for (`+not-found.tsx` of the original), unported pages among them: the page's empty state, with the way
+/// back to Home.
+struct NotFoundScreen: View {
+  var body: some View {
+    VStack(alignment: .center, spacing: .none) {
+      EmptyState(String(localized: "notFound.title"))
+        .description(String(localized: "notFound.body"))
+        .action(Button(String(localized: "notFound.action")).onPress { push(href: "/") })
+    }
+    .justify(.center)
+    .padding("2xl")
+    .frame(width: .full, minHeight: "100%")
+  }
+}

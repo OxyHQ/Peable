@@ -1,0 +1,81 @@
+import Destinations
+
+test("has unique keys and hrefs") {
+  #expect(Set(ORBIT_DESTINATIONS.map { $0.key }).count == ORBIT_DESTINATIONS.count)
+  #expect(Set(ORBIT_DESTINATIONS.map { $0.href }).count == ORBIT_DESTINATIONS.count)
+}
+
+test("nests only under a declared group of the same section") {
+  for entry in ORBIT_DESTINATIONS {
+    if let parent = entry.parent {
+      #expect(ORBIT_NAV_GROUPS.first(where: { $0.key == parent })?.section == entry.section)
+    }
+  }
+}
+
+test("is Home only at the root") {
+  #expect(activeDestination("/")?.key == "home")
+  #expect(activeDestination("/nowhere") == none)
+}
+
+test("owns the pages below a destination") {
+  #expect(activeDestination("/payments")?.key == "payments")
+  #expect(activeDestination("/payments/pi_123")?.key == "payments")
+  #expect(activeDestination("/links/new")?.key == "links")
+  #expect(activeDestination("/products/prod_1?tab=prices")?.key == "products")
+}
+
+test("matches whole segments, never a prefix of one") {
+  #expect(activeDestination("/paymentsx") == none)
+  #expect(activeDestination("/pay") == none)
+}
+
+test("a breadcrumb is empty on a destination itself and leads a detail back to it") {
+  #expect(breadcrumbTrail("/payments", "Payments").isEmpty)
+  #expect(breadcrumbTrail("/", "Home").isEmpty)
+  #expect(breadcrumbTrail("/payments/pi_1", "Payment") == [Crumb(label: "nav.payments", href: "/payments"), Crumb(label: "Payment")])
+  #expect(breadcrumbTrail("/links/new", "New payment link").first?.href == "/links")
+}
+
+test("draws Stripe's sections expanded: main rows, Products with its groups, footer") {
+  let model = navModel(collapsed: false)
+  #expect(model.items.map { $0.key } == ["home", "balances", "payouts", "payments", "customers", "products"])
+  #expect(model.sections.map { $0.key } == [NavSection.products, NavSection.business])
+  let products = model.sections[0]
+  #expect(products.rows.map { $0.key } == ["payments-group", "billing", "connect", "reports", "tax-group", "contributions"])
+  #expect(products.rows[0].children.map { $0.key } == ["disputes", "radar", "reviews", "links", "terminal"])
+  #expect(products.rows[1].children.map { $0.key } == ["subscriptions", "invoices", "quotes", "billing-settings"])
+  #expect(model.sections[1].rows.map { $0.key } == ["account", "identity", "branding"])
+  #expect(model.footer.map { $0.key } == ["developers", "settings"])
+}
+
+test("draws a group only while it has a screen") {
+  let only = ORBIT_DESTINATIONS.filter { $0.key == "invoices" || $0.section == .main }
+  let model = navModel(collapsed: false, destinations: only)
+  #expect(model.sections.count == 1)
+  #expect(model.sections[0].rows.map { $0.key } == ["billing"])
+  #expect(model.sections[0].rows[0].children.map { $0.key } == ["invoices"])
+}
+
+test("keeps every destination reachable as an icon while collapsed") {
+  let model = navModel(collapsed: true)
+  #expect(model.sections.isEmpty)
+  let reachable = (model.items + model.footer).map { $0.key }.sorted()
+  #expect(reachable == ORBIT_DESTINATIONS.map { $0.key }.sorted())
+}
+
+test("knows which group holds a page") {
+  #expect(groupOf("disputes") == "payments-group")
+  #expect(groupOf("invoices") == "billing")
+  #expect(groupOf("tax-review") == "tax-group")
+  #expect(activeDestination("/tax/review")?.key == "tax-review")
+  #expect(breadcrumbTrail("/tax/review", "Review").isEmpty)
+  #expect(groupOf("reports") == none)
+  #expect(groupOf(none) == none)
+}
+
+test("pages inside a destination light it up and lead back to it") {
+  #expect(activeDestination("/settings/team")?.key == "settings")
+  #expect(breadcrumbTrail("/settings/team", "Team").first?.href == "/settings")
+  #expect(activeDestination("/developers/logs/req_1")?.key == "developers")
+}

@@ -1,0 +1,103 @@
+// A payment's life as a timeline (`src/payments/timeline.ts`): the steps its rail goes through, which are done, which is current, and what
+// happened to it after (a refund, its expiry).
+
+import OrbitApi
+import OrbitFormat
+
+public enum TimelineState: Equatable {
+  case done
+  case current
+  case upcoming
+  case failed
+}
+
+public struct TimelineStep: Equatable {
+  public let key: String
+  public let label: String
+  public let state: TimelineState
+  public var at: Int? = none
+  public var detail: String? = none
+}
+
+let EXPIRABLE: [String] = ["requires_payment_method", "requires_confirmation", "requires_action"]
+
+/// The statuses a payment of its rail goes through, with the detours it took.
+func lifecycle(_ intent: PaymentIntent) -> [String] {
+  if intent.rail == "card" {
+    var path = ["requires_payment_method"]
+    if intent.status == "requires_confirmation" { path.append("requires_confirmation") }
+    if intent.status == "requires_action" { path.append("requires_action") }
+    path.append("processing")
+    if intent.captureMethod == "manual" { path.append("requires_capture") }
+    path.append("succeeded")
+    return path
+  }
+  return ["requires_action", "processing", "succeeded"]
+}
+
+func detailFor(_ intent: PaymentIntent, _ status: String) -> String? {
+  if status == "processing", let chain = intent.faircoin, let txid = chain.txid {
+    let args = ["txid": txid, "confirmations": "\(chain.confirmations)", "required": "\(chain.requiredConfirmations)"]
+    return chain.requiredConfirmations == 1
+      ? String(localized: "timeline.chain.one", args: args)
+      : String(localized: "timeline.chain.other", args: args)
+  }
+  if status == "requires_payment_method", let error = intent.lastPaymentError {
+    return String(localized: "timeline.lastError", args: ["message": error.message])
+  }
+  return none
+}
+
+/// The steps of a payment's timeline (`paymentTimeline`).
+public func paymentTimeline(_ intent: PaymentIntent) -> [TimelineStep] {
+  let path = lifecycle(intent)
+  let first = path.first
+  func step(_ status: String, _ state: TimelineState, _ at: Int?) -> TimelineStep {
+    TimelineStep(key: status, label: paymentStatusLabel(status), state: state, at: at, detail: detailFor(intent, status))
+  }
+  func createdAt(_ status: String) -> Int? { status == first ? intent.created : none }
+
+  var steps: [TimelineStep] = []
+  if intent.status == "canceled" {
+    let reached = intent.faircoin?.txid != none ? (path.firstIndex(of: "processing") ?? 0) : 0
+    for status in path[...reached] { steps.append(step(status, .done, createdAt(status))) }
+    steps.append(
+      TimelineStep(
+        key: "canceled",
+        label: paymentStatusLabel("canceled"),
+        state: .failed,
+        at: intent.canceledAt ?? intent.updatedAt,
+        detail: cancellationReasonLabel(intent.cancellationReason),
+      ),
+    )
+  } else {
+    let index = path.firstIndex(of: intent.status) ?? -1
+    for (i, status) in path.enumerated() {
+      if i < index {
+        steps.append(step(status, .done, createdAt(status)))
+      } else if i > index {
+        steps.append(step(status, .upcoming, none))
+      } else {
+        let final = status == "succeeded"
+        steps.append(step(status, final ? .done : .current, status == first ? intent.created : intent.updatedAt))
+      }
+    }
+  }
+
+  if intent.amountRefunded != "0" {
+    let full = intent.amountRefunded == intent.amountReceived
+    steps.append(
+      TimelineStep(
+        key: "refunded",
+        label: full ? String(localized: "timeline.refunded") : String(localized: "timeline.partiallyRefunded"),
+        state: .done,
+        detail: String(localized: "timeline.refundedAmount", args: ["amount": formatAmount(intent.amountRefunded, intent.currency)]),
+      ),
+    )
+  }
+
+  if EXPIRABLE.contains(intent.status) && intent.canExpire {
+    steps.append(TimelineStep(key: "expires", label: String(localized: "timeline.expires"), state: .upcoming, at: intent.expiresAt))
+  }
+  return steps
+}

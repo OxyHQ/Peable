@@ -1,0 +1,164 @@
+// The organization / application / Test-Live choice every Orbit screen works in (`src/scope/ScopeProvider.tsx`), held once. The person's
+// choice is remembered on this device (a convenience, not truth); a remembered organization or application that is no longer offered falls
+// back to the first one there is.
+
+import OrbitApi
+import OrbitSession
+
+/// What the merchant probe answered.
+public enum MerchantProbe: Equatable {
+  case loading
+  case found
+  /// No merchant in this mode yet: the first run.
+  case missing
+  case failed(ErrorState)
+}
+
+/// What a merchant page shows (`pageGate`): its skeleton, the first run, a state for the whole page, the page under a failure banner,
+/// or the page.
+public enum PageGate: Equatable {
+  case loading
+  case setup
+  case state(ErrorState)
+  case degraded(ErrorState)
+  case page
+}
+
+/// The gate for a page that needs (`required`) the merchant, or not.
+public func pageGate(_ required: Bool, _ probe: MerchantProbe) -> PageGate {
+  if !required { return .page }
+  switch probe {
+  case .loading:
+    return .loading
+  case .missing:
+    return .setup
+  case .found:
+    return .page
+  case let .failed(state):
+    if case .merchantMissing = state { return .setup }
+    if isDegrading(state) { return .degraded(state) }
+    return .state(state)
+  }
+}
+
+@Observable
+@MainActor
+public final class ScopeStore {
+  public static let shared = ScopeStore()
+
+  private let store = KeyValueStore(name: "orbit")
+  private let key = "selection.v1"
+
+  public var organizations: [OxyAccountNode] = []
+  public var applications: [OxyApplication] = []
+  /// The organizations are not listed yet (or the remembered choice is not read yet).
+  public var organizationsLoading: Bool = true
+  /// The chosen organization's applications are being listed.
+  public var applicationsLoading: Bool = false
+  /// A failure listing organizations or applications, for the page to show.
+  public var failure: ErrorState? = none
+  public var selection: OrbitSelection = OrbitSelection()
+  /// Whom the lists were read for: a new person reads them again.
+  private var loadedFor: String? = none
+
+  public init() {
+    selection = store.value(OrbitSelection.self, for: key) ?? OrbitSelection()
+  }
+
+  public var organizationId: String? { selection.organizationId }
+  public var applicationId: String? { selection.applicationId }
+  public var environment: OrbitEnvironment { environmentOf(selection) }
+
+  /// Set once an application is chosen: what every dashboard call is scoped by.
+  public var scope: DashboardScope? {
+    guard let app = selection.applicationId else { return none }
+    return DashboardScope(applicationId: app, environment: environment)
+  }
+
+  /// The chosen organization's own entry.
+  public var organization: OxyAccountNode? { organizations.first(where: { $0.accountId == selection.organizationId }) }
+
+  /// The chosen application's own entry.
+  public var application: OxyApplication? { applications.first(where: { $0.id == selection.applicationId }) }
+
+  private func save() { store.setValue(OrbitSelection.self, selection, for: key) }
+
+  public func setOrganization(_ id: String) {
+    if selection.organizationId == id { return }
+    selection = OrbitSelection(organizationId: id, applicationId: none, environment: selection.environment)
+    save()
+    Task { await loadApplications() }
+  }
+
+  public func setApplication(_ id: String) {
+    selection = OrbitSelection(organizationId: selection.organizationId, applicationId: id, environment: selection.environment)
+    save()
+  }
+
+  public func setEnvironment(_ environment: OrbitEnvironment) {
+    selection = OrbitSelection(organizationId: selection.organizationId, applicationId: selection.applicationId, environment: environment.rawValue)
+    save()
+  }
+
+  /// Reads the person's organizations, then the chosen one's applications: once per person, again on `retry`.
+  public func load(force: Bool = false) async {
+    let session = OrbitSession.shared
+    guard let user = session.userId else { return }
+    if !force && loadedFor == user { return }
+    loadedFor = user
+    failure = none
+    organizationsLoading = true
+    do {
+      let list = try await session.oxy().get("/accounts", as: OxyAccountList.self)
+      organizations = eligibleOrganizations(list.accounts)
+      let organization = reconcileOrganization(selection.organizationId, organizations)
+      selection = OrbitSelection(organizationId: organization, applicationId: selection.applicationId, environment: selection.environment)
+      organizationsLoading = false
+      await loadApplications()
+    } catch {
+      organizationsLoading = false
+      failure = errorState(error)
+    }
+  }
+
+  /// Reads the chosen organization's applications.
+  public func loadApplications() async {
+    guard let organization = selection.organizationId else {
+      applications = []
+      return
+    }
+    applicationsLoading = true
+    do {
+      let list = try await OrbitSession.shared.oxy().get("/applications", as: OxyApplicationList.self, query: ["ownerAccountId": organization])
+      applications = activeApplications(list.applications)
+      let app = reconcileApplication(selection.applicationId, applications)
+      selection = OrbitSelection(organizationId: organization, applicationId: app, environment: selection.environment)
+      save()
+      applicationsLoading = false
+    } catch {
+      applicationsLoading = false
+      failure = errorState(error)
+    }
+  }
+
+  /// Whether the application has a merchant in this mode (`useMerchant`), asked once per scope: the page gate every merchant page waits on.
+  public var merchant: MerchantProbe = .loading
+  private var merchantKey: String? = none
+
+  /// Asks for the merchant of `scope` unless it was asked already (`force` asks again: the page's Retry).
+  public func probeMerchant(_ scope: DashboardScope, force: Bool = false) async {
+    let key = "\(scope.applicationId)|\(scope.environment.rawValue)"
+    if !force && merchantKey == key { return }
+    merchantKey = key
+    merchant = .loading
+    do {
+      let found = try await OrbitSession.shared.dashboard().merchant(scope)
+      if merchantKey == key { merchant = found == none ? .missing : .found }
+    } catch {
+      if merchantKey == key { merchant = .failed(errorState(error)) }
+    }
+  }
+
+  /// Lists again after a failure.
+  public func retry() { Task { await load(force: true) } }
+}

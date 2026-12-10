@@ -1,0 +1,205 @@
+// Orbit's navigation registry (`src/shell/destinations.ts` of the original): every destination the sidebar and the breadcrumbs know,
+// in ONE list. Pure, so its rules are tested without drawing anything.
+//
+// The information architecture is the Stripe Dashboard's:
+//   main      the always-visible rows (also the icons of a collapsed rail): Home, Balances, Transactions, Customers, Product catalog
+//   products  the "Products" section: Payments (Disputes, Risk rules, Reviews, Payment Links, Terminal), Billing (Subscriptions,
+//             Invoices, Quotes, settings), Connect, Reports, Tax, Contributions
+//   business  the merchant's own account and how it presents itself
+//   footer    pinned to the sidebar's foot: Developers, Settings
+// A `parent` nests an entry under a group of its section; a group with no entries is not drawn. Pages reached from inside a destination
+// (a payment's detail, Settings → Team) are not entries: their route lies under the destination's, so they light it up and their
+// breadcrumb leads back to it.
+
+public enum NavSection: Equatable {
+  case main
+  case products
+  case business
+  case footer
+}
+
+/// One destination: its key, the catalog key of its label, its route, its section, the group it nests under and its glyph.
+public struct OrbitDestination: Equatable {
+  public let key: String
+  public let labelKey: String
+  /// `/` or `/<segment>`; deeper paths under it (a detail, `new`) belong to it.
+  public let href: String
+  public let section: NavSection
+  public var parent: String? = none
+  /// The glyph (Bloom's Remix line glyphs: `.home5` is `RiHome5Line`), the original's `icons.ts`.
+  public let icon: Glyph
+}
+
+/// A group of a tree section (`ORBIT_NAV_GROUPS`).
+public struct OrbitNavGroup: Equatable {
+  public let key: String
+  public let labelKey: String
+  public let section: NavSection
+  public let icon: Glyph
+}
+
+/// The tree sections, in the order the sidebar draws them.
+public let ORBIT_TREE_SECTIONS: [NavSection] = [.products, .business]
+
+public let ORBIT_NAV_GROUPS: [OrbitNavGroup] = [
+  OrbitNavGroup(key: "payments-group", labelKey: "shell.group.payments", section: .products, icon: .bankCard),
+  OrbitNavGroup(key: "billing", labelKey: "shell.group.billing", section: .products, icon: .calendarSchedule),
+  // The Tax workspace (ADR 0020): one page per section under `/tax`.
+  OrbitNavGroup(key: "tax-group", labelKey: "nav.tax", section: .products, icon: .receipt),
+]
+
+/// In sidebar order within each section, each with the glyph of the original's `icons.ts`.
+public let ORBIT_DESTINATIONS: [OrbitDestination] = [
+  OrbitDestination(key: "home", labelKey: "nav.home", href: "/", section: .main, icon: .home5),
+  OrbitDestination(key: "balances", labelKey: "nav.balances", href: "/balances", section: .main, icon: .wallet3),
+  OrbitDestination(key: "payouts", labelKey: "nav.payouts", href: "/payouts", section: .main, icon: .bank),
+  OrbitDestination(key: "payments", labelKey: "nav.payments", href: "/payments", section: .main, icon: .arrowLeftRight),
+  OrbitDestination(key: "customers", labelKey: "nav.customers", href: "/customers", section: .main, icon: .group),
+  OrbitDestination(key: "products", labelKey: "shell.nav.catalog", href: "/products", section: .main, icon: .box3),
+  OrbitDestination(key: "disputes", labelKey: "nav.disputes", href: "/disputes", section: .products, parent: "payments-group", icon: .alarmWarning),
+  OrbitDestination(key: "radar", labelKey: "nav.radar", href: "/radar", section: .products, parent: "payments-group", icon: .shield),
+  OrbitDestination(key: "reviews", labelKey: "nav.reviews", href: "/reviews", section: .products, parent: "payments-group", icon: .eye),
+  OrbitDestination(key: "links", labelKey: "nav.links", href: "/links", section: .products, parent: "payments-group", icon: .links),
+  OrbitDestination(key: "terminal", labelKey: "nav.terminal", href: "/terminal", section: .products, parent: "payments-group", icon: .smartphone),
+  OrbitDestination(key: "subscriptions", labelKey: "nav.subscriptions", href: "/subscriptions", section: .products, parent: "billing", icon: .repeat),
+  OrbitDestination(key: "invoices", labelKey: "nav.invoices", href: "/invoices", section: .products, parent: "billing", icon: .fileList3),
+  OrbitDestination(key: "quotes", labelKey: "nav.quotes", href: "/quotes", section: .products, parent: "billing", icon: .draft),
+  OrbitDestination(key: "billing-settings", labelKey: "shell.nav.billingSettings", href: "/billing", section: .products, parent: "billing", icon: .equalizer),
+  OrbitDestination(key: "connect", labelKey: "nav.connect", href: "/connect", section: .products, icon: .community),
+  OrbitDestination(key: "reports", labelKey: "nav.reports", href: "/reports", section: .products, icon: .barChartBox),
+  OrbitDestination(key: "tax", labelKey: "compliance.nav.overview", href: "/tax", section: .products, parent: "tax-group", icon: .dashboard),
+  OrbitDestination(key: "tax-business", labelKey: "compliance.nav.business", href: "/tax/business", section: .products, parent: "tax-group", icon: .building2),
+  OrbitDestination(key: "tax-registrations", labelKey: "compliance.nav.registrations", href: "/tax/registrations", section: .products, parent: "tax-group", icon: .shieldCheck),
+  OrbitDestination(key: "tax-documents", labelKey: "compliance.nav.documents", href: "/tax/documents", section: .products, parent: "tax-group", icon: .folder3),
+  OrbitDestination(key: "tax-review", labelKey: "compliance.nav.review", href: "/tax/review", section: .products, parent: "tax-group", icon: .question),
+  OrbitDestination(key: "tax-deadlines", labelKey: "compliance.nav.deadlines", href: "/tax/deadlines", section: .products, parent: "tax-group", icon: .calendarEvent),
+  OrbitDestination(key: "tax-history", labelKey: "compliance.nav.history", href: "/tax/history", section: .products, parent: "tax-group", icon: .history),
+  OrbitDestination(key: "tax-collection", labelKey: "compliance.nav.collection", href: "/tax/collection", section: .products, parent: "tax-group", icon: .coins),
+  OrbitDestination(key: "contributions", labelKey: "nav.contributions", href: "/contributions", section: .products, icon: .handHeart),
+  OrbitDestination(key: "account", labelKey: "nav.account", href: "/account", section: .business, icon: .store2),
+  OrbitDestination(key: "identity", labelKey: "nav.identity", href: "/identity", section: .business, icon: .shieldUser),
+  OrbitDestination(key: "branding", labelKey: "nav.branding", href: "/branding", section: .business, icon: .palette),
+  OrbitDestination(key: "developers", labelKey: "nav.developers", href: "/developers", section: .footer, icon: .terminalBox),
+  OrbitDestination(key: "settings", labelKey: "nav.settings", href: "/settings", section: .footer, icon: .settings3),
+]
+
+/// A path's segments, its query and fragment dropped.
+func segments(_ path: String) -> [String] {
+  var clean = path
+  if let q = clean.firstIndex(of: "?") { clean = clean[..<q] }
+  if let h = clean.firstIndex(of: "#") { clean = clean[..<h] }
+  return clean.components(separatedBy: "/").filter { !$0.isEmpty }
+}
+
+/// The destination a path belongs to: the entry whose href is the longest segment-wise prefix of it. `/` is Home only by itself, so an
+/// unknown path lights up nothing rather than Home.
+public func activeDestination(_ pathname: String) -> OrbitDestination? {
+  let path = segments(pathname)
+  var best: OrbitDestination? = none
+  var bestLength = -1
+  for entry in ORBIT_DESTINATIONS {
+    let href = segments(entry.href)
+    if href.isEmpty {
+      if path.isEmpty && bestLength < 0 {
+        best = entry
+        bestLength = 0
+      }
+      continue
+    }
+    if href.count > path.count || href.count <= bestLength { continue }
+    var matches = true
+    for index in 0..<href.count where path[index] != href[index] { matches = false }
+    if matches {
+      best = entry
+      bestLength = href.count
+    }
+  }
+  return best
+}
+
+/// One step of a breadcrumb: a catalog key with the destination's href, or (the current page) the title the screen gave.
+public struct Crumb: Equatable {
+  public let label: String
+  public var href: String? = none
+}
+
+/// The trail of a page BELOW a destination (a payment's detail, a new link): the destination, then the page. A destination's own page has
+/// none: its title already says where you are.
+public func breadcrumbTrail(_ pathname: String, _ currentTitle: String) -> [Crumb] {
+  guard let owner = activeDestination(pathname) else { return [] }
+  if segments(pathname).count <= segments(owner.href).count { return [] }
+  return [Crumb(label: owner.labelKey, href: owner.href), Crumb(label: currentTitle)]
+}
+
+/// A row of the sidebar's model: a destination, or a group holding its destinations.
+public struct NavRow: Equatable {
+  public let key: String
+  public let labelKey: String
+  public let icon: Glyph
+  public var href: String? = none
+  public var children: [NavRow] = []
+}
+
+public struct NavSectionModel: Equatable {
+  public let key: NavSection
+  public let labelKey: String
+  public let rows: [NavRow]
+}
+
+/// The sidebar's content (`NavModel`): the always-visible rows, the labelled sections, and the rows pinned to the foot.
+public struct NavModel: Equatable {
+  public let items: [NavRow]
+  public let sections: [NavSectionModel]
+  public let footer: [NavRow]
+}
+
+func sectionLabel(_ section: NavSection) -> String {
+  section == .products ? "shell.section.products" : "shell.section.business"
+}
+
+func rowOf(_ entry: OrbitDestination) -> NavRow {
+  NavRow(key: entry.key, labelKey: entry.labelKey, icon: entry.icon, href: entry.href)
+}
+
+/// The sidebar's model. Expanded it is Stripe's: the main rows, then the labelled sections with their groups. A collapsed rail cannot draw
+/// sections, so there every destination is an icon row, in the same order, and nothing becomes unreachable.
+public func navModel(
+  collapsed: Bool,
+  destinations: [OrbitDestination] = ORBIT_DESTINATIONS,
+  groups: [OrbitNavGroup] = ORBIT_NAV_GROUPS,
+) -> NavModel {
+  let main = destinations.filter { $0.section == .main }
+  let footer = destinations.filter { $0.section == .footer }.map { rowOf($0) }
+  var treeEntries: [OrbitDestination] = []
+  for section in ORBIT_TREE_SECTIONS {
+    for entry in destinations where entry.section == section { treeEntries.append(entry) }
+  }
+  if collapsed {
+    return NavModel(items: (main + treeEntries).map { rowOf($0) }, sections: [], footer: footer)
+  }
+  var sections: [NavSectionModel] = []
+  for section in ORBIT_TREE_SECTIONS {
+    var rows: [NavRow] = []
+    var placed: Set<String> = Set()
+    for entry in destinations where entry.section == section {
+      guard let parent = entry.parent else {
+        rows.append(rowOf(entry))
+        continue
+      }
+      // A group takes the place of its first entry, and holds all of them.
+      if placed.contains(parent) { continue }
+      placed.insert(parent)
+      let group = groups.first(where: { $0.key == parent })
+      let children = destinations.filter { $0.parent == parent }.map { rowOf($0) }
+      rows.append(NavRow(key: parent, labelKey: group?.labelKey ?? parent, icon: group?.icon ?? .home5, children: children))
+    }
+    if !rows.isEmpty { sections.append(NavSectionModel(key: section, labelKey: sectionLabel(section), rows: rows)) }
+  }
+  return NavModel(items: main.map { rowOf($0) }, sections: sections, footer: footer)
+}
+
+/// The group a destination sits in, so the shell opens it while one of its pages is shown.
+public func groupOf(_ key: String?) -> String? {
+  guard let key = key else { return none }
+  return ORBIT_DESTINATIONS.first(where: { $0.key == key })?.parent
+}

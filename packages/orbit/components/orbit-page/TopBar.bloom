@@ -1,0 +1,62 @@
+// The bar over every page (`src/shell/TopBar.tsx`): the drawer's button below `lg`, and Test mode, a switch that says which mode the
+// dashboard is in. In test mode a strip across the window says so too (`TestModeStrip`).
+//
+// Not ported yet (docs/bloom-migration.md): the search over the application's objects (`SearchDialog`, `/`), the command palette (⌘K),
+// the shortcuts' help and the notifications bell (an empty list in the original).
+
+import OrbitApi
+import ScopeKit
+import ShellKit
+
+struct OrbitTopBar: View {
+  private let scope = ScopeStore.shared
+  private let shell = ShellState.shared
+
+  var body: some View {
+    let test = !isLive(scope.environment)
+    VStack(alignment: .leading, spacing: .none) {
+      if test {
+        Text(String(localized: "shell.testMode.strip"))
+          .font("caption-1")
+          .weight(.semibold)
+          // The warning fill keeps its dark ink in both schemes (`text-warning-foreground`).
+          .foreground(.black)
+          .textAlign(.center)
+          .padding(.horizontal, .lg)
+          .padding(.vertical, .xs)
+          .frame(width: .full)
+          .background(.warning)
+          .role(.alert)
+      }
+      HStack(alignment: .center, spacing: .sm) {
+        Button(Icon(.menu))
+          .style(.plain)
+          .tint(.neutral)
+          .size(.sm)
+          .label(String(localized: "shell.sidebar.open"))
+          .onPress { shell.openDrawer() }
+          .when(.lg) { v in v.hidden() }
+        Spacer()
+        HStack(alignment: .center, spacing: .sm) {
+          Text(String(localized: "shell.testMode"))
+            .font("body-2")
+            .weight(.medium)
+            .foreground(test ? .warningText : .muted)
+            .hidden()
+            .when(.md) { v in v.hidden(false) }
+          Toggle(Binding(get: test, set: { on in scope.setEnvironment(on ? .development : .production) }))
+            .tint(.warning)
+            .label(String(localized: "shell.testMode"))
+        }
+      }
+      .padding(.horizontal, .md)
+      .padding(.vertical, .sm)
+      .when(.md) { v in v.padding(.horizontal, "2xl") }
+      .border(.border, .hairline, .bottom)
+      .frame(width: .full)
+    }
+    .sticky()
+    .background(.background)
+    .frame(width: .full)
+  }
+}

@@ -1,0 +1,28 @@
+// Instants as Orbit shows them (`src/format/time.ts`): the wire's Unix seconds, written in the reader's language.
+
+/// The current instant, in Unix seconds.
+public func nowSeconds() -> Int { Int(Date.now.timeIntervalSince1970) }
+
+/// `Nov 26, 2026, 6:30 PM` (the original's `dateStyle: 'medium', timeStyle: 'short'`), or an em dash with no instant.
+public func formatInstant(_ seconds: Int?, locale: String = "") -> String {
+  guard let seconds = seconds else { return "—" }
+  return Date(timeIntervalSince1970: Double(seconds)).formatted(date: .abbreviated, time: .shortened, locale: locale)
+}
+
+/// A table's short instant: the month, day and time within this year (`Nov 26, 06:30 PM`), the month, day and year before it.
+public func formatShortInstant(_ seconds: Int?, locale: String = "", now: Int = nowSeconds()) -> String {
+  guard let seconds = seconds else { return "—" }
+  let date = Date(timeIntervalSince1970: Double(seconds))
+  let sameYear = date.components().year == Date(timeIntervalSince1970: Double(now)).components().year
+  let format = sameYear
+    ? DateFormat.dateTime.month(.abbreviated).day().hour(.twoDigits(amPM: .abbreviated)).minute(.twoDigits)
+    : DateFormat.dateTime.month(.abbreviated).day().year()
+  return date.formatted(format, locale: locale)
+}
+
+/// The start of the reader's day holding `now`, in Unix seconds (`startOfDay`).
+public func startOfDay(_ now: Int) -> Int {
+  let parts = Date(timeIntervalSince1970: Double(now)).components()
+  let since = parts.hour * 3600 + parts.minute * 60 + parts.second
+  return now - since
+}

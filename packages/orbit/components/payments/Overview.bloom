@@ -1,0 +1,44 @@
+// Home's figures over the first page of payments (`src/payments/overview.ts`): the volume a window took, per currency, and whether the sample
+// covers the window.
+
+import OrbitApi
+import OrbitFormat
+
+/// One currency's volume in a window.
+public struct CurrencyVolume: Equatable {
+  public let currency: String
+  public let amount: String
+  public let count: Int
+}
+
+/// What a window took: per currency (busiest first), how many payments succeeded, and whether the sample reaches back past the window's start.
+public struct WindowVolume: Equatable {
+  public let volume: [CurrencyVolume]
+  public let succeeded: Int
+  public let covered: Bool
+}
+
+/// The succeeded payments created since `since`, summed exactly per currency (`volumeSince`). `complete` says the sample is the whole list.
+public func volumeSince(_ intents: [PaymentIntent], _ since: Int, _ complete: Bool) -> WindowVolume {
+  var amounts: [String: [String]] = [:]
+  var order: [String] = []
+  var succeeded = 0
+  var oldest: Int? = none
+  for intent in intents {
+    if oldest == none || intent.created < (oldest ?? 0) { oldest = intent.created }
+    if intent.created < since || intent.status != "succeeded" { continue }
+    succeeded += 1
+    if amounts[intent.currency] == none { order.append(intent.currency) }
+    amounts[intent.currency] = (amounts[intent.currency] ?? []) + [intent.amountReceived]
+  }
+  var volume: [CurrencyVolume] = []
+  for currency in order {
+    let list = amounts[currency] ?? []
+    // A float on the wire is a bug: the currency shows its count and no sum rather than a wrong one.
+    let total = (try? sumBaseUnits(list)) ?? "0"
+    volume.append(CurrencyVolume(currency: currency, amount: total, count: list.count))
+  }
+  let sorted = volume.sorted { a, b in a.count != b.count ? a.count > b.count : a.currency < b.currency }
+  let covered = complete || (oldest != none && (oldest ?? 0) < since)
+  return WindowVolume(volume: sorted, succeeded: succeeded, covered: covered)
+}

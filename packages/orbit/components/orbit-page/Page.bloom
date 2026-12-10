@@ -1,0 +1,290 @@
+// The page template every Orbit screen renders in (`src/ui/OrbitScreen.tsx`), Stripe's: the shell's top bar, a breadcrumb on a page below a
+// destination (derived from the route by the registry, so a detail screen states nothing), the title with its description and actions, an
+// optional filters row, then the page. The organization, the application and Test or Live are the shell's, never repeated here.
+//
+// The content is a function of the chosen scope and is drawn only once an application is chosen; until then the frame says what is
+// missing. A page that works on the merchant (`merchant: true`, the default) is gated ONCE here on whether the application has a merchant in
+// this mode: a first run is "Set up payments" for the whole page, a refusal one explanation for the whole page, and only a genuine failure of
+// that probe is a banner over the page, which still renders.
+
+import Destinations
+import OrbitApi
+import ScopeKit
+
+/// The page's widest (the original's `max-w-7xl`).
+let PAGE_MAX_WIDTH: Double = 1280.0
+/// A row field's label column (`w-44`) and its value's narrowest (`min-w-48`).
+let FIELD_LABEL_WIDTH: Double = 176.0
+let FIELD_VALUE_MIN_WIDTH: Double = 192.0
+
+public struct OrbitScreen: View {
+  public let title: String
+  public var description: String? = none
+  /// The page's primary actions, at the header's end edge.
+  public var actions: View? = none
+  /// A list page's filters, in a row under the header.
+  public var filters: View? = none
+  /// Whether the page needs the application's merchant in this mode.
+  public var merchant: Bool = true
+  public let content: (DashboardScope) -> View
+  @Environment(\.pathname) private var pathname
+  private let scope = ScopeStore.shared
+
+  func scopeKey() -> String { "\(scope.applicationId ?? "")|\(scope.environment.rawValue)" }
+
+  func ready(_ gate: PageGate) -> Bool {
+    switch gate {
+    case .page, .degraded(_):
+      return true
+    default:
+      return false
+    }
+  }
+
+  func page() -> View {
+    if let failure = scope.failure {
+      // Oxy could not list the organizations or applications: a session that ended is its own state, anything else a banner naming Oxy.
+      if isDegrading(failure) {
+        FailureBanner(state: failure, sentence: String(localized: "state.scope.failure"), onRetry: { scope.retry() })
+      } else {
+        StateView(state: failure, onRetry: { scope.retry() })
+      }
+    } else if scope.organizationsLoading {
+      PageSkeleton(label: String(localized: "scope.loading"))
+    } else if scope.organizations.isEmpty {
+      EmptyState(String(localized: "scope.noOrganizations.title")).description(String(localized: "scope.noOrganizations.body"))
+    } else if scope.applicationsLoading {
+      PageSkeleton(label: String(localized: "scope.loading"))
+    } else if let current = scope.scope {
+      switch pageGate(merchant, scope.merchant) {
+      case .loading:
+        PageSkeleton(label: title)
+      case .setup:
+        SetupPayments(environment: scope.environment)
+      case let .state(state):
+        StateView(state: state, onRetry: { Task { await scope.probeMerchant(current, force: true) } })
+      case let .degraded(state):
+        VStack(alignment: .leading, spacing: "2xl") {
+          FailureBanner(state: state, onRetry: { Task { await scope.probeMerchant(current, force: true) } })
+          content(current)
+        }
+      case .page:
+        content(current)
+      }
+    } else {
+      EmptyState(String(localized: "scope.noApplications.title")).description(String(localized: "scope.noApplications.body"))
+    }
+  }
+
+  public var body: some View {
+    let gate = scope.scope == none ? PageGate.loading : pageGate(merchant, scope.merchant)
+    VStack(alignment: .leading, spacing: .none) {
+      OrbitTopBar()
+      VStack(alignment: .leading, spacing: "2xl") {
+        PageHeading(title: title, description: description, actions: ready(gate) ? actions : none, trail: breadcrumbTrail(pathname, title))
+        if let filters = filters, ready(gate) {
+          HStack(alignment: .bottom, spacing: .md) { filters }
+            .wrap()
+            .padding(.bottom, .lg)
+            .border(.border, .hairline, .bottom)
+        }
+        page()
+      }
+      .padding(.horizontal, .lg)
+      .padding(.top, .xl)
+      .padding(.bottom, "48")
+      .when(.md) { v in v.padding(.horizontal, "3xl").padding(.top, "3xl") }
+      .frame(width: .full, maxWidth: PAGE_MAX_WIDTH)
+      .alignSelf(.center)
+    }
+    .frame(width: .full)
+    .documentTitle("\(title) · Orbit")
+    .task(id: scopeKey()) {
+      if let current = scope.scope, merchant { await scope.probeMerchant(current) }
+    }
+  }
+}
+
+/// The title, its description, the actions, and above them the breadcrumb of a page below a destination (`PageHeading`).
+struct PageHeading: View {
+  let title: String
+  let description: String?
+  let actions: View?
+  let trail: [Crumb]
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .sm) {
+      if !trail.isEmpty {
+        // Bloom's `Breadcrumb` is not drawn on the DOM yet (B0960; docs/bloom-migration.md): the trail is its links and the current page.
+        HStack(alignment: .center, spacing: .xs) {
+          for (index, crumb) in trail.enumerated() {
+            if index == trail.count - 1 {
+              Text(crumb.label).font("body-2").foreground(.muted).lines(1).id("current")
+            } else if let href = crumb.href {
+              Button(String(localized: crumb.label)).style(.plain).size(.sm).link(href).onPress { push(href: href) }.id(href)
+              Icon(.arrowRightS).size(.sm).foreground(.muted).id("\(href)-chevron")
+            }
+          }
+        }
+        .label(String(localized: "shell.breadcrumb"))
+      }
+      HStack(alignment: .center, spacing: .md) {
+        VStack(alignment: .leading, spacing: .xs) {
+          Text(title).font("title-2").weight(.semibold).role(.header)
+          if let description = description {
+            Text(description).font("body").foreground(.muted)
+          }
+        }
+        .grow()
+        .frame(minWidth: "256")
+        if let actions = actions {
+          HStack(alignment: .center, spacing: .sm) { actions }.wrap()
+        }
+      }
+      .wrap()
+      .justify(.between)
+    }
+  }
+}
+
+/// A card of the page: a title and its actions, a description, then its content (the original's `Section`).
+public struct PageSection: View {
+  public var title: String? = none
+  public var description: String? = none
+  public var actions: View? = none
+  public let content: View
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: .md) {
+      if title != none || actions != none {
+        HStack(alignment: .center, spacing: .sm) {
+          if let title = title { Text(title).font("headline").weight(.semibold).role(.header) }
+          if let actions = actions { actions }
+        }
+        .wrap()
+        .justify(.between)
+      }
+      if let description = description {
+        Text(description).font("body-2").foreground(.muted)
+      }
+      content
+    }
+    .padding(.lg)
+    .when(.md) { v in v.padding("2xl") }
+    .background(.card)
+    .border(.border, .hairline)
+    .corner(.xl)
+    .frame(width: .full)
+  }
+}
+
+/// One attribute: its label and its value, in a row, or stacked in a detail's side panel (`Field`).
+public struct Field: View {
+  public let label: String
+  public let value: String
+  public var mono: Bool = false
+  public var stacked: Bool = false
+
+  public var body: some View {
+    if stacked {
+      VStack(alignment: .leading, spacing: "2xs") {
+        Text(label).font("caption-1").weight(.medium).foreground(.muted)
+        Text(value).font("body-2").font(mono ? "mono" : "body-2").selectable()
+      }
+      .padding(.vertical, .sm)
+      .border(.border, .hairline, .bottom)
+      .frame(width: .full)
+    } else {
+      HStack(alignment: .top, spacing: .lg) {
+        Text(label).font("body-2").weight(.medium).foreground(.muted).frame(width: FIELD_LABEL_WIDTH)
+        Text(value).font("body-2").font(mono ? "mono" : "body-2").selectable().grow().frame(minWidth: FIELD_VALUE_MIN_WIDTH)
+      }
+      .wrap()
+      .padding(.vertical, .sm)
+      .border(.border, .hairline, .bottom)
+      .frame(width: .full)
+    }
+  }
+}
+
+/// One fact of a detail's header strip.
+public struct Fact: Equatable {
+  public let label: String
+  public let value: String
+}
+
+/// A detail page's header (`DetailHeader`): the object's headline and status, its id to copy, then its key facts divided by hairlines.
+public struct DetailHeader: View {
+  public let headline: String
+  public var status: View? = none
+  public let id: String
+  public var facts: [Fact] = []
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: .lg) {
+      VStack(alignment: .leading, spacing: .xs) {
+        HStack(alignment: .center, spacing: .md) {
+          Text(headline).font("title-1").weight(.bold).monospacedDigit().selectable()
+          if let status = status { status }
+        }
+        .wrap()
+        HStack(alignment: .center, spacing: .xs) {
+          Text(id).font("body-2").font("mono").selectable()
+          Button(Icon(.fileCopy)).style(.plain).size(.xs).label(String(localized: "action.copy")).onPress { Task { await Pasteboard.general.setString(id) } }
+        }
+      }
+      if !facts.isEmpty {
+        HStack(alignment: .top, spacing: "2xl") {
+          for (index, fact) in facts.enumerated() {
+            VStack(alignment: .leading, spacing: "2xs") {
+              Text(fact.label).font("caption-1").weight(.medium).foreground(.muted)
+              Text(fact.value).font("body-2").lines(1).selectable()
+            }
+            .padding(.trailing, index == facts.count - 1 ? "none" : "2xl")
+            .border(index == facts.count - 1 ? .transparent : .border, .hairline, .trailing)
+            .id(fact.label)
+          }
+        }
+        .wrap()
+      }
+    }
+    .padding(.bottom, .xl)
+    .border(.border, .hairline, .bottom)
+  }
+}
+
+/// A detail page's two columns (`DetailLayout`): the object's content, and a side panel of its attributes beside it on a wide page, under
+/// it on a narrow one.
+public struct DetailLayout: View {
+  public let main: View
+  public let aside: View
+
+  public var body: some View {
+    HStack(alignment: .top, spacing: "2xl") {
+      VStack(alignment: .leading, spacing: "2xl") { main }.grow().shrink(.normal).frame(minWidth: "480")
+      VStack(alignment: .leading, spacing: "2xl") { aside }.grow().frame(minWidth: "280")
+    }
+    .wrap()
+  }
+}
+
+/// The foot of a cursor-paged list (`ListFooter`): how many rows are shown and, while the gateway says `has_more`, the next page.
+public struct ListFooter: View {
+  public let count: Int
+  public let hasMore: Bool
+  public let loading: Bool
+  public let onMore: () -> Void
+
+  public var body: some View {
+    if count > 0 || hasMore {
+      HStack(alignment: .center, spacing: .md) {
+        Text(String(localized: "shell.list.count", args: ["count": "\(count)"])).font("body-2").foreground(.muted)
+        if hasMore {
+          Button(String(localized: "action.loadMore")).style(.outline).size(.sm).disabled(loading).onPress { onMore() }
+        }
+      }
+      .wrap()
+      .justify(.between)
+    }
+  }
+}

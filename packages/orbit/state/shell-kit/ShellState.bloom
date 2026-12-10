@@ -1,0 +1,25 @@
+import Sidebar
+
+// The shell's own state (`OrbitShell`'s): whether the compact window's drawer is open, and the docked sidebar's fold, kept between launches.
+
+@Observable
+@MainActor
+public final class ShellState {
+  public static let shared = ShellState()
+
+  private let store = KeyValueStore(name: "orbit")
+  /// The compact window's drawer is open.
+  public var drawerOpen: Bool = false
+  /// The docked sidebar is folded to its icons (`usePersistedCollapsed`).
+  public let sidebar: SidebarState
+
+  public init() {
+    sidebar = SidebarState(collapsed: store.bool("sidebar.collapsed") ?? false)
+  }
+
+  public func openDrawer() { drawerOpen = true }
+  public func closeDrawer() { drawerOpen = false }
+
+  /// Keeps the fold the person chose.
+  public func remember(_ collapsed: Bool) { store.setBool(collapsed, for: "sidebar.collapsed") }
+}

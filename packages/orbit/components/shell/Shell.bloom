@@ -1,0 +1,48 @@
+// Orbit's frame (`src/shell/OrbitShell.tsx`), as Nilo's and Gemies' are: BloomUI's `AppShell` with Orbit's sidebar docked from `lg` (folding
+// to its icons) and the drawer's form below it, around the page in front. The bar over each page is the page's own (`OrbitTopBar`).
+
+import AppShell
+import ShellKit
+import Sidebar
+
+public struct OrbitShell: View {
+  public let main: View
+  private let shell = ShellState.shared
+
+  public var body: some View {
+    // Read in the body, so the column follows the fold and the drawer the moment they change.
+    let open = shell.drawerOpen
+    let collapsed = shell.sidebar.collapsed
+    AppShell(
+      style: .docked,
+      navWidth: sidebarWidth(.sm, collapsed: collapsed && !open, hasAction: false),
+      expandedNavWidth: sidebarWidth(.sm, collapsed: false, hasAction: false),
+      sidebar: OrbitSidebar(form: .docked),
+      mobileSidebar: OrbitSidebar(form: .drawer),
+      main: main,
+      drawerOpen: Binding(get: open, set: { on in if on { shell.openDrawer() } else { shell.closeDrawer() } }),
+    )
+    // The fold the person chose is kept between launches.
+    .onChange(of: shell.sidebar.collapsed) { _, folded in shell.remember(folded) }
+  }
+}
+
+/// "Sign in with Oxy", as a view rather than a route (`SignInScreen`): the root draws it in place of the shell while nobody is signed in.
+/// Orbit has no account of its own: the person's Oxy identity and their membership of the organization are the whole of their authority.
+public struct SignInScreen: View {
+  public let onSignIn: () -> Void
+
+  public var body: some View {
+    VStack(alignment: .center, spacing: .lg) {
+      Text(String(localized: "signin.title")).font("display-3").weight(.bold).textAlign(.center).role(.header)
+      Text(String(localized: "signin.subtitle")).font("body").foreground(.muted).textAlign(.center)
+      Button(String(localized: "signin.button")).style(.solid).tint(.accent).size(.lg).onPress { onSignIn() }
+    }
+    .frame(width: .full, maxWidth: "448")
+    .padding(.horizontal, "2xl")
+    .alignSelf(.center)
+    .frame(width: .full, minHeight: "100%")
+    .justify(.center)
+    .background(.background)
+  }
+}

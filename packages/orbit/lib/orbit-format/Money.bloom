@@ -1,0 +1,126 @@
+// Money as Orbit shows it (`src/format/money.ts` of the original): a base-unit string (the wire's `"1999"`) written in its currency,
+// with exact string arithmetic only. An amount never becomes a `Double`: `"100000000"` FAIR is exactly `1.00 FAIR`, and a sum of
+// many is added digit by digit. Until PeablePay's money module serves Orbit too, this is Orbit's own copy of the original's rules.
+
+/// Decimal places per currency (`ORBIT_CURRENCY_DECIMALS`): the gateway's currencies, FAIR's 8 and JPY's none.
+public let ORBIT_CURRENCY_DECIMALS: [String: Int] = [
+  "FAIR": 8,
+  "EUR": 2,
+  "USD": 2,
+  "GBP": 2,
+  "CHF": 2,
+  "SEK": 2,
+  "NOK": 2,
+  "DKK": 2,
+  "PLN": 2,
+  "CZK": 2,
+  "CAD": 2,
+  "AUD": 2,
+  // Zero-decimal: `1500` is fifteen hundred yen.
+  "JPY": 0,
+]
+
+/// Whether `amount` is a base-unit string: digits, no sign, no leading zero (`0|[1-9][0-9]*`).
+public func isBaseUnits(_ amount: String) -> Bool {
+  if amount.isEmpty { return false }
+  if amount == "0" { return true }
+  if amount.hasPrefix("0") { return false }
+  for index in 0..<amount.count {
+    if Int(amount[index..<(index + 1)]) == none { return false }
+  }
+  return true
+}
+
+/// `1234567` → `1,234,567`: the thousands of a whole part, as the original groups them.
+func groupThousands(_ whole: String) -> String {
+  var out = ""
+  let count = whole.count
+  for index in 0..<count {
+    if index > 0 && (count - index) % 3 == 0 { out += "," }
+    out += whole[index..<(index + 1)]
+  }
+  return out
+}
+
+/// The number alone (`19.99`, `1,000.50`; FAIR keeps at least two decimals, its trailing zeros past them dropped), or `none` for a
+/// currency Orbit does not know or a string that is not base units.
+public func formatAmountValue(_ amount: String, _ currency: String) -> String? {
+  guard let decimals = ORBIT_CURRENCY_DECIMALS[currency] else { return none }
+  if !isBaseUnits(amount) { return none }
+  var padded = amount
+  while padded.count < decimals + 1 { padded = "0" + padded }
+  let whole = padded[..<(padded.count - decimals)]
+  var fraction = padded[(padded.count - decimals)...]
+  if currency == "FAIR" {
+    while fraction.hasSuffix("0") { fraction = String(fraction.dropLast()) }
+    while fraction.count < 2 { fraction += "0" }
+  }
+  return fraction.isEmpty ? groupThousands(whole) : "\(groupThousands(whole)).\(fraction)"
+}
+
+/// `"1999"` EUR → `19.99 EUR`; an amount Orbit cannot read is shown as what it is, in base units (`money.baseUnits`).
+public func formatAmount(_ amount: String, _ currency: String) -> String {
+  if let value = formatAmountValue(amount, currency) { return "\(value) \(currency)" }
+  return String(localized: "money.baseUnits", args: ["amount": amount, "currency": currency])
+}
+
+/// A currency as the gateway may write it (`eur`), as Orbit shows it (`EUR`).
+public func normalizeCurrency(_ currency: String) -> String { currency.trimmed().uppercased() }
+
+/// A signed amount (a balance transaction's net, a refund): `-500` EUR → `-5.00 EUR`.
+public func formatSignedAmount(_ amount: String, _ currency: String) -> String {
+  let code = normalizeCurrency(currency)
+  let negative = amount.hasPrefix("-")
+  let magnitude = negative ? String(amount.dropFirst()) : amount
+  let readable: String? = magnitude == "0" && negative ? none : formatAmountValue(magnitude, code)
+  guard let value = readable else {
+    return String(localized: "money.baseUnits", args: ["amount": amount, "currency": code])
+  }
+  return "\(negative ? "-" : "")\(value) \(code)"
+}
+
+/// Two base-unit strings added digit by digit: exact for any length.
+public func addBaseUnits(_ a: String, _ b: String) -> String {
+  var i = a.count - 1
+  var j = b.count - 1
+  var carry = 0
+  var digits: [String] = []
+  while i >= 0 || j >= 0 || carry > 0 {
+    let dx = i >= 0 ? (Int(a[i..<(i + 1)]) ?? 0) : 0
+    let dy = j >= 0 ? (Int(b[j..<(j + 1)]) ?? 0) : 0
+    let sum = dx + dy + carry
+    digits.append(String(sum % 10))
+    carry = sum / 10
+    i -= 1
+    j -= 1
+  }
+  let joined = digits.reversed().joined(separator: "")
+  var trimmed = joined
+  while trimmed.count > 1 && trimmed.hasPrefix("0") { trimmed = String(trimmed.dropFirst()) }
+  return trimmed
+}
+
+/// An amount that is not base units (a float on the wire is a bug, never a number to round).
+public enum MoneyError: Error {
+  case notBaseUnits(String)
+}
+
+/// The total of base-unit amounts (`sumBaseUnits`): exact, and it refuses anything that is not base units.
+public func sumBaseUnits(_ amounts: [String]) throws -> String {
+  var total = "0"
+  for amount in amounts {
+    if !isBaseUnits(amount) { throw MoneyError.notBaseUnits(amount) }
+    total = addBaseUnits(total, amount)
+  }
+  return total
+}
+
+/// A rate in basis points as a percentage, exactly (`150` → `1.5`, `200` → `2`): the original's `rate / 100`.
+public func percentOfBps(_ bps: Int) -> String {
+  let whole = bps / 100
+  let rest = bps % 100
+  if rest == 0 { return "\(whole)" }
+  var fraction = rest < 10 ? "0\(rest)" : "\(rest)"
+  while fraction.hasSuffix("0") { fraction = String(fraction.dropLast()) }
+  return "\(whole).\(fraction)"
+}

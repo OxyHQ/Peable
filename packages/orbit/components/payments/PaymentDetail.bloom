@@ -1,0 +1,280 @@
+// One payment (`app/(orbit)/payments/[id].tsx`): its amount, status and id with its key facts, its timeline, the events about it and its
+// metadata, beside every attribute it has.
+//
+// Not ported yet: the card rail's risk section (`PaymentRisk`, Radar), and the events' links to their event and request log pages (those
+// pages are not ported).
+
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+
+/// A timeline's dot, by its step's state (`DOT`).
+struct TimelineDot: View {
+  let state: TimelineState
+
+  var body: some View {
+    switch state {
+    case .done:
+      VStack(spacing: .none) {}.background(.primary).frame(width: "10", height: "10").corner(.full)
+    case .current:
+      VStack(spacing: .none) {}.background(.primary).border(.primarySubtle, .thick).frame(width: "14", height: "14").corner(.full)
+    case .upcoming:
+      VStack(spacing: .none) {}.background(.mutedFill).frame(width: "10", height: "10").corner(.full)
+    case .failed:
+      VStack(spacing: .none) {}.background(.destructive).frame(width: "10", height: "10").corner(.full)
+    }
+  }
+}
+
+/// The payment's life, step by step (`Timeline`).
+struct PaymentTimelineView: View {
+  let steps: [TimelineStep]
+  @Environment(\.locale) private var locale
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .none) {
+      for (index, step) in steps.enumerated() {
+        HStack(alignment: .top, spacing: .md) {
+          VStack(alignment: .center, spacing: .none) {
+            TimelineDot(state: step.state).padding(.top, "6")
+            if index < steps.count - 1 {
+              VStack(spacing: .none) {}.background(.border).frame(width: "1").grow()
+            }
+          }
+          .frame(width: "lg")
+          .alignSelf(.stretch)
+          VStack(alignment: .leading, spacing: "2xs") {
+            Text(step.label).font("body-2").weight(.semibold).foreground(step.state == .upcoming ? .muted : .foreground)
+            if let at = step.at {
+              Text(formatInstant(at, locale: locale.identifier)).font("caption-1").foreground(.muted)
+            }
+            if let detail = step.detail {
+              Text(detail).font("caption-1").foreground(.muted).selectable()
+            }
+          }
+          .padding(.bottom, .lg)
+          .grow()
+        }
+        .id(step.key)
+      }
+    }
+  }
+}
+
+/// The events about the payment (`PaymentEvents`).
+struct PaymentEvents: View {
+  let scope: DashboardScope
+  let payment: PaymentIntent
+  @State private var events: [WebhookEvent] = []
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+  @Environment(\.locale) private var locale
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      events = try await OrbitSession.shared.dashboard().paymentEvents(scope, payment.id).data
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func list() -> View {
+    if loading {
+      PageSkeleton(kind: .table, rows: 3, label: String(localized: "payment.events"))
+    } else if let state = failure {
+      StateView(state: state, onRetry: { Task { await load() } })
+    } else if events.isEmpty {
+      Text(String(localized: "payment.events.none")).font("body-2").foreground(.muted)
+    } else {
+      VStack(alignment: .leading, spacing: .none) {
+        for event in events {
+          HStack(alignment: .center, spacing: .md) {
+            Text(event.type).font("body-2").font("mono")
+            Text(formatInstant(event.created, locale: locale.identifier)).font("caption-1").foreground(.muted)
+            if let request = event.request?.id {
+              Text(String(localized: "developers.event.request", args: ["id": request])).font("caption-1").foreground(.muted).selectable()
+            } else {
+              Text(String(localized: "payment.events.noRequest")).font("caption-1").foreground(.muted)
+            }
+          }
+          .wrap()
+          .padding(.vertical, .sm)
+          .border(.border, .hairline, .bottom)
+          .id(event.id)
+        }
+      }
+    }
+  }
+
+  var body: some View {
+    PageSection(title: String(localized: "payment.events"), description: String(localized: "payment.eventsNote"), content: list())
+      .task(id: payment.id) { await load() }
+  }
+}
+
+/// Every attribute of the payment, in the side panel (`PaymentDetail`'s aside).
+struct PaymentAttributes: View {
+  let payment: PaymentIntent
+  @Environment(\.locale) private var locale
+
+  var body: some View {
+    let at = { (seconds: Int?) in formatInstant(seconds, locale: locale.identifier) }
+    VStack(alignment: .leading, spacing: .none) {
+      Field(label: String(localized: "payment.field.id"), value: payment.id, mono: true, stacked: true)
+      Field(label: String(localized: "payment.field.amount"), value: formatAmount(payment.amount, payment.currency), stacked: true)
+      if let fee = paymentApplicationFee(payment) {
+        Field(label: String(localized: "payment.field.applicationFee"), value: fee, stacked: true)
+      }
+      Field(label: String(localized: "payment.field.baseUnits"), value: payment.amount, mono: true, stacked: true)
+      Field(label: String(localized: "payment.field.rail"), value: railLabel(payment.rail), stacked: true)
+      if payment.amountReceived != "0" {
+        Field(label: String(localized: "payment.field.received"), value: formatAmount(payment.amountReceived, payment.currency), stacked: true)
+      }
+      if payment.amountCapturable != "0" {
+        Field(label: String(localized: "payment.field.capturable"), value: formatAmount(payment.amountCapturable, payment.currency), stacked: true)
+      }
+      if payment.amountRefunded != "0" {
+        Field(label: String(localized: "payment.field.refunded"), value: formatAmount(payment.amountRefunded, payment.currency), stacked: true)
+      }
+      if payment.captureMethod == "manual" {
+        Field(label: String(localized: "payment.field.captureMethod"), value: String(localized: "payment.field.captureManual"), stacked: true)
+      }
+      if payment.status == "canceled" {
+        Field(label: String(localized: "payment.field.canceledReason"), value: cancellationReasonLabel(payment.cancellationReason), stacked: true)
+      }
+      if let error = payment.lastPaymentError {
+        Field(label: String(localized: "payment.field.lastError"), value: error.message, stacked: true)
+      }
+      if let chain = payment.faircoin {
+        Field(label: String(localized: "payment.field.network"), value: chain.network, stacked: true)
+        // Every output of the payment's one transaction: one address, or each seller's share of a multi-seller order (ADR 0021 D6).
+        for output in chain.outputs {
+          Field(label: String(localized: "payment.field.address"), value: output.address, mono: true, stacked: true).id(output.address)
+        }
+        if let txid = chain.txid {
+          Field(label: String(localized: "payment.field.txid"), value: txid, mono: true, stacked: true)
+        }
+        Field(
+          label: String(localized: "payment.field.confirmations"),
+          value: String(localized: "payment.field.confirmationsValue", args: ["count": "\(chain.confirmations)", "required": "\(chain.requiredConfirmations)"]),
+          stacked: true,
+        )
+      }
+      if let customer = referenceId(payment.customer) {
+        Field(label: String(localized: "payment.field.customer"), value: customer, mono: true, stacked: true)
+      }
+      if let method = referenceId(payment.paymentMethod) {
+        Field(label: String(localized: "payment.field.paymentMethod"), value: method, mono: true, stacked: true)
+      }
+      if let charge = referenceId(payment.latestCharge) {
+        Field(label: String(localized: "payment.field.charge"), value: charge, mono: true, stacked: true)
+      }
+      if let review = referenceId(payment.review) {
+        Field(label: String(localized: "payment.field.review"), value: review, mono: true, stacked: true)
+      }
+      if let description = payment.description {
+        Field(label: String(localized: "payment.field.description"), value: description, stacked: true)
+      }
+      if let email = payment.receiptEmail {
+        Field(label: String(localized: "payment.field.receiptEmail"), value: email, stacked: true)
+      }
+      if let account = referenceId(payment.connectedAccount) {
+        Field(label: String(localized: "payment.field.connectedAccount"), value: account, mono: true, stacked: true)
+      }
+      Field(label: String(localized: "payment.field.mode"), value: payment.livemode ? String(localized: "scope.live") : String(localized: "scope.test"), stacked: true)
+      Field(label: String(localized: "payment.field.created"), value: at(payment.created), stacked: true)
+      Field(label: String(localized: "payment.field.updated"), value: at(payment.updatedAt), stacked: true)
+      if payment.canExpire {
+        Field(label: String(localized: "payment.field.expires"), value: at(payment.expiresAt), stacked: true)
+      }
+    }
+  }
+}
+
+/// The payment's metadata (`payment.metadata`), key by key.
+struct PaymentMetadata: View {
+  let payment: PaymentIntent
+
+  var body: some View {
+    let keys = payment.metadata.keys.sorted()
+    VStack(alignment: .leading, spacing: .none) {
+      if keys.isEmpty {
+        Text(String(localized: "payment.noMetadata")).font("body-2").foreground(.muted)
+      } else {
+        for key in keys {
+          Field(label: key, value: payment.metadata[key] ?? "", mono: true).id(key)
+        }
+      }
+    }
+  }
+}
+
+public struct PaymentDetail: View {
+  public let scope: DashboardScope
+  public let id: String
+  @State private var payment: PaymentIntent? = none
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+  @Environment(\.locale) private var locale
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      payment = try await OrbitSession.shared.dashboard().paymentIntent(scope, id)
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func isNotFound(_ state: ErrorState) -> Bool {
+    if case .notFound(_, _) = state { return true }
+    return false
+  }
+
+  func facts(_ payment: PaymentIntent) -> [Fact] {
+    var all = [
+      Fact(label: String(localized: "payment.field.updated"), value: formatShortInstant(payment.updatedAt, locale: locale.identifier)),
+      Fact(label: String(localized: "payment.field.rail"), value: railLabel(payment.rail)),
+    ]
+    if let customer = referenceId(payment.customer) { all.append(Fact(label: String(localized: "payment.field.customer"), value: customer)) }
+    if let description = payment.description { all.append(Fact(label: String(localized: "payment.field.description"), value: description)) }
+    return all
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      if loading {
+        PageSkeleton(kind: .detail, label: String(localized: "payment.title"))
+      } else if let state = failure {
+        // A 404 for this object (a first run is the page gate's): it does not exist in this mode.
+        if isNotFound(state) {
+          NotFoundState(title: String(localized: "payment.notFound"))
+        } else {
+          StateView(state: state, onRetry: { Task { await load() } })
+        }
+      } else if let found = payment {
+        DetailHeader(
+          headline: formatAmount(found.amount, found.currency),
+          status: PaymentStatusBadge(status: found.status),
+          id: found.id,
+          facts: facts(found),
+        )
+        DetailLayout(
+          main: VStack(alignment: .leading, spacing: "2xl") {
+            PageSection(title: String(localized: "payment.timeline"), description: String(localized: "payment.timelineNote"), content: PaymentTimelineView(steps: paymentTimeline(found)))
+            PaymentEvents(scope: scope, payment: found)
+            PageSection(title: String(localized: "payment.metadata"), content: PaymentMetadata(payment: found))
+          },
+          aside: PageSection(title: String(localized: "payment.details"), content: PaymentAttributes(payment: found)),
+        )
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(id)") { await load() }
+  }
+}

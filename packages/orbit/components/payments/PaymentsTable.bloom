@@ -1,0 +1,52 @@
+// A table of payments (`src/payments/PaymentsTable.tsx`): each row opens the payment.
+
+import OrbitApi
+import OrbitFormat
+
+/// What a row describes a payment by: its description, else its id in the mono face.
+func describePayment(_ payment: PaymentIntent) -> (text: String, mono: Bool) {
+  if let description = payment.description, !description.isEmpty { return (text: description, mono: false) }
+  return (text: payment.id, mono: true)
+}
+
+public struct PaymentsTable: View {
+  public let payments: [PaymentIntent]
+  /// What the table shows with no rows.
+  public let empty: View
+  @Environment(\.locale) private var locale
+
+  public var body: some View {
+    if payments.isEmpty {
+      empty
+    } else {
+      // Bloom's `Table` is not drawn on the DOM yet (B0960; docs/bloom-migration.md): until it is, each payment is Bloom's list row, its
+      // amount and currency as the title, its description (or id) and creation under it, its status and fee at the end, in the table's
+      // order. The original's columns come back with `Table`.
+      VStack(alignment: .leading, spacing: .none) {
+        for payment in payments {
+          let what = describePayment(payment)
+          let amount = formatAmountValue(payment.amount, payment.currency) ?? payment.amount
+          ListItem("\(amount) \(payment.currency.uppercased())")
+            .supporting("\(what.text) · \(railLabel(payment.rail)) · \(formatShortInstant(payment.created, locale: locale.identifier))")
+            .supportingLines(1)
+            .trailing(
+              HStack(alignment: .center, spacing: .sm) {
+                if let fee = paymentApplicationFee(payment) {
+                  Text(fee).font("caption-1").foreground(.muted).monospacedDigit().hidden().when(.md) { v in v.hidden(false) }
+                }
+                PaymentStatusBadge(status: payment.status)
+              },
+            )
+            .density(.compact)
+            .onPress { push(href: "/payments/\(payment.id)") }
+            .label("\(String(localized: "payment.title")) \(payment.id)")
+            .id(payment.id)
+        }
+      }
+      .border(.border, .hairline)
+      .corner(.xl)
+      .clipped()
+      .label(String(localized: "payments.title"))
+    }
+  }
+}
