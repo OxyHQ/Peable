@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 
-const entries = ['../packages/frontend/worker/index.js', '../packages/checkout/worker/index.js'];
+// The checkout's Worker is Bloom's own build (packages/checkout on Bloom), not a file of this repository.
+const entries = ['../packages/frontend/worker/index.js'];
 for (const entry of entries) {
   test(`${entry}: returns the asset response unchanged`, async () => {
     const worker = (await import(entry)).default;
