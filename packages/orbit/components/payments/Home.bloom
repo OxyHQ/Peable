@@ -120,58 +120,98 @@ public struct HomeOverview: View {
     return parts.isEmpty ? none : parts.joined(separator: " · ")
   }
 
+  // Each figure is a function of the state, read where it is drawn, so it follows every load (a `let` built by a closure call is read once).
+  func sample() -> [PaymentIntent] {
+    if case let .ready(page) = payments { return page.data }
+    return []
+  }
+
+  func complete() -> Bool {
+    if case let .ready(page) = payments { return !page.hasMore }
+    return false
+  }
+
+  func paymentsLoading() -> Bool {
+    if case .loading = payments { return true }
+    return false
+  }
+
+  func balanceLoading() -> Bool {
+    if case .loading = balance { return true }
+    return false
+  }
+
+  func payoutsLoading() -> Bool {
+    if case .loading = payouts { return true }
+    return false
+  }
+
+  func noAccount() -> Bool {
+    if case let .ready(found) = balance, found == none { return true }
+    return payoutsMissing
+  }
+
+  func today() -> WindowVolume { volumeSince(sample(), startOfDay(nowSeconds()), complete()) }
+
+  func week() -> WindowVolume { volumeSince(sample(), nowSeconds() - 7 * DAY, complete()) }
+
+  func availableFigure() -> String? {
+    if case let .ready(found) = balance, let value = found { return balanceFigure(value.available) }
+    return none
+  }
+
+  func availableNote() -> String? {
+    if noAccount() { return String(localized: "home.tile.noBalance") }
+    if case let .ready(found) = balance, let value = found, !value.pending.isEmpty {
+      return "\(String(localized: "home.tile.pending")): \(balanceFigure(value.pending))"
+    }
+    return none
+  }
+
+  func weekNote() -> String? {
+    if paymentsLoading() { return none }
+    let window = week()
+    var parts = [String(localized: "home.tile.succeededCount", args: ["count": "\(window.succeeded)"])]
+    if let floor = floorNote(window, volumeFigure(window).extra, sample().count) { parts.append(floor) }
+    return parts.joined(separator: " · ")
+  }
+
   public var body: some View {
-    let now = nowSeconds()
-    let list: [PaymentIntent] = { if case let .ready(page) = payments { return page.data } else { return [] } }()
-    let complete: Bool = { if case let .ready(page) = payments { return !page.hasMore } else { return false } }()
-    let paymentsLoading: Bool = { if case .loading = payments { return true } else { return false } }()
-    let today = volumeSince(list, startOfDay(now), complete)
-    let week = volumeSince(list, now - 7 * DAY, complete)
-    let todayFigure = volumeFigure(today)
-    let weekFigure = volumeFigure(week)
-    let noBalance: Bool = { if case let .ready(found) = balance { return found == none } else { return false } }()
-    let balanceLoading: Bool = { if case .loading = balance { return true } else { return false } }()
-    let payoutsLoading: Bool = { if case .loading = payouts { return true } else { return false } }()
-    let noAccount = noBalance || payoutsMissing
     VStack(alignment: .leading, spacing: "2xl") {
       if let state = failureOf(balance) { FailureBanner(state: state, onRetry: { Task { await loadBalance() } }) }
       if let state = failureOf(payouts), !payoutsMissing { FailureBanner(state: state, onRetry: { Task { await loadPayouts() } }) }
       HStack(alignment: .top, spacing: .lg) {
         Tile(
           label: String(localized: "home.tile.grossToday"),
-          value: paymentsLoading ? none : todayFigure.value,
-          note: paymentsLoading ? none : floorNote(today, todayFigure.extra, list.count),
-          loading: paymentsLoading,
+          value: paymentsLoading() ? none : volumeFigure(today()).value,
+          note: paymentsLoading() ? none : floorNote(today(), volumeFigure(today()).extra, sample().count),
+          loading: paymentsLoading(),
         )
         Tile(
           label: String(localized: "home.tile.gross7d"),
-          value: paymentsLoading ? none : weekFigure.value,
-          note: paymentsLoading
-            ? none
-            : ([String(localized: "home.tile.succeededCount", args: ["count": "\(week.succeeded)"])] + (floorNote(week, weekFigure.extra, list.count).map { [$0] } ?? [])).joined(separator: " · "),
-          loading: paymentsLoading,
+          value: paymentsLoading() ? none : volumeFigure(week()).value,
+          note: weekNote(),
+          loading: paymentsLoading(),
         )
         Tile(
           label: String(localized: "home.tile.available"),
-          value: { if case let .ready(found) = balance, let value = found { return balanceFigure(value.available) } else { return none } }(),
-          note: noAccount
-            ? String(localized: "home.tile.noBalance")
-            : { if case let .ready(found) = balance, let value = found, !value.pending.isEmpty { return "\(String(localized: "home.tile.pending")): \(balanceFigure(value.pending))" } else { return none } }(),
-          loading: balanceLoading,
-          action: noAccount ? Button(String(localized: "money.accountMissing.action")).style(.plain).size(.sm).onPress { push(href: "/account") } : none,
+          value: availableFigure(),
+          note: availableNote(),
+          loading: balanceLoading(),
+          action: noAccount() ? Button(String(localized: "money.accountMissing.action")).style(.plain).size(.sm).onPress { push(href: "/account") } : none,
         )
         Tile(
           label: String(localized: "home.tile.payouts"),
-          value: noAccount ? none : transitFigure(),
-          note: noAccount ? String(localized: "home.tile.noBalance") : none,
-          loading: payoutsLoading && !noAccount,
+          value: noAccount() ? none : transitFigure(),
+          note: noAccount() ? String(localized: "home.tile.noBalance") : none,
+          loading: payoutsLoading() && !noAccount(),
         )
       }
       .wrap()
       PageSection(
         title: String(localized: "home.activity"),
         actions: Button(String(localized: "home.viewAll")).style(.outline).size(.sm).onPress { push(href: "/payments") },
-        content: recent(list, paymentsLoading),
+        content: RecentPayments(payments: sample(), loading: paymentsLoading(), failure: failureOf(payments), onRetry: { Task { await loadPayments() } }),
       )
     }
     .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)") {
@@ -181,22 +221,30 @@ public struct HomeOverview: View {
       _ = await (a, b, c)
     }
   }
+}
 
-  func recent(_ list: [PaymentIntent], _ loading: Bool) -> View {
-    if let state = failureOf(payments) {
-      StateView(state: state, onRetry: { Task { await loadPayments() } })
+/// The latest payments, or why there are none (Home's "Recent activity").
+struct RecentPayments: View {
+  let payments: [PaymentIntent]
+  let loading: Bool
+  let failure: ErrorState?
+  let onRetry: () -> Void
+
+  var body: some View {
+    if let state = failure {
+      StateView(state: state, onRetry: onRetry)
+    } else if loading {
+      Skeleton("rect").frame(width: .full, height: "120").label(String(localized: "home.activity"))
     } else {
       PaymentsTable(
-        payments: Array(list.prefix(RECENT_ROWS)),
-        empty: loading
-          ? Skeleton("rect").frame(width: .full, height: "120").label(String(localized: "home.activity"))
-          : ListEmpty(
-            title: String(localized: "payments.empty.firstTitle"),
-            description: String(localized: "payments.empty.firstBody"),
-            actionLabel: String(localized: "payments.empty.createLink"),
-            onAction: { push(href: "/links/new") },
-            docs: "payments",
-          ),
+        payments: Array(payments.prefix(RECENT_ROWS)),
+        empty: ListEmpty(
+          title: String(localized: "payments.empty.firstTitle"),
+          description: String(localized: "payments.empty.firstBody"),
+          actionLabel: String(localized: "payments.empty.createLink"),
+          onAction: { push(href: "/links/new") },
+          docs: "payments",
+        ),
       )
     }
   }

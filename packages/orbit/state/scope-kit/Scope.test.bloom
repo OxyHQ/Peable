@@ -30,3 +30,12 @@ test("the page gate: the first run, a degraded page, a whole-page state") {
   let session = ErrorState.session(requestId: none)
   #expect(pageGate(true, .failed(session)) == PageGate.state(session))
 }
+
+test("an organization the person is a member of is eligible; their own root account is not") {
+  let text = "{\"accounts\":[{\"accountId\":\"org_1\",\"kind\":\"organization\",\"callerMembership\":{\"role\":\"owner\"},\"account\":{\"username\":\"acme\",\"name\":{\"displayName\":\"Acme Coffee\"}}},{\"accountId\":\"me\",\"kind\":\"personal\",\"callerMembership\":null,\"account\":{\"username\":\"nate\"}}]}"
+  let list = try JSON.decode(OxyAccountList.self, from: text)
+  #expect(list.accounts.count == 2)
+  let eligible = eligibleOrganizations(list.accounts)
+  #expect(eligible.map { $0.accountId } == ["org_1"])
+  #expect(organizationLabel(eligible[0]) == "Acme Coffee")
+}

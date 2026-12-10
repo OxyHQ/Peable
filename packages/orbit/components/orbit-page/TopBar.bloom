@@ -16,17 +16,19 @@ struct OrbitTopBar: View {
     let test = !isLive(scope.environment)
     VStack(alignment: .leading, spacing: .none) {
       if test {
-        Text(String(localized: "shell.testMode.strip"))
-          .font("caption-1")
-          .weight(.semibold)
-          // The warning fill keeps its dark ink in both schemes (`text-warning-foreground`).
-          .foreground(.black)
-          .textAlign(.center)
-          .padding(.horizontal, .lg)
-          .padding(.vertical, .xs)
-          .frame(width: .full)
-          .background(.warning)
-          .role(.alert)
+        VStack(alignment: .center, spacing: .none) {
+          Text(String(localized: "shell.testMode.strip"))
+            .font("caption-1")
+            .weight(.semibold)
+            // The warning fill keeps its dark ink in both schemes (`text-warning-foreground`).
+            .foreground(.black)
+            .textAlign(.center)
+        }
+        .padding(.horizontal, .lg)
+        .padding(.vertical, .xs)
+        .frame(width: .full)
+        .background(.warning)
+        .role(.alert)
       }
       HStack(alignment: .center, spacing: .sm) {
         Button(Icon(.menu))

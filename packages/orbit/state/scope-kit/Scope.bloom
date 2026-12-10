@@ -8,7 +8,7 @@ public struct OxyAccountNode: Codable, Equatable {
   public let accountId: String
   public let kind: String
   /// The person's membership: `none` for their own root account, where ownership is implicit.
-  public let callerMembership: JSONValue?
+  public let callerMembership: [String: JSONValue]?
   public let account: JSONValue?
 }
 
@@ -48,7 +48,7 @@ public func isLive(_ environment: OrbitEnvironment) -> Bool { environment == .pr
 /// The organizations the person belongs to. The ROLE is not judged here: each dashboard route asks Oxy for the caller's membership itself,
 /// and a screen shows the gateway's 403 in its own words.
 public func eligibleOrganizations(_ nodes: [OxyAccountNode]) -> [OxyAccountNode] {
-  nodes.filter { node in node.kind == "organization" && node.callerMembership != none && node.callerMembership?.object != none }
+  nodes.filter { node in node.kind == "organization" && node.callerMembership != none }
 }
 
 /// Only active applications can hold a merchant.

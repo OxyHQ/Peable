@@ -260,11 +260,15 @@ public struct DetailLayout: View {
   public let aside: View
 
   public var body: some View {
-    HStack(alignment: .top, spacing: "2xl") {
-      VStack(alignment: .leading, spacing: "2xl") { main }.grow().shrink(.normal).frame(minWidth: "480")
-      VStack(alignment: .leading, spacing: "2xl") { aside }.grow().frame(minWidth: "280")
+    // The original's two flex columns (the main one from a 480 basis, the aside from 280, wrapping under it when they do not fit):
+    // stacked below `lg` and side by side from it, as `.basis` is not drawn on the DOM yet (B0960).
+    VStack(alignment: .leading, spacing: "2xl") {
+      VStack(alignment: .leading, spacing: "2xl") { main }.grow().shrink(.normal).frame(width: .full).when(.lg) { v in v.frame(width: "auto") }
+      VStack(alignment: .leading, spacing: "2xl") { aside }.frame(width: .full).when(.lg) { v in v.frame(width: "280") }.shrink(.never)
     }
-    .wrap()
+    .frame(width: .full)
+    .axis(.vertical)
+    .when(.lg) { v in v.axis(.horizontal) }
   }
 }
 

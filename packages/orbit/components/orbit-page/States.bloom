@@ -83,7 +83,7 @@ public struct PageSkeleton: View {
             Skeleton("rect").frame(width: .full, height: "120").corner(.xl)
           }
           .grow()
-          .frame(minWidth: "480")
+          .shrink(.normal)
           VStack(alignment: .leading, spacing: .md) {
             for row in [0, 1, 2, 3, 4] {
               VStack(alignment: .leading, spacing: .xs) {
@@ -93,7 +93,7 @@ public struct PageSkeleton: View {
               .id("field-\(row)")
             }
           }
-          .frame(minWidth: "280")
+          .frame(width: "280")
         }
         .wrap()
       }
