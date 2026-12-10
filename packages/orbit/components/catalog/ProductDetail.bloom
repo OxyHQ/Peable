@@ -1,0 +1,506 @@
+// One product (`app/(orbit)/products/[id].tsx`): its name and status, archive and delete, its prices (each archivable, one the default, a
+// new one added here), the features it grants, and its details to edit beside them.
+
+import CatalogKit
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+
+/// Whether a detail page's read failed because its object does not exist in this mode (`isNotFound`).
+public func isNotFoundState(_ state: ErrorState) -> Bool {
+  if case .notFound(_, _) = state { return true }
+  return false
+}
+
+/// A write's refusal, in the gateway's words (`fail`).
+func failToast(_ error: Error) {
+  toast.error(describeError(error, fallback: String(localized: "error.generic")))
+}
+
+/// The product's details to edit (`EditProduct`): seeded from the stored product, so a save elsewhere re-seeds it (the view is keyed by
+/// `updated`).
+struct EditProduct: View {
+  let scope: DashboardScope
+  let product: Product
+  let onChanged: () -> Void
+  @State private var form: ProductForm = productFormOf(product)
+  @State private var invalid = false
+  @State private var saving = false
+
+  func submit() {
+    let result = buildUpdateProductBody(form, product)
+    invalid = refusalOf(result) != none
+    guard let fields = bodyOf(result) else { return }
+    if fields.isEmpty {
+      toast.success(String(localized: "product.nothingChanged"))
+      return
+    }
+    saving = true
+    Task {
+      do {
+        let updated = try await OrbitSession.shared.dashboard().updateProduct(scope, product.id, jsonObject(fields))
+        toast.success(String(localized: "product.saved"))
+        form = productFormOf(updated)
+        onChanged()
+      } catch {
+        failToast(error)
+      }
+      saving = false
+    }
+  }
+
+  var body: some View {
+    let locked = !canPerform(.configure)
+    PageSection(
+      title: String(localized: "product.details"),
+      content: VStack(alignment: .leading, spacing: .md) {
+        Field(label: String(localized: "product.field.id"), value: product.id, mono: true)
+        FormField(
+          label: String(localized: "product.field.name"),
+          value: Binding(get: form.name, set: { value in form.name = value }),
+          hint: invalid ? String(localized: "product.invalidName") : none,
+          disabled: saving || locked,
+          invalid: invalid,
+          autocapitalize: "sentences",
+        )
+        FormField(
+          label: String(localized: "product.field.description"),
+          value: Binding(get: form.description, set: { value in form.description = value }),
+          disabled: saving || locked,
+          multiline: true,
+          autocapitalize: "sentences",
+        )
+        HStack(alignment: .top, spacing: .lg) {
+          FormField(
+            label: String(localized: "product.field.unitLabel"),
+            value: Binding(get: form.unitLabel, set: { value in form.unitLabel = value }),
+            hint: String(localized: "product.field.unitLabelHelp"),
+            disabled: saving || locked,
+          )
+          .grow()
+          .frame(minWidth: "192")
+          FormField(
+            label: String(localized: "product.field.statementDescriptor"),
+            value: Binding(get: form.statementDescriptor, set: { value in form.statementDescriptor = value }),
+            hint: String(localized: "product.field.statementDescriptorHelp"),
+            disabled: saving || locked,
+            autocapitalize: "characters",
+          )
+          .grow()
+          .frame(minWidth: "192")
+        }
+        .wrap()
+        HStack {
+          Button(String(localized: "product.save")).style(.solid).loading(saving).disabled(locked).onPress { submit() }
+        }
+        .justify(.end)
+      },
+    )
+  }
+}
+
+/// Archive (or bring back) and delete (`ProductActions`). The gateway refuses deleting a product with prices and says so.
+struct ProductActions: View {
+  let scope: DashboardScope
+  let product: Product
+  let onChanged: () -> Void
+  @State private var archiving = false
+  @State private var deleting = false
+
+  func toggleArchive() {
+    archiving = true
+    Task {
+      do {
+        let updated = try await OrbitSession.shared.dashboard().updateProduct(scope, product.id, jsonObject(["active": Bool.encode(!product.active)]))
+        toast.success(updated.active ? String(localized: "product.unarchivedToast") : String(localized: "product.archivedToast"))
+        onChanged()
+      } catch {
+        failToast(error)
+      }
+      archiving = false
+    }
+  }
+
+  func remove() {
+    deleting = true
+    Task {
+      do {
+        try await OrbitSession.shared.dashboard().deleteProduct(scope, product.id)
+        toast.success(String(localized: "product.deleted"))
+        replace(href: "/products")
+      } catch {
+        failToast(error)
+      }
+      deleting = false
+    }
+  }
+
+  var body: some View {
+    let locked = !canPerform(.configure)
+    VStack(alignment: .leading, spacing: .sm) {
+      HStack(alignment: .center, spacing: .sm) {
+        Button(product.active ? String(localized: "product.archive") : String(localized: "product.unarchive"))
+          .style(.outline)
+          .size(.sm)
+          .loading(archiving)
+          .disabled(locked)
+          .onPress { toggleArchive() }
+        Button(String(localized: "product.delete"))
+          .style(.outline)
+          .tint(.danger)
+          .size(.sm)
+          .loading(deleting)
+          .disabled(locked)
+          .onPress { remove() }
+      }
+      .wrap()
+      Text(String(localized: "product.deleteHelp")).font("caption-1").foreground(.muted)
+    }
+  }
+}
+
+/// One price (`PriceRow`): its status, whether it is the default, what it costs, its id, lookup key, tax behaviour and creation; make it
+/// the default, archive it or bring it back.
+struct PriceRow: View {
+  let scope: DashboardScope
+  let product: Product
+  let price: Price
+  let onChanged: () -> Void
+  @State private var updating = false
+  @State private var defaulting = false
+  @Environment(\.locale) private var locale
+
+  func toggleActive() {
+    updating = true
+    Task {
+      do {
+        let _ = try await OrbitSession.shared.dashboard().updatePrice(scope, price.id, jsonObject(["active": Bool.encode(!price.active)]))
+        toast.success(String(localized: "product.price.updated"))
+        onChanged()
+      } catch {
+        failToast(error)
+      }
+      updating = false
+    }
+  }
+
+  func makeDefault() {
+    defaulting = true
+    Task {
+      do {
+        let _ = try await OrbitSession.shared.dashboard().updateProduct(scope, product.id, jsonObject(["default_price": String.encode(price.id)]))
+        toast.success(String(localized: "product.saved"))
+        onChanged()
+      } catch {
+        failToast(error)
+      }
+      defaulting = false
+    }
+  }
+
+  var body: some View {
+    let locked = !canPerform(.configure)
+    let isDefault = referenceId(product.defaultPrice) == price.id
+    VStack(alignment: .leading, spacing: .sm) {
+      HStack(alignment: .center, spacing: .sm) {
+        Badge(price.active ? String(localized: "product.price.active") : String(localized: "product.price.archived"))
+          .style(.subtle)
+          .tint(price.active ? .success : .neutral)
+          .size(.labelSmall)
+        if isDefault {
+          Badge(String(localized: "product.price.default")).style(.subtle).tint(.info).size(.labelSmall)
+        }
+        Text(formatPriceLabel(price)).font("body-2").weight(.semibold).selectable()
+      }
+      .wrap()
+      HStack(alignment: .center, spacing: .lg) {
+        Text(price.id).font("caption-1").font("mono").foreground(.muted).selectable()
+        if let key = price.lookupKey {
+          Text(key).font("caption-1").font("mono").foreground(.muted).selectable()
+        }
+        Text(String(localized: "price.tax.\(price.taxBehavior)")).font("caption-1").foreground(.muted)
+        Text(formatInstant(price.created, locale: locale.identifier)).font("caption-1").foreground(.muted)
+      }
+      .wrap()
+      HStack(alignment: .center, spacing: .sm) {
+        if !isDefault && price.active {
+          Button(String(localized: "product.price.makeDefault")).style(.outline).size(.sm).loading(defaulting).disabled(locked).onPress { makeDefault() }
+        }
+        Button(price.active ? String(localized: "product.price.archive") : String(localized: "product.price.unarchive"))
+          .style(.outline)
+          .size(.sm)
+          .loading(updating)
+          .disabled(locked)
+          .onPress { toggleActive() }
+      }
+      .wrap()
+    }
+    .padding(.vertical, .md)
+    .border(.border, .hairline, .bottom)
+    .frame(width: .full)
+  }
+}
+
+/// A new price for the product (`AddPrice`).
+struct AddPrice: View {
+  let scope: DashboardScope
+  let product: Product
+  let onChanged: () -> Void
+  @State private var form = EMPTY_PRICE_FORM
+  @State private var invalid: String? = none
+  @State private var creating = false
+
+  func submit() {
+    let result = buildCreatePriceBody(product.id, form)
+    invalid = refusalOf(result)
+    guard let fields = bodyOf(result) else { return }
+    creating = true
+    Task {
+      do {
+        let _ = try await OrbitSession.shared.dashboard().createPrice(scope, jsonObject(fields))
+        toast.success(String(localized: "product.price.added"))
+        form = EMPTY_PRICE_FORM
+        onChanged()
+      } catch {
+        failToast(error)
+      }
+      creating = false
+    }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .lg) {
+      PriceFields(form: $form, invalid: invalid, disabled: creating)
+      HStack {
+        Button(String(localized: "product.price.add")).style(.solid).loading(creating).onPress { submit() }
+      }
+      .justify(.end)
+    }
+    .padding(.top, .sm)
+  }
+}
+
+/// The product's prices (`Prices`), a page of the gateway's maximum at a time, and the form that adds one.
+struct Prices: View {
+  let scope: DashboardScope
+  let product: Product
+  /// Bumped by every write on the product: the prices are read again.
+  let version: Int
+  let onChanged: () -> Void
+  @State private var rows: [Price] = []
+  @State private var hasMore = false
+  @State private var loading = true
+  @State private var loadingMore = false
+  @State private var failure: ErrorState? = none
+
+  func load() async {
+    failure = none
+    do {
+      let page = try await OrbitSession.shared.dashboard().prices(scope, product: product.id)
+      rows = page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func more() async {
+    guard let last = rows.last else { return }
+    loadingMore = true
+    do {
+      let page = try await OrbitSession.shared.dashboard().prices(scope, product: product.id, startingAfter: last.id)
+      rows = rows + page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loadingMore = false
+  }
+
+  var body: some View {
+    PageSection(
+      title: String(localized: "product.prices"),
+      description: String(localized: "product.pricesIntro"),
+      content: VStack(alignment: .leading, spacing: .md) {
+        if loading {
+          PageSkeleton(kind: .table, rows: 3, label: String(localized: "product.prices"))
+        } else if let state = failure {
+          StateView(state: state, onRetry: { Task { await load() } })
+        } else {
+          VStack(alignment: .leading, spacing: .none) {
+            if rows.isEmpty {
+              EmptyState(String(localized: "product.prices.empty.title")).style(.compact).description(String(localized: "product.prices.empty.body"))
+            }
+            for price in rows {
+              PriceRow(scope: scope, product: product, price: price, onChanged: onChanged).id(price.id)
+            }
+          }
+          ListFooter(count: rows.count, hasMore: hasMore, loading: loadingMore, onMore: { Task { await more() } })
+        }
+        if canPerform(.configure) {
+          AddPrice(scope: scope, product: product, onChanged: onChanged)
+        }
+      },
+    )
+    .task(id: "\(product.id)|\(version)") { await load() }
+  }
+}
+
+/// The features this product grants (`ProductFeatures`, ADR 0018 §6): what an app checks to grant access.
+struct ProductFeatures: View {
+  let scope: DashboardScope
+  let product: Product
+  @State private var attached: [CatalogProductFeature] = []
+  @State private var features: [CatalogFeature] = []
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+  @State private var choice = ""
+  @State private var attaching = false
+  @State private var detaching: String? = none
+
+  func load() async {
+    failure = none
+    do {
+      attached = try await OrbitSession.shared.dashboard().catalogProductFeatures(scope, product.id).data
+      features = try await OrbitSession.shared.dashboard().catalogFeatures(scope).data
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func attach() {
+    if choice.isEmpty { return }
+    attaching = true
+    Task {
+      do {
+        let _ = try await OrbitSession.shared.dashboard().attachCatalogFeature(scope, product.id, choice)
+        toast.success(String(localized: "product.features.attached"))
+        choice = ""
+        await load()
+      } catch {
+        failToast(error)
+      }
+      attaching = false
+    }
+  }
+
+  func detach(_ attachmentId: String) {
+    detaching = attachmentId
+    Task {
+      do {
+        try await OrbitSession.shared.dashboard().detachCatalogFeature(scope, product.id, attachmentId)
+        toast.success(String(localized: "product.features.detached"))
+        await load()
+      } catch {
+        failToast(error)
+      }
+      detaching = none
+    }
+  }
+
+  var body: some View {
+    let allowed = canPerform(.money)
+    let granted = attached.map { $0.entitlementFeature.id }
+    let options = features.filter { $0.active && !granted.contains($0.id) }.map { ChoiceOption(value: $0.id, label: "\($0.name) (\($0.lookupKey))") }
+    VStack(alignment: .leading, spacing: .none) {
+      if loading {
+        PageSkeleton(kind: .table, rows: 3, label: String(localized: "product.features"))
+      } else if let state = failure {
+        StateView(state: state, onRetry: { Task { await load() } })
+      } else {
+        PageSection(
+          title: String(localized: "product.features"),
+          description: String(localized: "product.featuresIntro"),
+          content: VStack(alignment: .leading, spacing: .md) {
+            PermissionNotice(action: .money)
+            VStack(alignment: .leading, spacing: .none) {
+              if attached.isEmpty {
+                Text(String(localized: "product.features.none")).font("body-2").foreground(.muted)
+              }
+              for row in attached {
+                HStack(alignment: .center, spacing: .sm) {
+                  Text(row.entitlementFeature.name).font("body-2").weight(.semibold)
+                  Text(row.entitlementFeature.lookupKey).font("caption-1").font("mono").foreground(.muted).selectable().grow()
+                  Button(String(localized: "product.features.detach"))
+                    .style(.outline)
+                    .size(.sm)
+                    .loading(detaching == row.id)
+                    .disabled(!allowed)
+                    .onPress { detach(row.id) }
+                }
+                .wrap()
+                .padding(.vertical, .sm)
+                .border(.border, .hairline, .bottom)
+                .id(row.id)
+              }
+            }
+            if !options.isEmpty && allowed {
+              HStack(alignment: .bottom, spacing: .sm) {
+                Choice(label: String(localized: "product.features.choose"), value: $choice, options: options, disabled: attaching)
+                  .grow()
+                  .frame(minWidth: "192")
+                Button(String(localized: "product.features.attach")).style(.solid).size(.sm).loading(attaching).onPress { attach() }
+              }
+              .wrap()
+              .padding(.top, .sm)
+            }
+          },
+        )
+      }
+    }
+    .task(id: product.id) { await load() }
+  }
+}
+
+/// One product, read and drawn (`ProductLoader` and `ProductDetail`).
+public struct ProductDetail: View {
+  public let scope: DashboardScope
+  public let id: String
+  @State private var product: Product? = none
+  @State private var failure: ErrorState? = none
+  @State private var version = 0
+
+  func load() async {
+    failure = none
+    do {
+      product = try await OrbitSession.shared.dashboard().product(scope, id)
+    } catch {
+      failure = errorState(error)
+    }
+  }
+
+  func refresh() { version += 1 }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      if let state = failure, product == none {
+        if isNotFoundState(state) {
+          NotFoundState(title: String(localized: "product.notFound"))
+        } else {
+          StateView(state: state, onRetry: { Task { await load() } })
+        }
+      } else if let current = product {
+        HStack(alignment: .center, spacing: .md) {
+          Text(current.name).font("title-1").weight(.bold).selectable()
+          ProductStatusBadge(active: current.active)
+        }
+        .wrap()
+        PermissionNotice(action: .configure)
+        ProductActions(scope: scope, product: current, onChanged: { refresh() })
+        DetailLayout(
+          main: VStack(alignment: .leading, spacing: "2xl") {
+            Prices(scope: scope, product: current, version: version, onChanged: { refresh() })
+            ProductFeatures(scope: scope, product: current)
+          },
+          aside: EditProduct(scope: scope, product: current, onChanged: { refresh() }).id("\(current.updated)"),
+        )
+      } else {
+        PageSkeleton(kind: .detail, label: String(localized: "product.title"))
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(id)|\(version)") { await load() }
+  }
+}

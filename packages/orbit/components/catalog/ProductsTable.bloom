@@ -1,0 +1,122 @@
+// The catalog list (`app/(orbit)/products/index.tsx`): Stripe's table of products, name and description, pricing, status and dates, a row
+// opening the product; the active filter above it.
+
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+
+/// The active filter's values (`ProductFilter`): `active` sellable, `archived`, `all` both.
+public func productFilterActive(_ filter: String) -> Bool? {
+  switch filter {
+  case "active": return true
+  case "archived": return false
+  default: return none
+  }
+}
+
+/// The filter (`ActiveFilter`): Active, Archived, All.
+public struct ProductActiveFilter: View {
+  @Binding public var value: String
+
+  public var body: some View {
+    Choice(
+      label: String(localized: "products.filter"),
+      value: $value,
+      options: [
+        ChoiceOption(value: "active", label: String(localized: "products.filter.active")),
+        ChoiceOption(value: "archived", label: String(localized: "products.filter.archived")),
+        ChoiceOption(value: "all", label: String(localized: "products.filter.all")),
+      ],
+      small: true,
+    )
+    .frame(width: "224")
+  }
+}
+
+/// A product's status as a badge.
+public struct ProductStatusBadge: View {
+  public let active: Bool
+
+  public var body: some View {
+    Badge(active ? String(localized: "products.active") : String(localized: "products.archived"))
+      .style(.subtle)
+      .tint(active ? .success : .neutral)
+      .size(.labelSmall)
+  }
+}
+
+/// A list's instant (`Timestamp`): the short form, the full one under the pointer.
+public struct CatalogTimestamp: View {
+  public let seconds: Int
+  @Environment(\.locale) private var locale
+
+  public var body: some View {
+    Text(formatShortInstant(seconds, locale: locale.identifier))
+      .font("body-2")
+      .foreground(.muted)
+      .lines(1)
+      .help(formatInstant(seconds, locale: locale.identifier))
+  }
+}
+
+/// A product's default price (its id, in the mono face), or "No price".
+struct PricingCell: View {
+  let price: String?
+
+  var body: some View {
+    if let id = price {
+      Text(id).font("mono").lines(1)
+    } else {
+      Text(String(localized: "products.noPrice")).font("body-2").foreground(.muted).lines(1)
+    }
+  }
+}
+
+public struct ProductsTable: View {
+  public let products: [Product]
+  /// What the table shows with no rows.
+  public let empty: View
+
+  public var body: some View {
+    if products.isEmpty {
+      empty
+    } else {
+      Table {
+        TableHeader {
+          TableColumn(String(localized: "list.column.name")).share(4).minWidth("224")
+          TableColumn(String(localized: "products.column.pricing")).share(2).minWidth("140")
+          TableColumn(String(localized: "list.column.status")).share(1).minWidth("96")
+          TableColumn(String(localized: "list.column.created")).share(2).minWidth("140")
+          TableColumn(String(localized: "products.column.updated")).share(2).minWidth("140")
+        }
+        TableBody {
+          for product in products {
+            let price = referenceId(product.defaultPrice)
+            TableRow {
+              TableCell(
+                VStack(alignment: .leading, spacing: .none) {
+                  Text(product.name).font("body-2").weight(.medium).lines(1)
+                  Text(product.description ?? product.id).font("caption-1").foreground(.muted).lines(1)
+                },
+              )
+              .share(4)
+              .minWidth("224")
+              TableCell(PricingCell(price: price))
+              .share(2)
+              .minWidth("140")
+              TableCell(ProductStatusBadge(active: product.active)).share(1).minWidth("96")
+              TableCell(CatalogTimestamp(seconds: product.created)).share(2).minWidth("140")
+              TableCell(CatalogTimestamp(seconds: product.updated)).share(2).minWidth("140")
+            }
+            .onPress { push(href: "/products/\(product.id)") }
+            .label("\(String(localized: "product.title")) \(product.name)")
+            .id(product.id)
+          }
+        }
+      }
+      .size(.sm)
+      .minWidth("768")
+      .label(String(localized: "products.title"))
+    }
+  }
+}

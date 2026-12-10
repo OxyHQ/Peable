@@ -1,0 +1,65 @@
+// What the signed-in person may do on the selected application (`src/scope/permissions.ts`, `useDashboardPermissions.ts`) and the notice
+// a section shows where a write is held back (`PermissionNotice` of `src/ui/states.tsx`). The map is the gateway's own
+// (`@peable.to/contracts/vocabulary`: `DASHBOARD_PERMISSIONS`, `allowsDashboardAction`), so Orbit hides what the gateway would refuse.
+
+import OrbitApi
+import ScopeKit
+
+/// A dashboard action, and the Oxy application permission it needs (`DASHBOARD_PERMISSIONS`).
+public enum DashboardAction: String, Equatable {
+  /// Every read, the searches and a report run.
+  case read
+  /// The integration's configuration: branding, the catalog, checkout sessions and payment links, payment methods.
+  case configure
+  /// Webhook endpoints and their signing secrets.
+  case webhooks
+  /// Money and who receives it: the merchant registration, the provider account, payouts, disputes, billing, Peable Tax changes.
+  case money
+  /// Peable Tax reads and previews.
+  case taxRead
+}
+
+/// The permission `action` needs.
+public func dashboardPermission(_ action: DashboardAction) -> String {
+  switch action {
+  case .read: return "app:read"
+  case .configure: return "app:update"
+  case .webhooks: return "webhooks:update"
+  case .money: return "billing:manage"
+  case .taxRead: return "billing:read"
+  }
+}
+
+/// Whether `held` (Oxy's `callerMembership.permissions`) allows `action`; whoever may manage billing may read it.
+public func allowsDashboardAction(_ held: [String], _ action: DashboardAction) -> Bool {
+  let required = dashboardPermission(action)
+  if held.contains(required) { return true }
+  return required == "billing:read" && held.contains("billing:manage")
+}
+
+/// Whether the person may perform `action` on the selected application (`can`).
+///
+/// TODO(peable: ScopeKit's `OxyApplication` decodes `callerMembership.permissions`): the ported scope does not read the person's
+/// permissions from `/applications` yet, so with no list to judge, nothing is held back here; the gateway still refuses what the person
+/// lacks (`permission_required`) and the screen shows its refusal. Once the scope carries the list, this is
+/// `allowsDashboardAction(held, action)` over it, and no list allows nothing.
+@MainActor
+public func canPerform(_ action: DashboardAction) -> Bool {
+  if ScopeStore.shared.applicationId == none { return false }
+  return true
+}
+
+/// The reason a section's writes are held back, said once (`PermissionNotice` with an `action`): nothing when the person may.
+public struct PermissionNotice: View {
+  public let action: DashboardAction
+
+  public var body: some View {
+    if !canPerform(action) && ScopeStore.shared.applicationId != none {
+      let readOnly = action != .read && action != .taxRead
+      EmptyState(readOnly ? String(localized: "state.permission.readOnlyTitle") : String(localized: "state.permission.title"))
+        .style(.compact)
+        .description(String(localized: "state.permission.body", args: ["permission": dashboardPermission(action)]))
+        .action(Button(String(localized: "state.permission.action")).onPress { openExternal(OXY_CONSOLE_URL) })
+    }
+  }
+}

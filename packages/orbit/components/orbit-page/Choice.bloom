@@ -1,0 +1,35 @@
+// A labelled select over plain `{value, label}` options (`src/ui/Choice.tsx`): Bloom's `Picker` under its caption.
+// TODO(bloom: Compose draws `Picker`): Android's backend does not draw it yet (`bloom check` names it), and a `bloom check` build
+// names no platform, so there is no `#if os(web)` stand-in to put beside it.
+
+/// One option of a `Choice`.
+public struct ChoiceOption: Equatable {
+  public let value: String
+  public let label: String
+}
+
+public struct Choice: View {
+  public let label: String
+  @Binding public var value: String
+  public let options: [ChoiceOption]
+  public var placeholder: String? = none
+  public var disabled: Bool = false
+  public var small: Bool = false
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "6") {
+      Text(label).font("caption-1").weight(.medium).foreground(.muted)
+      Picker($value) {
+        for option in options {
+          Option(option.value, option.label).id(option.value)
+        }
+      }
+      .placeholder(placeholder ?? label)
+      .size(small ? .sm : .md)
+      .disabled(disabled)
+      .label(label)
+      .frame(width: .full)
+    }
+    .frame(width: .full)
+  }
+}
