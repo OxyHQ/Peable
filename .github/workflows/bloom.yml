@@ -4,7 +4,8 @@ name: Bloom
 # checkout (`packages/checkout`) and Orbit (`packages/orbit`), held to `bloom check` and `bloom test`.
 #
 # What it checks with: this commit, and the repositories the packages' `bloom.json` read by path at the head of their
-# own `bloom` branch (OxyHQ/Bloom: the compiler and `ui/`; OxyHQ/oxy: OxyCore and OxyServices), checked out beside
+# line (OxyHQ/Bloom's `main`, its only branch since its first official release: the compiler and `ui/`; OxyHQ/oxy's
+# `bloom`: OxyCore and OxyServices), checked out beside
 # this one so `../../../Bloom` and `../../../oxy` resolve. No compiler with the DOM these apps need is published, so it
 # is built from source, cached by Bloom's commit, as Gemies' deploy-web-beta.yml does. The job summary records the SHAs.
 #
@@ -41,7 +42,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           repository: OxyHQ/Bloom
-          ref: bloom
+          ref: main
           path: Bloom
           persist-credentials: false
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
@@ -62,7 +63,7 @@ jobs:
             echo "| repository | branch | commit |"
             echo "| --- | --- | --- |"
             echo "| OxyHQ/Peable | ${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}} | \`$(git -C Peable rev-parse HEAD)\` |"
-            echo "| OxyHQ/Bloom | bloom | \`$bloom_sha\` |"
+            echo "| OxyHQ/Bloom | main | \`$bloom_sha\` |"
             echo "| OxyHQ/oxy | bloom | \`$(git -C oxy rev-parse HEAD)\` |"
           } >>"$GITHUB_STEP_SUMMARY"
       # `bloom test` runs the tests with bun: the bun Peable pins (`packageManager`), read from the workspace root.
