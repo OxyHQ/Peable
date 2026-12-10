@@ -1,0 +1,105 @@
+# Peable on Bloom
+
+Peable's frontends move to pure Bloom (`.bloom`, compiled to the DOM, Compose and SwiftUI; [OxyHQ/Bloom](https://github.com/OxyHQ/Bloom),
+branch `bloom`) on this repository's `bloom` branch. `main` keeps deploying production (the Vite checkout, the Expo Orbit,
+the Expo wallet); `bloom` is merged into `main` when everything works on Bloom. Gemies (`packages/native`) and Mention
+(`packages/frontend`) are the reference migrations: the Expo-like layout (`bloom.json`, `app/` file routes, `components/`,
+`lib/`, `state/`, `assets/`, `locales/`, `public/`).
+
+## Rules the migration keeps
+
+- **Port from the original code, never from screenshots.** On `bloom` the ported TS/React leaves in the same commit as the
+  Bloom version lands (a clean cut, as Gemies did with `packages/app`); `main` keeps the original to port from and to
+  compare against. A package whose `package.json` still holds `bun.lock` keeps that file, without scripts, until the
+  lockfile is cleaned (that needs `bun install`, which the owner approves).
+- **The wire does not change.** `snake_case`, base-unit amounts as strings, instants in Unix seconds. In Bloom an amount
+  is a `String` of base units and is formatted with exact string arithmetic (`PeableMoney`); it never becomes a `Double`.
+- **Payer routes stay anonymous** (checkout): no Oxy sign-in on them. Orbit signs in with Oxy (OxyCore and OxyServices
+  from `OxyHQ/oxy`, branch `bloom`), as Gemies and Mention do.
+- **Bloom owns UI patterns.** A piece more than one app needs goes to Bloom once (BloomUI or the standard library), not
+  into Peable.
+- Pure flow layout, layout right from the first paint, the theme cascading from the root, skeletons and never spinners.
+- No real money in development or tests: fixtures and intercepted requests only. No key, seed or signature is made by any
+  Bloom code in this repository.
+
+## Packages
+
+| Package | Today (`main`) | On `bloom` |
+|---|---|---|
+| `backend`, `contracts`, `shared-types`, `cli` | TS | unchanged |
+| `sdk` | TS server SDK (`@peable.to/sdk`), the payer browser client (`/checkout`), display rates (`/display`) and an RN/web checkout sheet (`/checkout/ui`) | unchanged: it is published to npm and Mention's and oxy's servers and Mention's Expo app consume it. Its payer client and the parts of its UI a Bloom app needs are ported into `pay/bloom` |
+| `pay` | TS FairCoin payment client (`@peable.to/pay`) and its RN sheet (`/ui`) | the TS stays (it signs, and Expo hosts consume it); its UI's pure logic and hand-off move to `pay/bloom` |
+| `pay/bloom` (new) | | **PeablePay**, a Bloom library any Bloom app imports: the payer wire types, the checkout client, money, the FairCoin hand-off |
+| `checkout` | Vite + React hosted checkout (`checkout.peable.to`) | **PeableCheckout**, a Bloom web app with the same URLs |
+| `orbit` | Expo merchant dashboard (`orbit.peable.to`) | **Orbit**, a Bloom app (web and Android) with Oxy sign-in |
+| `frontend` | Expo wallet, FAIRWallet's history | the generic wallet becomes a Bloom package in FAIRWallet that Peable's wallet imports (below); not started |
+
+### Why the TS SDK stays TS
+
+`@peable.to/sdk` is mostly a server client (Node: secret keys, idempotency, retries, webhooks); it never draws and has no
+place in a Bloom app. Bloom apps call the gateway themselves, through PeablePay's client over Bloom's `HTTPClient`. Only
+the payer-side pieces (the anonymous checkout client, the money formatting, the FairCoin hand-off and later the checkout
+sheet) are ported, into `pay/bloom`. The TS UI entries (`@peable.to/sdk/checkout/ui`, `@peable.to/pay/ui`) stay published
+until their consumers (Mention's Expo app) are on Bloom; removing an export is an external API change the owner decides.
+
+## checkout → PeableCheckout
+
+Routes (`packages/checkout/src/App.tsx`), each kept at its URL; the secrets stay in the fragment (`#cs=`, `#client_secret=`):
+
+| Route | Original | Bloom |
+|---|---|---|
+| `/c/:sessionId#cs=` | `SessionRoute` → `CheckoutPage` (order summary, details form, method choice, `CheckoutView`) | `app/c/[sessionId].bloom` |
+| `/l/:linkId` | `LinkRoute` (payment link: quantities, contribution amount, starts a session) | `app/l/[linkId].bloom` |
+| `/i/:intentId#client_secret=` | `IntentRoute` → `CheckoutView` | `app/i/[intentId].bloom` |
+| `/embed/:sessionId` | `EmbedRoute` (the SDK's embedded checkout, postMessage protocol) | `app/embed/[sessionId].bloom` |
+| `/invoice/:token` | `InvoiceRoute` (hosted invoice) | `app/invoice/[token].bloom` |
+| `/portal/:token` | `PortalRoute` (customer portal: subscriptions, payment method) | `app/portal/[token].bloom` |
+| `*` | `NotFoundRoute` | `app/+not-found.bloom` |
+
+Pieces: `BrandHeader`, `OrderSummary`, `DetailsForm`, `PaymentMethodChoice`, `CheckoutView`, `PayWithPeable` (QR on desktop,
+the `peable://` link on a phone), `StatusPanel`, `DisplayCurrency`, `CardPayment`, `SetupPayment`, `PortalPaymentMethod`,
+the 15 locales (`src/i18n/locales/*.ts` → `locales/*.json`).
+
+## orbit → Orbit
+
+The shell (`src/shell`: the sidebar of `destinations.ts`, the search, the merchant scope) and 60 screens under
+`app/(orbit)/`: home, balances, payouts, payments, customers, products, disputes, radar, reviews, links, terminal,
+subscriptions, invoices, quotes, billing, connect, reports, tax (8 pages), contributions, account, identity, branding,
+developers (events, logs), settings (business, team). The API is `src/api/dashboard.ts` (1,400 lines over
+`transport.ts`, Oxy's bearer). Bloom bases: BloomUI's `AppShell` and `Sidebar` (the docked sidebar and the drawer),
+`SettingsDialog` for settings, `DataTable`/`List` for the lists, `GroupedSection` for the detail pages, the Oxy session of
+OxyCore and the sign-in dialog of OxyServices.
+
+Order: the shell and sign-in, then home, payments (list and detail), balances and payouts, then the rest by use.
+
+## What Bloom does not have yet
+
+| Need | Where | Plan |
+|---|---|---|
+| The card provider's fields (its Elements iframes: card, wallets, `confirmPayment`, `confirmSetup`) | checkout's card rail, the portal's payment method, the SDK sheet | a generic Bloom piece that hosts a third party's web content (an iframe on the web, a WebView on Android) with a message channel; until then the Bloom checkout shows the card rail as unavailable and the FairCoin rail works. Blocks the merge into `main` |
+| A socket.io client (the gateway's realtime) | checkout's live payment status | Bloom's `WebSocket` carries Engine.IO v4; a small `SocketIO` client belongs in Bloom's standard library (`Data.bloom`'s `EventSocket` already names socket.io's shape). Until then the page reads the payment again when the payer comes back to it, the original's fallback |
+| A checkout sheet (the old `@oxy.so/bloom/checkout-sheet`) | the SDK's `PeableCheckoutSheet`, Mention's Plus and Boost | BloomUI `CheckoutSheet`, generic (items, totals, method rows, a pay button), with Peable's methods as content |
+| An amount field (decimal text that becomes base units) | the pay sheet, links' contribution amount, Orbit's forms | PeablePay's `FairAmount` parsing first; a generic `AmountField` in Bloom once a second app needs it |
+| QR | the hand-off | Bloom has it (`QRCode`, `QRCodeView`) |
+
+## The wallet (FAIRWallet and Peable's `frontend`)
+
+`packages/frontend` is FAIRWallet's history with Peable's parts on top, kept in step by `scripts/fairwallet-pick.sh`
+(upstream `FairCoinOfficial/FAIRWallet`). On Bloom the sharing becomes a dependency instead of picks:
+
+- **FAIRWallet** (`FairCoinOfficial/FAIRWallet`, branch `bloom`) holds the generic wallet as a Bloom package
+  (`FAIRWallet`: the accounts, balances, history, send and receive screens, the chain over the Explorer HTTP API, the
+  wallet's state) and its own app around it.
+- **Peable's wallet** (`packages/frontend` on `bloom`) is a Bloom app that depends on that package by path and adds only
+  Peable's parts (Oxy identity, payments to people, the organization wallet, the checkout hand-off).
+- `scripts/fairwallet-pick.sh` and `docs/agent-rules/frontend-is-fairwallet.md` go once Peable's wallet builds on the
+  package.
+- Keys, seeds and signing need a Bloom crypto module reviewed on its own (the Keystore on Android, WebCrypto on the web);
+  nothing of it is written before that review. It is the wallet's first blocker.
+
+## CI
+
+`.github/workflows/bloom.yml` (on pushes and pull requests to `bloom`): builds the compiler from OxyHQ/Bloom's `bloom`
+(cached by commit, as Gemies' `deploy-web-beta.yml` does), checks out OxyHQ/oxy's `bloom` beside it, and runs
+`bloom check` and `bloom test` in `pay/bloom`, `checkout` and `orbit`. No beta deploy exists for these apps, so none
+runs; the Pages deploys stay on `main`.
