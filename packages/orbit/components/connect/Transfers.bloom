@@ -1,0 +1,314 @@
+// Settlements paid to sellers (`src/connect/Transfers.tsx` and `TransferRow.tsx`): every one, or one seller's, each with what it paid, to
+// whom and out of which payment, and its reversals; a paid settlement can be taken back, some or all of it.
+
+import ConnectKit
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+
+/// A status as a subtle badge in its tone (`ToneBadge` of `src/ui/StatusBadge.tsx`).
+struct ConnectBadge: View {
+  let label: String
+  let tone: Tone
+
+  var body: some View {
+    Badge(label).style(.subtle).tint(tone).size(.labelSmall)
+  }
+}
+
+/// Where Orbit keeps a reversal instruction until the gateway answers it (the original's `AsyncStorage`).
+let REVERSAL_STORE = KeyValueStore(name: "orbit-connect")
+
+/// A settlement's reversals (`Reversals`), read once someone opens them.
+struct TransferReversals: View {
+  let scope: DashboardScope
+  let transfer: Transfer
+  /// Bumped after a reversal, so the list is read again.
+  let generation: Int
+  @State private var reversals: [TransferReversal] = []
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+  @Environment(\.locale) private var locale
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      reversals = try await OrbitSession.shared.dashboard().transferReversals(scope, transfer.id).data
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .sm) {
+      if loading {
+        PageSkeleton(kind: .table, rows: 2, label: String(localized: "connect.reversals"))
+      } else if let state = failure {
+        StateView(state: state, onRetry: { Task { await load() } })
+      } else if reversals.isEmpty {
+        Text(String(localized: "connect.reversals.none")).font("caption-1").foreground(.muted)
+      } else {
+        for reversal in reversals {
+          HStack(alignment: .center, spacing: .md) {
+            ConnectBadge(label: reversalStatusLabel(reversal.status), tone: reversalStatusTone(reversal.status))
+            Text(formatAmount(reversal.amount, normalizeCurrency(reversal.currency))).font("body-2").weight(.semibold)
+            Text(formatInstant(reversal.created, locale: locale.identifier)).font("caption-1").foreground(.muted)
+            Text("\(reversal.id) · \(reversal.externalRef)").font("caption-1").font("mono").foreground(.muted).selectable()
+            if let message = reversal.failureMessage {
+              Text(message).font("caption-1").foreground(.destructive).selectable()
+            }
+          }
+          .wrap()
+          .id(reversal.id)
+        }
+      }
+    }
+    .task(id: "\(transfer.id)|\(generation)") { await load() }
+  }
+}
+
+/// Take some or all of a settlement back (`Reverse`). The instruction (its amount and its `external_ref`, which is also the
+/// `Idempotency-Key`) is kept on the device until the gateway answers, so a retry after a lost answer, or a reload, is the same reversal
+/// and never a second one.
+struct ReverseTransfer: View {
+  let scope: DashboardScope
+  let transfer: Transfer
+  let onReversed: () -> Void
+  @State private var amount = ""
+  @State private var invalid: String? = none
+  @State private var pending: PendingReversal? = none
+  @State private var reversing = false
+
+  func storageKey() -> String {
+    pendingReversalStorageKey(applicationId: scope.applicationId, environment: scope.environment.rawValue, transferId: transfer.id)
+  }
+
+  func forget() {
+    pending = none
+    REVERSAL_STORE.remove(storageKey())
+  }
+
+  func send(_ instruction: PendingReversal) {
+    reversing = true
+    let currency = normalizeCurrency(transfer.currency)
+    Task {
+      do {
+        let body = jsonObject(["amount": String.encode(instruction.body.amount), "external_ref": String.encode(instruction.body.externalRef)])
+        let updated = try await OrbitSession.shared.dashboard().reverseTransfer(scope, transfer.id, body, idempotencyKey: instruction.body.externalRef)
+        forget()
+        amount = ""
+        toast.success(String(localized: "connect.reverse.done", args: ["amount": formatAmount(updated.reversal.amount, currency)]))
+        onReversed()
+      } catch {
+        // A refusal is the gateway's answer: nothing was reversed, so the instruction is dropped. No answer at all keeps it, to retry as is.
+        if !outcomeUnknown(error) { forget() }
+        toast.error(describeError(error, fallback: String(localized: "error.generic")))
+      }
+      reversing = false
+    }
+  }
+
+  func submit() {
+    if let kept = pending {
+      send(kept)
+      return
+    }
+    switch parseReversalAmount(amount, amount: transfer.amount, reversed: transfer.amountReversed, currency: transfer.currency) {
+    case let .refused(reason):
+      invalid = reason
+    case let .ok(units):
+      invalid = none
+      let instruction = PendingReversal(transfer: transfer.id, body: PendingReversalBody(amount: units, externalRef: newReversalRef(randomUUID())))
+      pending = instruction
+      REVERSAL_STORE.set(JSON.encode(PendingReversal.self, instruction), for: storageKey())
+      send(instruction)
+    }
+  }
+
+  var body: some View {
+    let currency = normalizeCurrency(transfer.currency)
+    VStack(alignment: .leading, spacing: .md) {
+      if let kept = pending {
+        Admonition {
+          Text(String(localized: "connect.reverse.pending", args: ["amount": formatAmount(kept.body.amount, currency)]))
+        }
+        .style(.warning)
+        .frame(width: .full)
+      } else {
+        FormField(
+          label: String(localized: "connect.reverse.amount", args: ["currency": currency]),
+          value: $amount,
+          hint: invalid.map { String(localized: "connect.reverse.invalid.\($0)", args: ["decimals": "\(amountDecimals(currency))"]) }
+            ?? String(localized: "connect.reverse.help", args: ["amount": formatAmount(reversibleAmount(amount: transfer.amount, reversed: transfer.amountReversed), currency)]),
+          disabled: reversing,
+          invalid: invalid != none,
+          keyboard: .decimal,
+        )
+      }
+      HStack(alignment: .center, spacing: .sm) {
+        Button(pending != none ? String(localized: "connect.reverse.retry") : String(localized: "connect.reverse.submit"))
+          .style(.solid)
+          .tint(.danger)
+          .size(.sm)
+          .loading(reversing)
+          .onPress { submit() }
+        if pending != none && !reversing {
+          Button(String(localized: "connect.reverse.discard")).style(.outline).size(.sm).onPress { forget() }
+        }
+      }
+      .wrap()
+    }
+    .task(id: storageKey()) { pending = parsePendingReversal(REVERSAL_STORE.string(storageKey()), transfer.id) }
+  }
+}
+
+/// One settlement (`TransferRow`): what it paid, to whom, out of which payment, and its reversals.
+// TODO(orbit: dashboard permissions): the original offers Reverse only with `money` (`billing:manage`); the scope does not read the person's
+// application permissions yet, so the gateway's refusal is what says no.
+struct TransferRow: View {
+  let scope: DashboardScope
+  let transfer: Transfer
+  let showSeller: Bool
+  let onChanged: () -> Void
+  @State private var open = false
+  @State private var generation = 0
+  @Environment(\.locale) private var locale
+
+  var body: some View {
+    let currency = normalizeCurrency(transfer.currency)
+    let seller = referenceId(transfer.connectedAccount) ?? ""
+    let payment = referenceId(transfer.paymentIntent) ?? ""
+    VStack(alignment: .leading, spacing: .sm) {
+      HStack(alignment: .center, spacing: .sm) {
+        HStack(alignment: .center, spacing: .sm) {
+          ConnectBadge(label: transferStatusLabel(transfer.status), tone: transferStatusTone(transfer.status))
+          Text(formatAmount(transfer.amount, currency)).font("body-2").weight(.semibold)
+          if transfer.amountReversed != "0" {
+            Text(String(localized: "connect.transfer.reversed", args: ["amount": formatAmount(transfer.amountReversed, currency)])).font("caption-1").foreground(.muted)
+          }
+          Text(formatInstant(transfer.created, locale: locale.identifier)).font("caption-1").foreground(.muted)
+        }
+        .wrap()
+        .grow()
+        .frame(minWidth: "256")
+        Button(open ? String(localized: "connect.transfer.hide") : String(localized: "connect.transfer.show")).style(.outline).size(.sm).onPress { open = !open }
+      }
+      .wrap()
+      .justify(.between)
+      HStack(alignment: .center, spacing: .lg) {
+        Text("\(transfer.id) · \(transfer.externalRef)").font("caption-1").font("mono").foreground(.muted).selectable()
+        Button(payment).style(.plain).size(.sm).link("/payments/\(payment)").label("\(String(localized: "payment.title")) \(payment)").onPress { push(href: "/payments/\(payment)") }
+        if showSeller {
+          Button(seller).style(.plain).size(.sm).link(sellerPath(seller)).label("\(String(localized: "connect.seller")) \(seller)").onPress { push(href: sellerPath(seller)) }
+        }
+      }
+      .wrap()
+      if let message = transfer.failureMessage {
+        Text(message).font("caption-1").foreground(.destructive).selectable()
+      }
+      if open {
+        VStack(alignment: .leading, spacing: .lg) {
+          Text(String(localized: "connect.reversals")).font("body-2").weight(.semibold)
+          TransferReversals(scope: scope, transfer: transfer, generation: generation)
+          if canReverse(transfer) {
+            ReverseTransfer(scope: scope, transfer: transfer, onReversed: {
+              generation += 1
+              onChanged()
+            })
+          }
+        }
+        .padding(.lg)
+        .border(.border, .hairline)
+        .corner(.xl)
+        .frame(width: .full)
+      }
+    }
+    .padding(.vertical, .lg)
+    .border(.border, .hairline, .bottom)
+    .frame(width: .full)
+  }
+}
+
+/// Every settlement paid to a seller, or one seller's when `seller` is given (`Transfers`).
+public struct Transfers: View {
+  public let scope: DashboardScope
+  public let seller: String?
+  @State private var rows: [Transfer] = []
+  @State private var hasMore = false
+  @State private var loading = true
+  @State private var loadingMore = false
+  @State private var failure: ErrorState? = none
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      let page = try await OrbitSession.shared.dashboard().transfers(scope, seller: seller)
+      rows = page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  /// After a reversal: the first page read again in place, as the original's invalidation refetches it, with no skeleton.
+  func refresh() async {
+    if let page = try? await OrbitSession.shared.dashboard().transfers(scope, seller: seller) {
+      rows = page.data
+      hasMore = page.hasMore
+    }
+  }
+
+  func more() async {
+    guard let last = rows.last else { return }
+    loadingMore = true
+    do {
+      let page = try await OrbitSession.shared.dashboard().transfers(scope, seller: seller, startingAfter: last.id)
+      rows = rows + page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loadingMore = false
+  }
+
+  /// No merchant in this mode: the page's own gate says so, this section says nothing.
+  func merchantMissing() -> Bool {
+    guard let state = failure else { return false }
+    if case .merchantMissing = state { return true }
+    return false
+  }
+
+  func content() -> View {
+    VStack(alignment: .leading, spacing: .none) {
+      if rows.isEmpty {
+        EmptyState(String(localized: "connect.transfers.empty.title")).style(.compact).description(String(localized: "connect.transfers.empty.body"))
+      } else {
+        for transfer in rows {
+          TransferRow(scope: scope, transfer: transfer, showSeller: seller == none, onChanged: { Task { await refresh() } }).id(transfer.id)
+        }
+      }
+      ListFooter(count: rows.count, hasMore: hasMore, loading: loadingMore, onMore: { Task { await more() } })
+    }
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: .none) {
+      if loading {
+        PageSkeleton(kind: .table, label: String(localized: "connect.transfers"))
+      } else if !merchantMissing() {
+        if let state = failure, rows.isEmpty {
+          StateView(state: state, onRetry: { Task { await load() } })
+        } else {
+          PageSection(title: String(localized: "connect.transfers"), description: String(localized: "connect.transfersIntro"), content: content())
+        }
+      }
+    }
+    .frame(width: .full)
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(seller ?? "all")") { await load() }
+  }
+}

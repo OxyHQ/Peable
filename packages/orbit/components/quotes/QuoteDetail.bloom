@@ -1,0 +1,273 @@
+// One quote (`app/(orbit)/quotes/[id].tsx`): its total, status and id with its key facts, what its status allows, its lines and totals and
+// its timeline, beside every attribute it has.
+
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+import QuotesKit
+
+/// What a quote's status allows (`Actions`): edit, finalize, accept or cancel (the last two confirmed first), and its PDF.
+// TODO(orbit: dashboard permissions): the original disables the writes without `money` and says why (`PermissionNotice`); the scope does
+// not read the person's application permissions yet, so the gateway's refusal is what says no.
+struct QuoteActions: View {
+  let scope: DashboardScope
+  let quote: Quote
+  let onChanged: (Quote) -> Void
+  @State private var confirming: String? = none
+  @State private var acting: String? = none
+
+  func act(_ action: String) {
+    acting = action
+    Task {
+      do {
+        let updated = try await OrbitSession.shared.dashboard().quoteAction(scope, quote.id, action)
+        confirming = none
+        toast.success(String(localized: "quote.done.\(action)"))
+        onChanged(updated)
+      } catch {
+        confirming = none
+        let reason = describeError(error, fallback: String(localized: "error.generic"))
+        // A finalize that fails (tax fails closed) leaves the quote a draft, and says so.
+        toast.error(action == "finalize" ? String(localized: "quote.finalizeFailed", args: ["reason": reason]) : reason)
+        if let fresh = try? await OrbitSession.shared.dashboard().quote(scope, quote.id) { onChanged(fresh) }
+      }
+      acting = none
+    }
+  }
+
+  var body: some View {
+    let actions = quoteActions(quote.status)
+    VStack(alignment: .leading, spacing: .md) {
+      HStack(alignment: .center, spacing: .sm) {
+        for action in actions {
+          if action == "edit" {
+            Button(String(localized: "quote.action.edit")).style(.outline).size(.sm).onPress { push(href: "/quotes/\(quote.id)/edit") }.id(action)
+          } else {
+            Button(String(localized: "quote.action.\(action)"))
+              .style(action == "cancel" ? .outline : .solid)
+              .tint(action == "cancel" ? .danger : .accent)
+              .size(.sm)
+              .loading(acting == action)
+              .disabled(acting != none)
+              .onPress { if CONFIRMED_QUOTE_ACTIONS.contains(action) { confirming = action } else { act(action) } }
+              .id(action)
+          }
+        }
+        // TODO(bloom: binary download): the PDF is the gateway's `application/pdf` behind the person's bearer; Bloom's `HTTPClient` reads a
+        // body as text and `saveFile` writes text, so the file cannot be saved yet. The original's own answer off the web is this notice.
+        Button(String(localized: "quote.action.pdf")).style(.outline).size(.sm).onPress { toast.error(String(localized: "quote.pdfUnsupported")) }
+      }
+      .wrap()
+      if let pending = confirming {
+        VStack(alignment: .leading, spacing: .md) {
+          Text(String(localized: "quote.confirm.\(pending)")).font("body-2")
+          HStack(alignment: .center, spacing: .sm) {
+            Button(String(localized: "quote.confirm.\(pending)Yes"))
+              .style(.solid)
+              .tint(pending == "cancel" ? .danger : .accent)
+              .size(.sm)
+              .loading(acting != none)
+              .onPress { act(pending) }
+            Button(String(localized: "quote.confirm.keep")).style(.plain).size(.sm).disabled(acting != none).onPress { confirming = none }
+          }
+          .wrap()
+        }
+        .padding(.lg)
+        .border(.border, .hairline)
+        .corner(.xl)
+        .frame(width: .full)
+      }
+    }
+  }
+}
+
+/// One line of the quote (`LineRow`): its description, quantity, price and whether it recurs, and its subtotal.
+struct QuoteLineRow: View {
+  let line: QuoteLineItem
+
+  var body: some View {
+    let price = quoteLinePrice(line)
+    let each = price.map { formatPriceLabel($0) } ?? line.currency
+    let cadence = price?.recurring != none ? String(localized: "quote.lineRecurring") : String(localized: "quote.lineOnce")
+    HStack(alignment: .top, spacing: .lg) {
+      VStack(alignment: .leading, spacing: .xs) {
+        Text(line.description).font("body-2")
+        Text("\(line.quantity) × \(each) · \(cadence)").font("caption-1").foreground(.muted)
+      }
+      .grow()
+      .frame(minWidth: "192")
+      Text(formatSignedAmount(line.amountSubtotal, line.currency)).font("body-2").weight(.semibold).monospacedDigit().selectable()
+    }
+    .wrap()
+    .justify(.between)
+    .padding(.vertical, .sm)
+    .border(.border, .hairline, .bottom)
+    .frame(width: .full)
+  }
+}
+
+/// Every attribute of the quote, in the side panel (`QuoteDetail`'s aside).
+struct QuoteAttributes: View {
+  let quote: Quote
+
+  func taxText() -> String {
+    if !quote.automaticTax.enabled { return String(localized: "invoice.noAutomaticTax") }
+    return String(localized: "invoice.automaticTax", args: ["status": quote.automaticTax.status ?? String(localized: "quote.taxPending")])
+  }
+
+  var body: some View {
+    let customerId = referenceId(quote.customer)
+    VStack(alignment: .leading, spacing: .none) {
+      Field(label: String(localized: "quote.field.id"), value: quote.id, mono: true, stacked: true)
+      if let customer = customerId {
+        QuoteViewField(label: String(localized: "quote.field.customer"), value: QuoteLinkValue(id: customer, href: "/customers/\(customer)"))
+      } else {
+        Field(label: String(localized: "quote.field.customer"), value: "—", stacked: true)
+      }
+      if let invoice = referenceId(quote.invoice) {
+        QuoteViewField(label: String(localized: "quote.field.invoice"), value: QuoteLinkValue(id: invoice, href: "/invoices/\(invoice)"))
+      }
+      if let subscription = referenceId(quote.subscription) {
+        QuoteViewField(label: String(localized: "quote.field.subscription"), value: QuoteLinkValue(id: subscription, href: "/subscriptions/\(subscription)"))
+      }
+      Field(label: String(localized: "subscription.field.collection"), value: quoteLabel("collection", quote.collectionMethod), stacked: true)
+      if quote.collectionMethod == "send_invoice" {
+        Field(
+          label: String(localized: "quote.field.daysUntilDue"),
+          value: quote.invoiceSettings.daysUntilDue.map { "\($0)" } ?? String(localized: "quote.field.daysUntilDueDefault"),
+          stacked: true,
+        )
+      }
+      if let trial = quote.subscriptionData.trialPeriodDays {
+        Field(label: String(localized: "quote.field.trial"), value: String(localized: "quote.field.trialDays", args: ["days": "\(trial)"]), stacked: true)
+      }
+      Field(label: String(localized: "quote.field.tax"), value: taxText(), stacked: true)
+      if let header = quote.header { Field(label: String(localized: "quote.field.header"), value: header, stacked: true) }
+      if let description = quote.description { Field(label: String(localized: "quote.field.description"), value: description, stacked: true) }
+      if let footer = quote.footer { Field(label: String(localized: "quote.field.footer"), value: footer, stacked: true) }
+    }
+  }
+}
+
+/// The lines and the totals (`Section title={quote.lines}`).
+struct QuoteLines: View {
+  let quote: Quote
+  let lines: [QuoteLineItem]
+
+  var body: some View {
+    let money = { (amount: String) in formatSignedAmount(amount, quote.currency) }
+    VStack(alignment: .leading, spacing: .none) {
+      for line in lines {
+        QuoteLineRow(line: line).id(line.id)
+      }
+      Field(label: String(localized: "quote.subtotal"), value: money(quote.amountSubtotal))
+      if quote.totalDetails.amountDiscount != "0" {
+        Field(label: String(localized: "quote.discount"), value: "-\(money(quote.totalDetails.amountDiscount))")
+      }
+      Field(label: String(localized: "quote.tax"), value: quote.totalDetails.amountTax.map { money($0) } ?? String(localized: "quote.taxPending"))
+      Field(label: String(localized: "quote.total"), value: money(quote.amountTotal))
+    }
+  }
+}
+
+/// The quote's life (`Section title={quote.timeline}`).
+struct QuoteTimeline: View {
+  let quote: Quote
+  @Environment(\.locale) private var locale
+
+  var body: some View {
+    let at = { (seconds: Int?) in formatInstant(seconds, locale: locale.identifier) }
+    let transitions = quote.statusTransitions
+    VStack(alignment: .leading, spacing: .none) {
+      Field(label: String(localized: "quote.created"), value: at(quote.created))
+      Field(label: String(localized: "quote.finalized"), value: at(transitions.finalizedAt))
+      Field(label: String(localized: "quote.accepted"), value: at(transitions.acceptedAt))
+      Field(label: String(localized: "quote.canceled"), value: at(transitions.canceledAt))
+    }
+  }
+}
+
+public struct QuoteDetail: View {
+  public let scope: DashboardScope
+  public let id: String
+  @State private var quote: Quote? = none
+  @State private var lines: [QuoteLineItem] = []
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+  @Environment(\.locale) private var locale
+
+  /// A quote and its lines (each with its Price expanded), read together (`useQuote`).
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      async let found = OrbitSession.shared.dashboard().quote(scope, id)
+      async let items = OrbitSession.shared.dashboard().quoteLineItems(scope, id)
+      quote = try await found
+      let page = try await items
+      lines = page.data
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  /// An action's answer: the quote as it is now, and its lines again (accepting and finalizing re-price them).
+  func changed(_ updated: Quote) {
+    quote = updated
+    Task {
+      if let items = try? await OrbitSession.shared.dashboard().quoteLineItems(scope, id) { lines = items.data }
+    }
+  }
+
+  func isNotFound(_ state: ErrorState) -> Bool {
+    if case .notFound(_, _) = state { return true }
+    return false
+  }
+
+  func facts(_ quote: Quote) -> [Fact] {
+    let lang = locale.identifier
+    return [
+      Fact(label: String(localized: "list.column.number"), value: quote.number ?? String(localized: "quote.draftNumber")),
+      Fact(label: String(localized: "quote.field.expires"), value: formatShortInstant(quote.expiresAt, locale: lang)),
+      Fact(label: String(localized: "list.column.created"), value: formatShortInstant(quote.created, locale: lang)),
+    ]
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      if loading {
+        PageSkeleton(kind: .detail, label: String(localized: "quote.title"))
+      } else if let state = failure {
+        // A 404 for this object: it does not exist in this mode.
+        if isNotFound(state) {
+          NotFoundState(title: String(localized: "quote.notFound"))
+        } else {
+          StateView(state: state, onRetry: { Task { await load() } })
+        }
+      } else if let found = quote {
+        DetailHeader(headline: formatSignedAmount(found.amountTotal, found.currency), status: QuoteStatusBadge(status: found.status), id: found.id, facts: facts(found))
+        QuoteActions(scope: scope, quote: found, onChanged: { updated in changed(updated) })
+        if quoteTaxProblem(found) {
+          Text(
+            String(
+              localized: "quote.finalizeFailed",
+              args: ["reason": "\(String(localized: "invoice.automaticTax", args: ["status": found.automaticTax.status ?? ""]))."],
+            ),
+          )
+          .font("body-2")
+          .foreground(.destructive)
+        }
+        DetailLayout(
+          main: VStack(alignment: .leading, spacing: "2xl") {
+            PageSection(title: String(localized: "quote.lines"), content: QuoteLines(quote: found, lines: lines))
+            PageSection(title: String(localized: "quote.timeline"), content: QuoteTimeline(quote: found))
+          },
+          aside: PageSection(title: String(localized: "quote.details"), content: QuoteAttributes(quote: found)),
+        )
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(id)") { await load() }
+  }
+}

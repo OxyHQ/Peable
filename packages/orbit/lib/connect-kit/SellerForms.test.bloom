@@ -1,0 +1,130 @@
+import ConnectKit
+import OrbitApi
+
+// `src/connect/forms.test.ts` on main, case for case.
+
+func seller(rails: String = "[\"card\"]", payable: Bool = true, faircoin: String = "null", disabled: String = "null") -> ConnectedAccount {
+  let text = """
+  {"id":"ca_1","object":"connected_account","livemode":false,"external_ref":"store-1","rails":\(rails),"faircoin":\(faircoin),
+   "country":"ES","default_currency":"eur","payable":\(payable),"payouts_enabled":true,"charges_enabled":true,
+   "transfers_capability":"active","card_payments_capability":"active",
+   "requirements":{"currently_due":[],"eventually_due":[],"past_due":[],"pending_verification":[],"disabled_reason":\(disabled)},
+   "last_synced_at":1,"created":1,"updated_at":1}
+  """
+  return (try? JSON.decode(ConnectedAccount.self, from: text)) ?? fatal("fixture")
+}
+
+func transfer(status: String = "partially_reversed", reversed: String = "250") -> Transfer {
+  let text = """
+  {"id":"tr_1","object":"transfer","livemode":false,"external_ref":"order-1","connected_account":"ca_1","payment_intent":"pi_1",
+   "amount":"1000","currency":"EUR","amount_reversed":"\(reversed)","status":"\(status)","failure_message":null,"created":1,"updated_at":1}
+  """
+  return (try? JSON.decode(Transfer.self, from: text)) ?? fatal("fixture")
+}
+
+test("opens a card seller with an upper-cased country") {
+  var form = SellerForm()
+  form.externalRef = " store-1 "
+  form.country = "es"
+  #expect(buildSellerBody(form) == SellerBuild.ok(SellerBody(externalRef: "store-1", country: "ES", businessType: "company")))
+  #expect(SellerBody(externalRef: "store-1", country: "ES", businessType: "company").json()["faircoin"] == none)
+}
+
+test("opens a FairCoin-only seller naming their Oxy user, never a key") {
+  var form = SellerForm()
+  form.externalRef = "fair-1"
+  form.card = false
+  form.faircoin = true
+  form.oxyUserId = "user_1"
+  let expected = SellerBody(externalRef: "fair-1", faircoinNetwork: "testnet", faircoinOxyUserId: "user_1")
+  #expect(buildSellerBody(form) == SellerBuild.ok(expected))
+  #expect(expected.json()["faircoin"]?["oxy_user_id"]?.string == "user_1")
+  #expect(expected.json()["country"] == none)
+}
+
+test("names the first field that is wrong") {
+  #expect(buildSellerBody(SellerForm()) == SellerBuild.refused("externalRef"))
+  var named = SellerForm()
+  named.externalRef = "x"
+  var noRail = named
+  noRail.card = false
+  #expect(buildSellerBody(noRail) == SellerBuild.refused("rail"))
+  var country = named
+  country.country = "Spain"
+  #expect(buildSellerBody(country) == SellerBuild.refused("country"))
+  var user = named
+  user.card = false
+  user.faircoin = true
+  user.oxyUserId = " "
+  #expect(buildSellerBody(user) == SellerBuild.refused("oxyUserId"))
+  var long = named
+  long.externalRef = "".paddingEnd(to: 256, with: "x")
+  #expect(buildSellerBody(long) == SellerBuild.refused("externalRef"))
+}
+
+test("brings whoever finishes back to the seller's page") {
+  #expect(
+    sellerLinkBody("https://orbit.peable.to/", "ca_1", "card")
+      == SellerLinkBody(returnUrl: "https://orbit.peable.to/connect/ca_1", refreshUrl: "https://orbit.peable.to/connect/ca_1?refresh=1", rail: "card"),
+  )
+}
+
+test("is ready only when every rail it has can be paid") {
+  #expect(sellerReadiness(seller()) == "ready")
+  #expect(sellerReadiness(seller(payable: false)) == "pending")
+  #expect(
+    sellerReadiness(
+      seller(rails: "[\"card\",\"faircoin\"]", faircoin: "{\"network\":\"testnet\",\"status\":\"pending\",\"oxy_user_id\":\"u\",\"registered_at\":null}"),
+    ) == "pending",
+  )
+  #expect(sellerReadiness(seller(disabled: "\"requirements.past_due\"")) == "restricted")
+}
+
+test("reverses no more than is left, in the settlement's own decimals") {
+  let t = transfer()
+  #expect(reversibleAmount(amount: t.amount, reversed: t.amountReversed) == "750")
+  #expect(parseReversalAmount("7.50", amount: t.amount, reversed: t.amountReversed, currency: t.currency) == ReversalAmount.ok("750"))
+  #expect(parseReversalAmount("7.51", amount: t.amount, reversed: t.amountReversed, currency: t.currency) == ReversalAmount.refused("exceeds"))
+  #expect(parseReversalAmount("1.001", amount: t.amount, reversed: t.amountReversed, currency: t.currency) == ReversalAmount.refused("amount"))
+  #expect(parseReversalAmount("0", amount: t.amount, reversed: t.amountReversed, currency: t.currency) == ReversalAmount.refused("amount"))
+}
+
+test("offers a reversal only on a paid settlement with something left") {
+  #expect(canReverse(transfer()))
+  #expect(!canReverse(transfer(status: "reversed", reversed: "1000")))
+  #expect(!canReverse(transfer(status: "pending", reversed: "0")))
+}
+
+test("keeps a pending reversal per scope and settlement, read defensively") {
+  #expect(pendingReversalStorageKey(applicationId: "app_1", environment: "development", transferId: "tr_1") == "peable-orbit:pending-reversal:app_1:development:tr_1")
+  let pending = PendingReversal(transfer: "tr_1", body: PendingReversalBody(amount: "100", externalRef: newReversalRef("u-1")))
+  let raw = JSON.encode(PendingReversal.self, pending)
+  #expect(parsePendingReversal(raw, "tr_1") == pending)
+  #expect(parsePendingReversal(raw, "tr_2") == none)
+  let wrongRef = JSON.encode(PendingReversal.self, PendingReversal(transfer: "tr_1", body: PendingReversalBody(amount: "1", externalRef: "x")))
+  #expect(parsePendingReversal(wrongRef, "tr_1") == none)
+  #expect(parsePendingReversal("{", "tr_1") == none)
+  #expect(parsePendingReversal(none, "tr_1") == none)
+}
+
+test("parses typed amounts exactly") {
+  #expect(parseAmountInput("12.5", "EUR") == "1250")
+  #expect(parseAmountInput("1,000.00", "EUR") == "100000")
+  #expect(parseAmountInput("1500", "JPY") == "1500")
+  #expect(parseAmountInput("1.5", "JPY") == none)
+  #expect(parseAmountInput("abc", "EUR") == none)
+  #expect(parseAmountInput("1", "XXX") == none)
+}
+
+test("a random reference is a version-4 UUID") {
+  let id = randomUUID()
+  #expect(id.count == 36)
+  #expect(id[14..<15] == "4")
+  #expect("89ab".contains(id[19..<20]))
+}
+
+test("words a requirement and folds a date into one") {
+  #expect(humanizeRequirement("company.tax_id") == "Company › tax id")
+  #expect(catalogKeyCandidates("individual.dob.day") == ["requirement.individual.dob", "requirement.individual"])
+  #expect(catalogKeyCandidates("person_1A2b.first_name") == ["requirement.person.first_name", "requirement.person"])
+}

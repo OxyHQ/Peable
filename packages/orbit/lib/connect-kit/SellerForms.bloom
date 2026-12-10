@@ -1,0 +1,224 @@
+// The pure half of Orbit's Connect screens (`src/connect/forms.ts`): what their forms send, and how a seller's state reads. A seller is
+// a MARKETPLACE's seller (`ca_…`, role seller); the merchant's own account is the Account page, never one of these.
+
+import OrbitApi
+import OrbitFormat
+
+// --- Open a seller -----------------------------------------------------------
+
+public struct SellerForm: Equatable {
+  /// The marketplace's own id for the seller: how it addresses them afterwards.
+  public var externalRef: String = ""
+  public var card: Bool = true
+  /// ISO 3166-1 alpha-2, as typed.
+  public var country: String = ""
+  /// `company` or `individual`.
+  public var businessType: String = "company"
+  public var faircoin: Bool = false
+  /// `testnet` or `mainnet`.
+  public var network: String = "testnet"
+  /// The seller's Oxy user id: the only person who may register their FairCoin key.
+  public var oxyUserId: String = ""
+
+  public init() {}
+}
+
+public let EMPTY_SELLER_FORM = SellerForm()
+
+/// Mirrors the gateway's limits, so a form is refused here before it is sent.
+let MAX_EXTERNAL_REF = 255
+let MAX_OXY_USER_ID = 128
+
+/// `POST …/connected_accounts` (`CreateConnectedAccountBody`): the card half both or neither, the FairCoin half the seller's Oxy user
+/// and the chain, never a key.
+public struct SellerBody: Equatable {
+  public let externalRef: String
+  public var country: String? = none
+  public var businessType: String? = none
+  public var faircoinNetwork: String? = none
+  public var faircoinOxyUserId: String? = none
+
+  public func json() -> JSONValue {
+    var entries: [String: JSONValue] = ["external_ref": String.encode(self.externalRef)]
+    if let country = self.country { entries["country"] = String.encode(country) }
+    if let kind = self.businessType { entries["business_type"] = String.encode(kind) }
+    if let network = self.faircoinNetwork, let user = self.faircoinOxyUserId {
+      entries["faircoin"] = jsonObject(["network": String.encode(network), "oxy_user_id": String.encode(user)])
+    }
+    return jsonObject(entries)
+  }
+}
+
+/// A body, or the first field that is wrong (`externalRef`, `rail`, `country`, `oxyUserId`).
+public enum SellerBuild: Equatable {
+  case ok(SellerBody)
+  case refused(String)
+}
+
+/// Two capital letters (`^[A-Z]{2}$`).
+func isCountryCode(_ text: String) -> Bool {
+  if text.count != 2 { return false }
+  let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+  return letters.contains(text[0..<1]) && letters.contains(text[1..<2])
+}
+
+/// The `POST …/connected_accounts` body, or the first field that is wrong. At least one rail; the card half needs a country and a
+/// business type; the FairCoin half names the seller's Oxy user and the chain — never a key, which only the seller registers (ADR 0012).
+public func buildSellerBody(_ form: SellerForm) -> SellerBuild {
+  let externalRef = form.externalRef.trimmed()
+  if externalRef.isEmpty || externalRef.count > MAX_EXTERNAL_REF { return .refused("externalRef") }
+  if !form.card && !form.faircoin { return .refused("rail") }
+  var sent = SellerBody(externalRef: externalRef)
+  if form.card {
+    let country = form.country.trimmed().uppercased()
+    if !isCountryCode(country) { return .refused("country") }
+    sent.country = country
+    sent.businessType = form.businessType
+  }
+  if form.faircoin {
+    let user = form.oxyUserId.trimmed()
+    if user.isEmpty || user.count > MAX_OXY_USER_ID { return .refused("oxyUserId") }
+    sent.faircoinNetwork = form.network
+    sent.faircoinOxyUserId = user
+  }
+  return .ok(sent)
+}
+
+// --- Onboarding links ----------------------------------------------------------
+
+/// Where a seller's page lives in Orbit.
+public func sellerPath(_ accountId: String) -> String { "/connect/\(percentEncoded(accountId))" }
+
+/// The `POST …/connected_accounts/:id/account_links` body (`SellerAccountLinkBody`). The link is for the SELLER to open, so it is shown
+/// and copied rather than opened here; both URLs bring whoever finishes back to the seller's page in Orbit.
+public struct SellerLinkBody: Equatable {
+  public let returnUrl: String
+  public let refreshUrl: String
+  /// `card` or `faircoin`.
+  public let rail: String
+
+  public func json() -> JSONValue {
+    jsonObject(["return_url": String.encode(self.returnUrl), "refresh_url": String.encode(self.refreshUrl), "rail": String.encode(self.rail)])
+  }
+}
+
+public func sellerLinkBody(_ origin: String, _ accountId: String, _ rail: String) -> SellerLinkBody {
+  var trimmed = origin
+  while trimmed.hasSuffix("/") { trimmed = String(trimmed.dropLast()) }
+  let base = "\(trimmed)\(sellerPath(accountId))"
+  return SellerLinkBody(returnUrl: base, refreshUrl: "\(base)?refresh=1", rail: rail)
+}
+
+/// Where a hosted page sends its visitor back to: the origin Orbit runs at (`orbitOrigin`), Orbit's own address off the web.
+public func orbitOrigin() -> String { Browser.origin ?? "https://orbit.peable.to" }
+
+// --- What a seller's state reads as --------------------------------------------
+
+/// One word for the list: `ready` when every rail it has can be paid, `restricted` when the provider names a reason it cannot,
+/// `pending` while onboarding is unfinished. The detail page shows the fields this is read from: this is never the authority.
+public func sellerReadiness(_ account: ConnectedAccount) -> String {
+  if let reason = account.requirements.disabledReason, !reason.isEmpty { return "restricted" }
+  let cardReady = !account.rails.contains("card") || account.payable
+  let faircoinReady = !account.rails.contains("faircoin") || account.faircoin?.status == "active"
+  return cardReady && faircoinReady ? "ready" : "pending"
+}
+
+// --- Reversing a settlement ------------------------------------------------------
+
+/// What is left to reverse on a settlement, in its base units.
+public func reversibleAmount(amount: String, reversed: String) -> String {
+  let left = (BigInt.parse(amount) ?? BigInt.zero) - (BigInt.parse(reversed) ?? BigInt.zero)
+  return left > BigInt.zero ? left.description : "0"
+}
+
+/// A settlement that can still be reversed: paid, partly reversed, and something left.
+public func canReverse(_ transfer: Transfer) -> Bool {
+  (transfer.status == "paid" || transfer.status == "partially_reversed")
+    && reversibleAmount(amount: transfer.amount, reversed: transfer.amountReversed) != "0"
+}
+
+/// What a person typed (`12.5`, `1,000.00`) as base units of `currency` (`"1250"`), exactly, or `none` when it is not a positive
+/// amount with at most the currency's decimals (`parseAmountInput`). Never through a float.
+public func parseAmountInput(_ text: String, _ currency: String) -> String? {
+  guard let decimals = ORBIT_CURRENCY_DECIMALS[normalizeCurrency(currency)] else { return none }
+  let cleaned = text.trimmed().replacingOccurrences(of: ",", with: "")
+  let parts = cleaned.components(separatedBy: ".")
+  if parts.count > 2 { return none }
+  let whole = parts[0]
+  let fraction = parts.count == 2 ? parts[1] : ""
+  if whole.isEmpty || !allDigits(whole) || (!fraction.isEmpty && !allDigits(fraction)) { return none }
+  if fraction.count > decimals { return none }
+  var units = "\(whole)\(fraction.paddingEnd(to: decimals, with: "0"))"
+  while units.count > 1 && units.hasPrefix("0") { units = String(units.dropFirst()) }
+  return units == "0" ? none : units
+}
+
+func allDigits(_ text: String) -> Bool {
+  for index in 0..<text.count {
+    if Int(text[index..<(index + 1)]) == none { return false }
+  }
+  return true
+}
+
+/// Decimal places the amount field takes for `currency` (for the hint).
+public func amountDecimals(_ currency: String) -> Int { ORBIT_CURRENCY_DECIMALS[normalizeCurrency(currency)] ?? 0 }
+
+/// The amount of a reversal, in the settlement's currency: positive, no more decimals than the currency has, and no more than is left.
+public enum ReversalAmount: Equatable {
+  case ok(String)
+  /// `amount` or `exceeds`.
+  case refused(String)
+}
+
+public func parseReversalAmount(_ text: String, amount: String, reversed: String, currency: String) -> ReversalAmount {
+  guard let units = parseAmountInput(text, normalizeCurrency(currency)) else { return .refused("amount") }
+  let left = BigInt.parse(reversibleAmount(amount: amount, reversed: reversed)) ?? BigInt.zero
+  if (BigInt.parse(units) ?? BigInt.zero) > left { return .refused("exceeds") }
+  return .ok(units)
+}
+
+/// A reversal instruction kept until the gateway answers it. Its `external_ref` IS the reversal's identity (and its `Idempotency-Key`),
+/// so a retry after a lost answer, or a reload, converges on the one reversal instead of taking the amount off the seller twice.
+public struct PendingReversalBody: Codable, Equatable {
+  public let amount: String
+  @CodingKey("external_ref") public let externalRef: String
+}
+
+public struct PendingReversal: Codable, Equatable {
+  public let transfer: String
+  public let body: PendingReversalBody
+}
+
+public func pendingReversalStorageKey(applicationId: String, environment: String, transferId: String) -> String {
+  "peable-orbit:pending-reversal:\(applicationId):\(environment):\(transferId)"
+}
+
+/// A new reversal's reference: Orbit's own prefix, then a random id.
+public func newReversalRef(_ uuid: String) -> String { "orbit_reversal_\(uuid)" }
+
+/// A random version-4 UUID (`crypto.randomUUID`).
+public func randomUUID() -> String {
+  let hex = SecureRandom.hex(byteCount: 16)
+  // The variant's two bits (`10xx`): the seventeenth digit is one of 8, 9, a, b.
+  let nibble = ("0123456789abcdef".firstIndex(of: hex[16..<17]) ?? 0) % 4
+  let variant = "89ab"[nibble..<(nibble + 1)]
+  return "\(hex[0..<8])-\(hex[8..<12])-4\(hex[13..<16])-\(variant)\(hex[17..<20])-\(hex[20..<32])"
+}
+
+/// A stored pending reversal, read defensively: anything malformed is none.
+public func parsePendingReversal(_ raw: String?, _ transferId: String) -> PendingReversal? {
+  guard let raw = raw, !raw.isEmpty else { return none }
+  guard let value = try? JSON.decode(PendingReversal.self, from: raw) else { return none }
+  let amount = value.body.amount
+  let ref = value.body.externalRef
+  if value.transfer != transferId || amount.isEmpty || amount.hasPrefix("0") || !allDigits(amount) { return none }
+  if !ref.hasPrefix("orbit_reversal_") || ref.count > 255 { return none }
+  return PendingReversal(transfer: transferId, body: PendingReversalBody(amount: amount, externalRef: ref))
+}
+
+/// A write whose outcome is unknown (`payoutOutcomeUnknown`): no answer at all, or the server's fault, may have done what it was asked; a
+/// 4xx is the gateway's answer, and nothing was done.
+public func outcomeUnknown(_ error: Error) -> Bool {
+  guard let refusal = orbitApiError(error) else { return true }
+  return refusal.status == 0 || refusal.status >= 500
+}

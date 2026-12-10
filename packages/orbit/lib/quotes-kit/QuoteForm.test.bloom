@@ -1,0 +1,171 @@
+import OrbitApi
+import QuotesKit
+
+// `src/quotes/quoteForm.test.ts` on main, case for case.
+
+let setup = QuotePriceChoice(id: "price_setup", currency: "EUR", type: "one_time", active: true, label: "500.00 EUR", productName: "Setup", interval: none)
+let monthly = QuotePriceChoice(id: "price_monthly", currency: "EUR", type: "recurring", active: true, label: "500.00 EUR", productName: "Plan", interval: "month:1")
+let yearly = QuotePriceChoice(id: "price_yearly", currency: "EUR", type: "recurring", active: true, label: "500.00 EUR", productName: "Plan", interval: "year:1")
+let usd = QuotePriceChoice(id: "price_usd", currency: "USD", type: "one_time", active: true, label: "500.00 EUR", productName: "Setup", interval: none)
+let NOW = 1800000000
+
+func choice(_ id: String, currency: String = "EUR", active: Bool = true) -> QuotePriceChoice {
+  QuotePriceChoice(id: id, currency: currency, type: "one_time", active: active, label: "500.00 EUR", productName: "Setup", interval: none)
+}
+
+func baseForm() -> QuoteForm {
+  var form = QuoteForm()
+  form.customer = "cus_1"
+  form.lines = [lineForQuote(setup)]
+  return form
+}
+
+test("the restated vocabulary matches shared-types") {
+  #expect(ORBIT_QUOTE_STATUSES == ["draft", "open", "accepted", "canceled"])
+  #expect(ORBIT_QUOTE_LIMITS.lineItemsMax == 20)
+  #expect(ORBIT_QUOTE_LIMITS.quantityMax == 1000000)
+  #expect(ORBIT_QUOTE_LIMITS.headerMax == 50)
+  #expect(ORBIT_QUOTE_LIMITS.footerMax == 500)
+  #expect(ORBIT_QUOTE_LIMITS.descriptionMax == 1500)
+  #expect(ORBIT_QUOTE_LIMITS.defaultExpiryDays == 30)
+  #expect(ORBIT_QUOTE_LIMITS.expiryMaxDays == 365)
+  #expect(ORBIT_QUOTE_LIMITS.trialPeriodDaysMax == 730)
+}
+
+test("adding a price refuses what one quote cannot hold") {
+  let lines = [lineForQuote(setup), lineForQuote(monthly)]
+  #expect(quotePriceRefusal(lines, setup) == "duplicate")
+  #expect(quotePriceRefusal(lines, usd) == "currency_mismatch")
+  #expect(quotePriceRefusal(lines, yearly) == "interval_mismatch")
+  #expect(quotePriceRefusal(lines, choice("p", active: false)) == "inactive")
+  #expect(quotePriceRefusal([lineForQuote(setup)], monthly) == none)
+  var full: [QuoteLineForm] = []
+  for index in 0..<20 { full.append(lineForQuote(choice("p\(index)"))) }
+  #expect(quotePriceRefusal(full, choice("p_more")) == "too_many")
+}
+
+test("reads a recurrence") {
+  #expect(intervalOf(none) == none)
+  #expect(intervalOf(PriceRecurring(interval: "month", intervalCount: 3, usageType: "licensed")) == "month:3")
+}
+
+test("the create body is exactly what the contract takes") {
+  var form = baseForm()
+  var three = lineForQuote(monthly)
+  three.quantity = "3"
+  form.lines = [three, lineForQuote(setup)]
+  form.collectionMethod = "send_invoice"
+  form.daysUntilDue = "14"
+  form.discountKind = "coupon"
+  form.discountId = " SPRING "
+  form.automaticTax = true
+  form.trialDays = "7"
+  form.expiresInDays = "10"
+  form.header = " Proposal "
+  form.footer = "Thanks"
+  var sent = QuoteBody()
+  sent.customer = "cus_1"
+  sent.lineItems = [QuoteLineBody(price: "price_monthly", quantity: 3), QuoteLineBody(price: "price_setup", quantity: 1)]
+  sent.collectionMethod = "send_invoice"
+  sent.daysUntilDue = 14
+  sent.trialPeriodDays = 7
+  sent.discounts = .coupon("SPRING")
+  sent.automaticTax = true
+  sent.expiresAt = NOW + 10 * 86400
+  sent.header = "Proposal"
+  sent.footer = "Thanks"
+  #expect(buildCreateQuoteBody(form, now: NOW) == QuoteBuild.ok(sent))
+  let json = sent.json()
+  #expect(json["invoice_settings"]?["days_until_due"]?.int == 14)
+  #expect(json["discounts"]?.array?.first?["coupon"]?.string == "SPRING")
+  #expect(json["line_items"]?.array?.count == 2)
+  #expect(json["description"] == none)
+}
+
+test("marks every refusal on the field the gateway names") {
+  var form = baseForm()
+  form.customer = " "
+  var zero = lineForQuote(setup)
+  zero.quantity = "0"
+  form.lines = [zero, lineForQuote(usd)]
+  form.trialDays = "5"
+  form.expiresInDays = "400"
+  form.discountKind = "promotion_code"
+  form.daysUntilDue = "9"
+  #expect(
+    buildCreateQuoteBody(form, now: NOW)
+      == QuoteBuild.refused([
+        "customer": "required",
+        "line_items[0][quantity]": "quantity",
+        "line_items[1][price]": "currency_mismatch",
+        "subscription_data[trial_period_days]": "trial_needs_recurring",
+        "expires_at": "expiry",
+        "discounts": "required",
+      ]),
+  )
+  var empty = baseForm()
+  empty.lines = []
+  #expect(buildCreateQuoteBody(empty, now: NOW) == QuoteBuild.refused(["line_items": "required"]))
+}
+
+test("never debits FairCoin") {
+  var form = baseForm()
+  form.lines = [lineForQuote(choice("price_fair", currency: "FAIR"))]
+  #expect(buildCreateQuoteBody(form, now: NOW) == QuoteBuild.refused(["collection_method": "faircoin_send"]))
+  form.collectionMethod = "send_invoice"
+  if case .ok(_) = buildCreateQuoteBody(form, now: NOW) {} else { #expect(false) }
+}
+
+func storedQuote() -> Quote {
+  let text = """
+  {"id":"qt_1","object":"quote","status":"draft","number":null,"customer":"cus_1","currency":"EUR",
+   "collection_method":"charge_automatically","invoice_settings":{"days_until_due":null},
+   "subscription_data":{"description":null,"trial_period_days":null,"metadata":{}},
+   "discount":{"object":"discount","coupon":"SPRING","promotion_code":"promo_1","start":1,"end":null},
+   "automatic_tax":{"enabled":false,"status":null,"tax_calculation":null},
+   "amount_subtotal":"50000","amount_total":"50000","total_details":{"amount_discount":"0","amount_shipping":"0","amount_tax":null},
+   "expires_at":1900000000,"header":"Proposal","description":null,"footer":null,"invoice":null,"subscription":null,
+   "status_transitions":{"finalized_at":null,"accepted_at":null,"canceled_at":null},"test_clock":null,"metadata":{},"created":1}
+  """
+  return (try? JSON.decode(Quote.self, from: text)) ?? fatal("fixture")
+}
+
+test("editing a draft starts from the stored quote and clears what was emptied") {
+  let editing = quoteFormOf(storedQuote(), [lineForQuote(setup)])
+  #expect(editing.customer == "cus_1")
+  #expect(editing.discountKind == "promotion_code")
+  #expect(editing.discountId == "promo_1")
+  #expect(editing.expiresInDays == "")
+  #expect(editing.header == "Proposal")
+  var cleared = editing
+  cleared.discountKind = "none"
+  cleared.header = ""
+  var sent = QuoteBody()
+  sent.lineItems = [QuoteLineBody(price: "price_setup", quantity: 1)]
+  sent.collectionMethod = "charge_automatically"
+  sent.discounts = .clear
+  sent.automaticTax = false
+  sent.header = ""
+  sent.description = ""
+  sent.footer = ""
+  #expect(buildUpdateQuoteBody(cleared, now: NOW) == QuoteBuild.ok(sent))
+  #expect(sent.json()["discounts"]?.string == "")
+  #expect(sent.json()["customer"] == none)
+}
+
+test("maps a server refusal onto its field") {
+  #expect(serverQuoteErrors("line_items[1][price]") == ["line_items[1][price]": "server"])
+  #expect(serverQuoteErrors("discounts[0][coupon]") == ["discounts": "server"])
+  #expect(serverQuoteErrors("items") == [:])
+  #expect(serverQuoteErrors(none) == [:])
+}
+
+test("offers only what the gateway accepts") {
+  #expect(quoteActions("draft") == ["edit", "finalize", "cancel"])
+  #expect(quoteActions("open") == ["accept", "cancel"])
+  #expect(quoteActions("accepted") == [])
+  #expect(quoteActions("canceled") == [])
+  #expect(quoteStatusTone("accepted") != quoteStatusTone("draft"))
+  #expect(quotePdfFilename(id: "qt_1", number: none) == "qt_1.pdf")
+  #expect(quotePdfFilename(id: "qt_1", number: "QT-AB-0001") == "QT-AB-0001.pdf")
+}

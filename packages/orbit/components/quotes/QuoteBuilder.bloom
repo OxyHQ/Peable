@@ -1,0 +1,506 @@
+// The quote builder (`src/quotes/QuoteBuilder.tsx`): a new draft for a customer, or a draft's fields restated and saved whole. The gateway
+// prices it again either way. With it, the catalog picker every price-lined builder adds a line with (`PricePicker` of
+// `src/links/LinkLinesEditor.tsx`) and the customer picker.
+
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+import QuotesKit
+
+/// A field's words: its refusal's (`quote.error.<code>`), else its own hint.
+func quoteHint(_ errors: QuoteFormErrors, _ field: String, _ fallback: String? = none) -> String? {
+  if let code = errors[field] { return String(localized: "quote.error.\(code)") }
+  return fallback
+}
+
+/// A refusal under a control, announced.
+struct QuoteFieldError: View {
+  let text: String
+
+  var body: some View {
+    Text(text).font("caption-1").foreground(.destructive).role(.alert)
+  }
+}
+
+/// The customer a new quote is for (`CustomerPicker`): find one by exact email, or pick from the recent ones.
+struct QuoteCustomerPicker: View {
+  let scope: DashboardScope
+  let value: String
+  let onChange: (String) -> Void
+  let invalid: String?
+  let disabled: Bool
+  @State private var email = ""
+  @State private var query = ""
+  @State private var customers: [Customer] = []
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      customers = try await OrbitSession.shared.dashboard().quoteCustomers(scope, email: query).data
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func options() -> [ChoiceOption] {
+    customers.map { customer in
+      ChoiceOption(value: customer.id, label: [customer.name ?? "", customer.email ?? "", customer.id].filter { !$0.isEmpty }.joined(separator: " · "))
+    }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .md) {
+      HStack(alignment: .bottom, spacing: .md) {
+        FormField(
+          label: String(localized: "quote.form.customerEmail"),
+          value: $email,
+          hint: String(localized: "quote.form.customerEmailHint"),
+          disabled: disabled,
+          keyboard: .email,
+        )
+        .grow()
+        .frame(minWidth: "224")
+        Button(String(localized: "customers.search")).style(.outline).size(.sm).disabled(disabled).onPress { query = email.trimmed() }
+      }
+      .wrap()
+      if loading {
+        Skeleton("rect").frame(width: .full, height: "36").corner(.md).label(String(localized: "quote.form.customerPick"))
+      } else if let state = failure {
+        StateView(state: state, onRetry: { Task { await load() } })
+      } else if customers.isEmpty {
+        Text(String(localized: "quote.form.noCustomers")).font("body-2").foreground(.muted)
+      } else {
+        Choice(label: String(localized: "quote.form.customerPick"), value: value, options: options(), onChange: onChange, disabled: disabled)
+      }
+      if let message = invalid { QuoteFieldError(text: message) }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(query)") { await load() }
+  }
+}
+
+/// A product, then one of its active prices (`PricePicker`): `refuse` says, in words, why the chosen price cannot be added, or `none`.
+struct QuotePricePicker: View {
+  let scope: DashboardScope
+  let disabled: Bool
+  let addLabel: String
+  let refuse: (Price, String) -> String?
+  let onAdd: (Price, String) -> Void
+  @State private var products: [Product] = []
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+  @State private var productId = ""
+  @State private var priceId = ""
+  @State private var prices: [Price] = []
+  @State private var pricesLoading = false
+  @State private var pricesRead = false
+
+  func loadProducts() async {
+    loading = true
+    failure = none
+    do {
+      products = try await OrbitSession.shared.dashboard().quoteProducts(scope).data
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func loadPrices() async {
+    prices = []
+    pricesRead = false
+    if productId.isEmpty { return }
+    pricesLoading = true
+    if let page = try? await OrbitSession.shared.dashboard().quotePrices(scope, product: productId) {
+      prices = page.data.filter { $0.active }
+      pricesRead = true
+    }
+    pricesLoading = false
+  }
+
+  func productName() -> String { products.first(where: { $0.id == productId })?.name ?? "" }
+
+  func chosen() -> Price? { prices.first(where: { $0.id == priceId }) }
+
+  func priceOptions() -> [ChoiceOption] {
+    prices.map { price in
+      ChoiceOption(value: price.id, label: "\(formatPriceLabel(price))\(price.type == "recurring" ? " · \(String(localized: "links.recurringPrice"))" : "")")
+    }
+  }
+
+  func picker() -> View {
+    if loading {
+      Skeleton("rect").frame(width: .full, height: "96").corner(.xl).label(String(localized: "links.pickProduct"))
+    } else if let state = failure {
+      StateView(state: state, onRetry: { Task { await loadProducts() } })
+    } else if products.isEmpty {
+      Text(String(localized: "links.noProducts")).font("body-2").foreground(.muted)
+    } else {
+      let price = chosen()
+      let refusal = price.flatMap { refuse($0, productName()) }
+      VStack(alignment: .leading, spacing: .md) {
+        HStack(alignment: .top, spacing: .lg) {
+          Choice(
+            label: String(localized: "links.pickProduct"),
+            value: productId,
+            options: products.map { ChoiceOption(value: $0.id, label: $0.name) },
+            onChange: { next in
+              productId = next
+              priceId = ""
+            },
+            disabled: disabled,
+          )
+          .grow()
+          .frame(minWidth: "192")
+          VStack(alignment: .leading, spacing: .none) {
+            if !productId.isEmpty && pricesLoading {
+              Skeleton("rect").frame(width: .full, height: "56").corner(.md).label(String(localized: "links.pickPrice"))
+            } else {
+              Choice(
+                label: String(localized: "links.pickPrice"),
+                value: priceId,
+                options: priceOptions(),
+                onChange: { next in priceId = next },
+                disabled: disabled || productId.isEmpty || prices.isEmpty,
+              )
+            }
+          }
+          .grow()
+          .frame(minWidth: "192")
+        }
+        .wrap()
+        if !productId.isEmpty && pricesRead && prices.isEmpty {
+          Text(String(localized: "links.noPrices")).font("caption-1").foreground(.muted)
+        }
+        if let message = refusal { QuoteFieldError(text: message) }
+        HStack(alignment: .center, spacing: .none) {
+          Button(addLabel)
+            .style(.outline)
+            .size(.sm)
+            .disabled(disabled || price == none || refusal != none)
+            .onPress {
+              if let picked = chosen() {
+                onAdd(picked, productName())
+                priceId = ""
+              }
+            }
+        }
+        .justify(.end)
+        .frame(width: .full)
+      }
+      .padding(.md)
+      .border(.border, .hairline)
+      .corner(.xl)
+    }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .none) { picker() }
+      .frame(width: .full)
+      .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)") { await loadProducts() }
+      .task(id: productId) { await loadPrices() }
+  }
+}
+
+/// The quote's lines (`LinesEditor`): each with its quantity and Remove, the refusals on them, and the picker that adds one.
+struct QuoteLinesEditor: View {
+  let scope: DashboardScope
+  let lines: [QuoteLineForm]
+  let onChange: ([QuoteLineForm]) -> Void
+  let errors: QuoteFormErrors
+  let disabled: Bool
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .md) {
+      for (index, line) in lines.enumerated() {
+        let at = "line_items[\(index)]"
+        VStack(alignment: .leading, spacing: .md) {
+          HStack(alignment: .center, spacing: .sm) {
+            VStack(alignment: .leading, spacing: "2xs") {
+              Text(line.price.productName).font("body-2").weight(.semibold)
+              Text("\(line.price.label) · \(line.price.id)").font("caption-1").foreground(.muted)
+              if let priceError = quoteHint(errors, "\(at)[price]") {
+                Text(priceError).font("caption-1").foreground(.destructive)
+              }
+            }
+            .grow()
+            .frame(minWidth: "192")
+            Button(String(localized: "quote.form.removeLine"))
+              .style(.plain)
+              .tint(.danger)
+              .size(.sm)
+              .disabled(disabled)
+              .onPress { onChange(lines.enumerated().filter { $0.offset != index }.map { $0.element }) }
+          }
+          .wrap()
+          .justify(.between)
+          FormField(
+            label: String(localized: "quote.form.quantity"),
+            value: Binding(get: line.quantity, set: { quantity in
+              var next = lines
+              next[index].quantity = quantity
+              onChange(next)
+            }),
+            hint: quoteHint(errors, "\(at)[quantity]"),
+            disabled: disabled,
+            invalid: errors["\(at)[quantity]"] != none,
+            keyboard: .number,
+          )
+          .frame(width: "128")
+        }
+        .padding(.vertical, .md)
+        .border(.border, .hairline, .bottom)
+        .id(line.price.id)
+      }
+      if errors["line_items"] != none, let message = quoteHint(errors, "line_items") {
+        QuoteFieldError(text: message)
+      }
+      QuotePricePicker(
+        scope: scope,
+        disabled: disabled,
+        addLabel: String(localized: "quote.form.addLine"),
+        refuse: { price, product in
+          if price.recurring?.usageType == "metered" { return String(localized: "quote.error.metered") }
+          return quotePriceRefusal(lines, quotePriceChoice(price, productName: product)).map { String(localized: "quote.error.\($0)") }
+        },
+        onAdd: { price, product in onChange(lines + [lineForQuote(quotePriceChoice(price, productName: product))]) },
+      )
+    }
+  }
+}
+
+public struct QuoteBuilder: View {
+  public let scope: DashboardScope
+  /// The draft being edited; `none` for a new quote.
+  public var quote: Quote? = none
+  public var initialLines: [QuoteLineForm] = []
+  @State private var form: QuoteForm = quote.map { quoteFormOf($0, initialLines) } ?? EMPTY_QUOTE_FORM
+  @State private var errors: QuoteFormErrors = [:]
+  @State private var saving = false
+  @Environment(\.locale) private var locale
+
+  func save() {
+    let now = Int(Date.now.timeIntervalSince1970)
+    let built = quote == none ? buildCreateQuoteBody(form, now: now) : buildUpdateQuoteBody(form, now: now)
+    switch built {
+    case let .refused(refusals):
+      errors = refusals
+      toast.error(String(localized: "quote.form.fixErrors"))
+    case let .ok(sent):
+      saving = true
+      Task {
+        do {
+          let saved = quote == none
+            ? try await OrbitSession.shared.dashboard().createQuote(scope, sent.json())
+            : try await OrbitSession.shared.dashboard().updateQuote(scope, quote.id, sent.json())
+          toast.success(String(localized: quote == none ? "quote.form.created" : "quote.form.saved"))
+          errors = [:]
+          replace(href: "/quotes/\(saved.id)")
+        } catch {
+          if let refusal = orbitApiError(error) { errors = serverQuoteErrors(refusal.param) }
+          toast.error(describeError(error, fallback: String(localized: "error.generic")))
+        }
+        saving = false
+      }
+    }
+  }
+
+  func collectionOptions() -> [ChoiceOption] {
+    QUOTE_COLLECTION_METHODS.map { ChoiceOption(value: $0, label: quoteLabel("collection", $0)) }
+  }
+
+  func discountOptions() -> [ChoiceOption] {
+    QUOTE_DISCOUNT_KINDS.map { ChoiceOption(value: $0, label: String(localized: "quote.form.discount.\($0)")) }
+  }
+
+  public var body: some View {
+    let disabled = saving
+    let currency = quoteCurrency(form.lines)
+    VStack(alignment: .leading, spacing: "2xl") {
+      PageSection(
+        title: String(localized: "quote.form.customer"),
+        description: quote != none ? String(localized: "quote.form.customerFixed") : none,
+        content: VStack(alignment: .leading, spacing: .none) {
+          if quote != none {
+            Text(form.customer).font("body-2").font("mono").selectable()
+          } else {
+            QuoteCustomerPicker(
+              scope: scope,
+              value: form.customer,
+              onChange: { next in form.customer = next },
+              invalid: quoteHint(errors, "customer"),
+              disabled: disabled,
+            )
+          }
+        },
+      )
+      PageSection(
+        title: String(localized: "quote.form.lines"),
+        description: currency.map { String(localized: "quote.form.linesCurrency", args: ["currency": $0]) } ?? String(localized: "quote.form.linesIntro"),
+        content: QuoteLinesEditor(scope: scope, lines: form.lines, onChange: { next in form.lines = next }, errors: errors, disabled: disabled),
+      )
+      PageSection(
+        title: String(localized: "quote.form.terms"),
+        content: VStack(alignment: .leading, spacing: .lg) {
+          Choice(
+            label: String(localized: "quote.form.collection"),
+            value: form.collectionMethod,
+            options: collectionOptions(),
+            onChange: { next in form.collectionMethod = next },
+            disabled: disabled,
+          )
+          if errors["collection_method"] != none, let message = quoteHint(errors, "collection_method") {
+            Text(message).font("caption-1").foreground(.destructive)
+          }
+          if form.collectionMethod == "send_invoice" {
+            FormField(
+              label: String(localized: "quote.form.daysUntilDue"),
+              value: Binding(get: form.daysUntilDue, set: { next in form.daysUntilDue = next }),
+              hint: quoteHint(errors, "invoice_settings[days_until_due]", String(localized: "quote.form.daysUntilDueHint")),
+              disabled: disabled,
+              invalid: errors["invoice_settings[days_until_due]"] != none,
+              keyboard: .number,
+            )
+          }
+          Choice(
+            label: String(localized: "quote.form.discount"),
+            value: form.discountKind,
+            options: discountOptions(),
+            onChange: { next in form.discountKind = next },
+            disabled: disabled,
+          )
+          if form.discountKind != "none" {
+            FormField(
+              label: String(localized: "quote.form.discountId"),
+              value: Binding(get: form.discountId, set: { next in form.discountId = next }),
+              hint: quoteHint(errors, "discounts", String(localized: "quote.form.discountIdHint")),
+              disabled: disabled,
+              invalid: errors["discounts"] != none,
+            )
+          }
+          FormField(
+            label: String(localized: "quote.form.expires"),
+            value: Binding(get: form.expiresInDays, set: { next in form.expiresInDays = next }),
+            hint: quoteHint(
+              errors,
+              "expires_at",
+              quote.map { String(localized: "quote.form.expiresKeep", args: ["date": formatInstant($0.expiresAt, locale: locale.identifier)]) }
+                ?? String(localized: "quote.form.expiresHint"),
+            ),
+            disabled: disabled,
+            invalid: errors["expires_at"] != none,
+            keyboard: .number,
+          )
+          if hasRecurring(form.lines) || !form.trialDays.isEmpty {
+            FormField(
+              label: String(localized: "quote.form.trial"),
+              value: Binding(get: form.trialDays, set: { next in form.trialDays = next }),
+              hint: quoteHint(errors, "subscription_data[trial_period_days]", String(localized: "quote.form.trialHint")),
+              disabled: disabled,
+              invalid: errors["subscription_data[trial_period_days]"] != none,
+              keyboard: .number,
+            )
+          }
+          ToggleField(
+            label: String(localized: "quote.form.automaticTax"),
+            value: Binding(get: form.automaticTax, set: { next in form.automaticTax = next }),
+            hint: String(localized: "quote.form.automaticTaxHint"),
+            disabled: disabled,
+          )
+        },
+      )
+      PageSection(
+        title: String(localized: "quote.form.text"),
+        content: VStack(alignment: .leading, spacing: .lg) {
+          FormField(
+            label: String(localized: "quote.form.header"),
+            value: Binding(get: form.header, set: { next in form.header = next }),
+            hint: quoteHint(errors, "header"),
+            disabled: disabled,
+            invalid: errors["header"] != none,
+          )
+          FormField(
+            label: String(localized: "quote.form.description"),
+            value: Binding(get: form.description, set: { next in form.description = next }),
+            hint: quoteHint(errors, "description"),
+            disabled: disabled,
+            invalid: errors["description"] != none,
+            multiline: true,
+          )
+          FormField(
+            label: String(localized: "quote.form.footer"),
+            value: Binding(get: form.footer, set: { next in form.footer = next }),
+            hint: quoteHint(errors, "footer"),
+            disabled: disabled,
+            invalid: errors["footer"] != none,
+            multiline: true,
+          )
+        },
+      )
+      HStack(alignment: .center, spacing: .md) {
+        if !errors.isEmpty {
+          Text(String(localized: "quote.form.fixErrors")).font("caption-1").foreground(.destructive)
+        }
+        Button(String(localized: quote != none ? "quote.form.save" : "quote.form.create")).style(.solid).loading(saving).onPress { save() }
+      }
+      .wrap()
+      .justify(.end)
+      .frame(width: .full)
+    }
+  }
+}
+
+/// A draft, read, then edited in the same builder (`EditDraft`): only a draft changes.
+public struct QuoteDraftEditor: View {
+  public let scope: DashboardScope
+  public let id: String
+  @State private var quote: Quote? = none
+  @State private var lines: [QuoteLineForm] = []
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      async let found = OrbitSession.shared.dashboard().quote(scope, id)
+      async let items = OrbitSession.shared.dashboard().quoteLineItems(scope, id)
+      let page = try await items
+      quote = try await found
+      lines = page.data.compactMap { lineOfItem($0) }
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func isNotFound(_ state: ErrorState) -> Bool {
+    if case .notFound(_, _) = state { return true }
+    return false
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: .none) {
+      if loading {
+        PageSkeleton(kind: .detail, label: String(localized: "quote.title"))
+      } else if let state = failure {
+        if isNotFound(state) {
+          NotFoundState(title: String(localized: "quote.notFound"))
+        } else {
+          StateView(state: state, onRetry: { Task { await load() } })
+        }
+      } else if let found = quote {
+        if found.status != "draft" {
+          Text(String(localized: "quote.edit.notDraft")).font("body-2").foreground(.muted)
+        } else {
+          QuoteBuilder(scope: scope, quote: found, initialLines: lines).id("\(found.id):\(found.created)")
+        }
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(id)") { await load() }
+  }
+}

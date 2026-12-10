@@ -1,0 +1,168 @@
+// Quotes on the wire (`Quote`, `CheckoutLineItem` of `@peable.to/shared-types`, ADR 0018 §5) and the dashboard routes the Quotes
+// screens call (`dashboardApi.quotes` of `src/api/dashboard.ts`), with the catalog and customer reads the quote builder picks from.
+// The catalog's and the customers' objects are read here only as far as the builder needs them (`Price`, `Product`,
+// `Customer`), under names of their own.
+
+/// A quote's discount (`Discount`): the coupon, and the promotion code it was redeemed through.
+public struct QuoteDiscount: Codable, Equatable {
+  public let coupon: String
+  @CodingKey("promotion_code") public let promotionCode: String?
+}
+
+public struct QuoteInvoiceSettings: Codable, Equatable {
+  @CodingKey("days_until_due") public let daysUntilDue: Int?
+}
+
+public struct QuoteSubscriptionData: Codable, Equatable {
+  public let description: String?
+  @CodingKey("trial_period_days") public let trialPeriodDays: Int?
+}
+
+public struct QuoteAutomaticTax: Codable, Equatable {
+  public let enabled: Bool
+  public let status: String?
+}
+
+public struct QuoteTotalDetails: Codable, Equatable {
+  @CodingKey("amount_discount") public var amountDiscount: String = "0"
+  /// `none` on a draft whose tax is not known yet.
+  @CodingKey("amount_tax") public let amountTax: String?
+}
+
+public struct QuoteStatusTransitions: Codable, Equatable {
+  @CodingKey("finalized_at") public let finalizedAt: Int?
+  @CodingKey("accepted_at") public let acceptedAt: Int?
+  @CodingKey("canceled_at") public let canceledAt: Int?
+}
+
+/// A quote (`qt_…`).
+public struct Quote: Codable, Equatable {
+  public let id: String
+  /// `none` while a draft; `QT-PREFIX-0001` once finalized.
+  public let number: String?
+  public let status: String
+  /// `cus_…`, or the Customer expanded: read with `referenceId`.
+  public let customer: JSONValue?
+  public let currency: String
+  @CodingKey("collection_method") public let collectionMethod: String
+  @CodingKey("invoice_settings") public let invoiceSettings: QuoteInvoiceSettings
+  @CodingKey("subscription_data") public let subscriptionData: QuoteSubscriptionData
+  public let discount: QuoteDiscount?
+  @CodingKey("automatic_tax") public let automaticTax: QuoteAutomaticTax
+  @CodingKey("amount_subtotal") public let amountSubtotal: String
+  @CodingKey("amount_total") public let amountTotal: String
+  @CodingKey("total_details") public let totalDetails: QuoteTotalDetails
+  @CodingKey("expires_at") public let expiresAt: Int
+  public let header: String?
+  public let description: String?
+  public let footer: String?
+  public let invoice: JSONValue?
+  public let subscription: JSONValue?
+  @CodingKey("status_transitions") public let statusTransitions: QuoteStatusTransitions
+  public let created: Int
+}
+
+public struct QuoteList: Codable, Equatable {
+  public let data: [Quote]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// One line of a quote (`CheckoutLineItem`, Stripe's `item`), its price expanded when asked for.
+public struct QuoteLineItem: Codable, Equatable {
+  public let id: String
+  public let description: String
+  /// The Price expanded (`expand[]=data.price`), its id alone, or `none` for an inline line.
+  public let price: JSONValue?
+  public let quantity: Int
+  public let currency: String
+  @CodingKey("amount_subtotal") public let amountSubtotal: String
+}
+
+public struct QuoteLineItemList: Codable, Equatable {
+  public let data: [QuoteLineItem]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// A line's Price, when it came expanded (`priceOf`).
+public func quoteLinePrice(_ line: QuoteLineItem) -> Price? {
+  guard let price = line.price, price.object != none else { return none }
+  return try? Price.decode(price, "price")
+}
+
+/// The builder's catalog pages (`PRODUCTS_PAGE_SIZE`, and a product's prices on one page: the gateway's list maximum).
+public let QUOTE_PRODUCTS_PAGE_SIZE = 25
+public let QUOTE_PRICES_PAGE_SIZE = 100
+/// A page of quotes or customers (`BILLING_PAGE_SIZE`).
+public let QUOTES_PAGE_SIZE = 25
+
+/// `POST path` with a JSON body, the answer decoded; `idempotencyKey` keeps a retried write the same write.
+func quotesPost<T>(_ transport: OrbitTransport, _ path: String, _ query: [String: String], _ body: JSONValue, as codec: Codec<T>, idempotencyKey: String? = none) async throws -> T {
+  let client = idempotencyKey.map { key in transport.client.adding(header: "Idempotency-Key", value: key) } ?? transport.client
+  let response = try await client.send(.post, path, query: query, json: body)
+  return try response.decode(codec)
+}
+
+extension DashboardApi {
+  /// A page of quotes, newest first; `status` and `customer` narrow it.
+  public func quotes(_ scope: DashboardScope, status: String? = none, customer: String? = none, startingAfter: String? = none) async throws -> QuoteList {
+    var query: [String: String] = ["limit": "\(QUOTES_PAGE_SIZE)"]
+    if let status = status { query = query.setting("status", status) }
+    if let customer = customer { query = query.setting("customer", customer) }
+    if let after = startingAfter { query = query.setting("starting_after", after) }
+    return try await transport.get(dashboardPath(scope, "/quotes"), query: scoped(scope, query), as: QuoteList.self)
+  }
+
+  /// One quote.
+  public func quote(_ scope: DashboardScope, _ id: String) async throws -> Quote {
+    try await transport.get(dashboardPath(scope, "/quotes/\(id)"), query: scoped(scope), as: Quote.self)
+  }
+
+  /// Every line of a quote (at most twenty, one page), each with its Price expanded.
+  public func quoteLineItems(_ scope: DashboardScope, _ id: String) async throws -> QuoteLineItemList {
+    try await transport.get(
+      dashboardPath(scope, "/quotes/\(id)/line_items"),
+      query: scoped(scope, ["limit": "100", "expand[]": "data.price"]),
+      as: QuoteLineItemList.self,
+    )
+  }
+
+  /// A new draft (`POST …/quotes`).
+  public func createQuote(_ scope: DashboardScope, _ body: JSONValue) async throws -> Quote {
+    try await quotesPost(transport, dashboardPath(scope, "/quotes"), scoped(scope), body, as: Quote.self)
+  }
+
+  /// A draft's fields (`line_items` replaces every line).
+  public func updateQuote(_ scope: DashboardScope, _ id: String, _ body: JSONValue) async throws -> Quote {
+    try await quotesPost(transport, dashboardPath(scope, "/quotes/\(id)"), scoped(scope), body, as: Quote.self)
+  }
+
+  /// `finalize` (number and tax, fails closed), `accept` (makes the invoice or the subscription) or `cancel`.
+  public func quoteAction(_ scope: DashboardScope, _ id: String, _ action: String) async throws -> Quote {
+    try await quotesPost(transport, dashboardPath(scope, "/quotes/\(id)/\(action)"), scoped(scope), jsonObject([:]), as: Quote.self)
+  }
+
+  /// The catalog's active products, the first page (the builder's product choice).
+  public func quoteProducts(_ scope: DashboardScope) async throws -> ProductList {
+    try await transport.get(
+      dashboardPath(scope, "/products"),
+      query: scoped(scope, ["limit": "\(QUOTE_PRODUCTS_PAGE_SIZE)", "active": "true"]),
+      as: ProductList.self,
+    )
+  }
+
+  /// One product's prices, on one page.
+  public func quotePrices(_ scope: DashboardScope, product: String) async throws -> PriceList {
+    try await transport.get(
+      dashboardPath(scope, "/prices"),
+      query: scoped(scope, ["limit": "\(QUOTE_PRICES_PAGE_SIZE)", "product": product]),
+      as: PriceList.self,
+    )
+  }
+
+  /// Customers, newest first; `email` (exact) narrows them.
+  public func quoteCustomers(_ scope: DashboardScope, email: String) async throws -> CustomerList {
+    var query: [String: String] = ["limit": "\(QUOTES_PAGE_SIZE)"]
+    if !email.isEmpty { query = query.setting("email", email) }
+    return try await transport.get(dashboardPath(scope, "/customers"), query: scoped(scope, query), as: CustomerList.self)
+  }
+}
