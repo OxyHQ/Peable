@@ -103,6 +103,13 @@ func quotesPost<T>(_ transport: OrbitTransport, _ path: String, _ query: [String
 }
 
 extension DashboardApi {
+  /// The quote as the gateway renders it as a PDF (`quotes.pdf`, then the original's `saveBlob`), saved as a file the person keeps under
+  /// `name` with their bearer: the web downloads it, Android asks where to save it. True once saved, false when they back out; a refusal
+  /// throws the client's `HTTPError`, read in the gateway's words by `describeError`.
+  public func downloadQuotePdf(_ scope: DashboardScope, _ quoteId: String, name: String) async throws -> Bool {
+    try await transport.client.download(dashboardPath(scope, "/quotes/\(quoteId)/pdf"), query: scoped(scope), name: name, type: "application/pdf")
+  }
+
   /// A page of quotes, newest first; `status` and `customer` narrow it.
   public func quotes(_ scope: DashboardScope, status: String? = none, customer: String? = none, startingAfter: String? = none) async throws -> QuoteList {
     var query: [String: String] = ["limit": "\(QUOTES_PAGE_SIZE)"]

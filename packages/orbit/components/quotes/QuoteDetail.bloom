@@ -17,6 +17,22 @@ struct QuoteActions: View {
   let onChanged: (Quote) -> Void
   @State private var confirming: String? = none
   @State private var acting: String? = none
+  @State private var downloading = false
+
+  /// The quote's PDF (`pdf` of the original): saved under its number, else its id; "PDF downloaded." once saved, the reason when it fails.
+  func downloadPdf() {
+    if downloading { return }
+    downloading = true
+    Task {
+      do {
+        let saved = try await OrbitSession.shared.dashboard().downloadQuotePdf(scope, quote.id, name: quotePdfFilename(id: quote.id, number: quote.number))
+        if saved { toast.success(String(localized: "quote.pdfSaved")) }
+      } catch {
+        toast.error(String(localized: "quote.pdfFailed", args: ["reason": describeError(error, fallback: String(localized: "error.generic"))]))
+      }
+      downloading = false
+    }
+  }
 
   func act(_ action: String) {
     acting = action
@@ -55,9 +71,14 @@ struct QuoteActions: View {
               .id(action)
           }
         }
-        // TODO(bloom: binary download): the PDF is the gateway's `application/pdf` behind the person's bearer; Bloom's `HTTPClient` reads a
-        // body as text and `saveFile` writes text, so the file cannot be saved yet. The original's own answer off the web is this notice.
-        Button(String(localized: "quote.action.pdf")).style(.outline).size(.sm).onPress { toast.error(String(localized: "quote.pdfUnsupported")) }
+        // The PDF the gateway renders, with the person's bearer, saved as a file they keep (`HTTPClient.download`: the web downloads it,
+        // Android asks where to save it); the button is busy while it comes.
+        Button(String(localized: "quote.action.pdf"))
+          .style(.outline)
+          .size(.sm)
+          .loading(downloading)
+          .disabled(downloading)
+          .onPress { downloadPdf() }
       }
       .wrap()
       if let pending = confirming {
