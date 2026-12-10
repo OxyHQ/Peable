@@ -36,7 +36,7 @@
     "platforms": { "android": 26, "web": true },
   },
   "dependencies": {
-    "Bloom": "24.5.0",
+    "Bloom": "3.0.0",
     // BloomUI's AppShell and Sidebar: the frame every Oxy app draws.
     "BloomUI": { "path": "../../../Bloom/ui" },
     // The Oxy account (oxy's core package: OxyCore, OxyClient, OxyHost) from the checkout beside this one (OxyHQ/Peable and

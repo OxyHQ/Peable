@@ -9,7 +9,7 @@
   "name": "PeablePay",
   "platforms": ["android", "web"],
   "dependencies": {
-    "Bloom": "24.5.0",
+    "Bloom": "3.0.0",
     // BloomUI's CheckoutSheet, which PeableCheckoutSheet fills with Peable's rails (beside Peable, as Orbit's).
     "BloomUI": { "path": "../../../../Bloom/ui" },
   },

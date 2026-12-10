@@ -18,7 +18,7 @@
     "platforms": ["web"],
   },
   "dependencies": {
-    "Bloom": "24.5.0",
+    "Bloom": "3.0.0",
     // Peable's payer side in Bloom (packages/pay/bloom): the wire types, money, the checkout client, the realtime and the
     // FairCoin hand-off.
     "PeablePay": { "path": "../pay/bloom" },
