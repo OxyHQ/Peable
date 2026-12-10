@@ -7,6 +7,7 @@ import OrbitFormat
 import OrbitPage
 import OrbitSession
 import RiskKit
+import ScopeKit
 
 /// The page size of the rules list (`RULES_PAGE_SIZE`).
 public let RULES_PAGE_SIZE = 50
@@ -50,7 +51,7 @@ struct RuleRow: View {
   }
 
   var body: some View {
-    let permitted = canManageMoney()
+    let permitted = canPerform(.money)
     let enabled = Binding(get: rule.enabled, set: { (next: Bool) in Task { await toggle(next) } })
     HStack(alignment: .top, spacing: .lg) {
       VStack(alignment: .leading, spacing: "6") {
@@ -137,7 +138,7 @@ public struct RuleList: View {
       } else if rows.isEmpty {
         if filter() != none {
           EmptyState(String(localized: "radar.empty.title")).style(.compact).description(String(localized: "radar.empty.body"))
-        } else if canManageMoney() {
+        } else if canPerform(.money) {
           ListEmpty(
             title: String(localized: "radar.empty.firstTitle"),
             description: String(localized: "radar.empty.firstBody"),
@@ -411,7 +412,7 @@ public struct RuleEditor: View {
   }
 
   public var body: some View {
-    let permitted = canManageMoney()
+    let permitted = canPerform(.money)
     let locked = !permitted || saving
     let status = predicateStatus(typed: form.predicate, checked: checked, answer: answers[checked], failed: checkFailed)
     let shown: PredicateStatus = serverProblem.map { PredicateStatus.invalid($0) } ?? status
@@ -574,7 +575,7 @@ public struct RuleDetail: View {
           .grow()
           .shrink(.normal)
           .frame(minWidth: "256")
-          if canManageMoney() {
+          if canPerform(.money) {
             Button(String(localized: "radar.delete")).style(.outline).tint(.danger).size(.sm).disabled(deleting).onPress { Task { await remove(current) } }
           }
         }

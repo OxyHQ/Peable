@@ -8,6 +8,7 @@ import OrbitPage
 import OrbitSession
 import Payments
 import RiskKit
+import ScopeKit
 
 /// The page size of the queue (`REVIEWS_PAGE_SIZE`).
 public let REVIEWS_PAGE_SIZE = 25
@@ -91,7 +92,7 @@ public struct ReviewActions: View {
 
   public var body: some View {
     let busy = approving || refusing
-    if !reviewActions(review).isEmpty && canManageMoney() {
+    if !reviewActions(review).isEmpty && canPerform(.money) {
       HStack(alignment: .bottom, spacing: .sm) {
         Choice(label: String(localized: "review.refusalReason"), value: reason, options: refusalOptions(), disabled: busy, small: true, onChange: { next in reason = next },).frame(width: "240")
         Button(String(localized: "review.refuse")).style(.outline).tint(.danger).size(.sm).disabled(busy).onPress { Task { await refuse() } }

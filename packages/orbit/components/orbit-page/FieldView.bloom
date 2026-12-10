@@ -1,17 +1,29 @@
-// One attribute whose value is a view (the original `Field` given a node: a badge, a link, a list), in the same row as `Field`.
+// One attribute whose value is a view (the original `Field` given a node: a badge, a link, a list): `Field`'s two layouts, a row in the
+// page, stacked in a detail's side panel.
 
 public struct FieldView: View {
   public let label: String
-  public let content: View
+  public var stacked: Bool = false
+  public let value: View
 
   public var body: some View {
-    HStack(alignment: .top, spacing: .lg) {
-      Text(label).font("body-2").weight(.medium).foreground(.muted).frame(width: FIELD_LABEL_WIDTH)
-      VStack(alignment: .leading, spacing: "2xs") { content }.grow().frame(minWidth: FIELD_VALUE_MIN_WIDTH)
+    if stacked {
+      VStack(alignment: .leading, spacing: "2xs") {
+        Text(label).font("caption-1").weight(.medium).foreground(.muted)
+        value
+      }
+      .padding(.vertical, .sm)
+      .border(.border, .hairline, .bottom)
+      .frame(width: .full)
+    } else {
+      HStack(alignment: .top, spacing: .lg) {
+        Text(label).font("body-2").weight(.medium).foreground(.muted).frame(width: FIELD_LABEL_WIDTH)
+        VStack(alignment: .leading, spacing: "2xs") { value }.grow().frame(minWidth: FIELD_VALUE_MIN_WIDTH)
+      }
+      .wrap()
+      .padding(.vertical, .sm)
+      .border(.border, .hairline, .bottom)
+      .frame(width: .full)
     }
-    .wrap()
-    .padding(.vertical, .sm)
-    .border(.border, .hairline, .bottom)
-    .frame(width: .full)
   }
 }

@@ -121,15 +121,15 @@ struct QuoteAttributes: View {
     VStack(alignment: .leading, spacing: .none) {
       Field(label: String(localized: "quote.field.id"), value: quote.id, mono: true, stacked: true)
       if let customer = customerId {
-        QuoteViewField(label: String(localized: "quote.field.customer"), value: QuoteLinkValue(id: customer, href: "/customers/\(customer)"))
+        FieldView(label: String(localized: "quote.field.customer"), stacked: true, value: QuoteLinkValue(id: customer, href: "/customers/\(customer)"))
       } else {
         Field(label: String(localized: "quote.field.customer"), value: "—", stacked: true)
       }
       if let invoice = referenceId(quote.invoice) {
-        QuoteViewField(label: String(localized: "quote.field.invoice"), value: QuoteLinkValue(id: invoice, href: "/invoices/\(invoice)"))
+        FieldView(label: String(localized: "quote.field.invoice"), stacked: true, value: QuoteLinkValue(id: invoice, href: "/invoices/\(invoice)"))
       }
       if let subscription = referenceId(quote.subscription) {
-        QuoteViewField(label: String(localized: "quote.field.subscription"), value: QuoteLinkValue(id: subscription, href: "/subscriptions/\(subscription)"))
+        FieldView(label: String(localized: "quote.field.subscription"), stacked: true, value: QuoteLinkValue(id: subscription, href: "/subscriptions/\(subscription)"))
       }
       Field(label: String(localized: "subscription.field.collection"), value: quoteLabel("collection", quote.collectionMethod), stacked: true)
       if quote.collectionMethod == "send_invoice" {

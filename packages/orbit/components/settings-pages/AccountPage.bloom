@@ -135,7 +135,7 @@ struct Requirements: View {
           if let reason = disabledReasonLabel(requirements.disabledReason) {
             FieldView(
               label: String(localized: "account.requirements.disabledReason"),
-              content: VStack(alignment: .leading, spacing: "2xs") {
+              value: VStack(alignment: .leading, spacing: "2xs") {
                 Text(reason).font("body-2").weight(.semibold)
                 Text(requirements.disabledReason ?? "").font("caption-1").font("mono").selectable()
               },
@@ -145,7 +145,7 @@ struct Requirements: View {
             if !requirementGroup(requirements, group).isEmpty {
               FieldView(
                 label: String(localized: "account.requirements.\(group)"),
-                content: VStack(alignment: .leading, spacing: .xs) {
+                value: VStack(alignment: .leading, spacing: .xs) {
                   for item in requirementLabels(requirementGroup(requirements, group)) {
                     Text("• \(item)").font("body-2").id(item)
                   }
@@ -173,8 +173,8 @@ struct AccountDetail: View {
       PageSection(
         title: String(localized: "account.status"),
         content: VStack(alignment: .leading, spacing: .none) {
-          FieldView(label: String(localized: "account.charges"), content: EnabledBadge(enabled: account.chargesEnabled))
-          FieldView(label: String(localized: "account.payouts"), content: EnabledBadge(enabled: account.payoutsEnabled))
+          FieldView(label: String(localized: "account.charges"), value: EnabledBadge(enabled: account.chargesEnabled))
+          FieldView(label: String(localized: "account.payouts"), value: EnabledBadge(enabled: account.payoutsEnabled))
           Field(label: String(localized: "account.id"), value: account.id, mono: true)
           Field(label: String(localized: "account.country"), value: account.country)
           Field(label: String(localized: "account.defaultCurrency"), value: account.defaultCurrency?.uppercased() ?? notSet)
@@ -189,8 +189,8 @@ struct AccountDetail: View {
       PageSection(
         title: String(localized: "account.capabilities"),
         content: VStack(alignment: .leading, spacing: .none) {
-          FieldView(label: String(localized: "account.capability.card_payments"), content: CapabilityBadge(status: account.capabilities.cardPayments))
-          FieldView(label: String(localized: "account.capability.transfers"), content: CapabilityBadge(status: account.capabilities.transfers))
+          FieldView(label: String(localized: "account.capability.card_payments"), value: CapabilityBadge(status: account.capabilities.cardPayments))
+          FieldView(label: String(localized: "account.capability.transfers"), value: CapabilityBadge(status: account.capabilities.transfers))
         },
       )
       PageSection(

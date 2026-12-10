@@ -13,12 +13,6 @@ public func terminalErrorMessage(_ error: Error) -> String {
   return describeError(error, fallback: String(localized: "error.generic"))
 }
 
-/// Whether the person may change Terminal (`can('money')`).
-///
-/// TODO(orbit: dashboard permissions): the original judges `billing:manage` on the application's `callerMembership.permissions`
-/// (`useDashboardPermissions`), which the ported scope does not read yet (`OxyApplication` has no `callerMembership`). Until it does,
-/// every write is offered and the gateway's `permission_required` refusal is what a person without it reads.
-public func terminalCanWrite() -> Bool { true }
 
 /// One of Orbit's status tones as Bloom's badge tint.
 public func toneTint(_ tone: StatusTone) -> Tone {

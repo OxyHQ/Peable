@@ -5,6 +5,7 @@
 import OrbitApi
 import OrbitPage
 import OrbitSession
+import ScopeKit
 import TerminalKit
 
 /// The location form that is open: a new one, or an existing one's edit.
@@ -20,8 +21,8 @@ public struct TerminalActions: View {
 
   public var body: some View {
     HStack(alignment: .center, spacing: .sm) {
-    Button(String(localized: "terminal.addLocation")).style(.outline).disabled(!terminalCanWrite()).onPress { editing = .new }
-    Button(String(localized: "terminal.registerReader")).style(.solid).disabled(!terminalCanWrite()).onPress { registering = true }
+    Button(String(localized: "terminal.addLocation")).style(.outline).disabled(!canPerform(.money)).onPress { editing = .new }
+    Button(String(localized: "terminal.registerReader")).style(.solid).disabled(!canPerform(.money)).onPress { registering = true }
     }
     .wrap()
   }
@@ -66,7 +67,7 @@ struct ReadersSection: View {
   }
 
   func empty() -> View {
-    if terminalCanWrite() {
+    if canPerform(.money) {
       ListEmpty(
         title: String(localized: "terminal.readers.emptyTitle"),
         description: String(localized: "terminal.readers.emptyBody"),
@@ -162,7 +163,7 @@ struct LocationsSection: View {
   }
 
   func empty() -> View {
-    if terminalCanWrite() {
+    if canPerform(.money) {
       ListEmpty(
         title: String(localized: "terminal.locations.emptyTitle"),
         description: String(localized: "terminal.locations.emptyBody"),
@@ -183,7 +184,7 @@ struct LocationsSection: View {
       } else {
         LocationsTable(
           locations: rows,
-          canWrite: terminalCanWrite(),
+          canWrite: canPerform(.money),
           busyId: deleting,
           onEdit: onEdit,
           onDelete: { location in removeAfterAsking(location) },

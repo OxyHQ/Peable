@@ -92,7 +92,7 @@ struct PayoutAttributes: View {
     VStack(alignment: .leading, spacing: .none) {
       Field(label: String(localized: "payout.field.id"), value: payout.id, mono: true, stacked: true)
       Field(label: String(localized: "payout.field.amount"), value: formatSignedAmount(payout.amount, payout.currency), stacked: true)
-      ViewField(label: String(localized: "payout.field.status"), value: PayoutStatusBadge(status: payout.status))
+      FieldView(label: String(localized: "payout.field.status"), stacked: true, value: PayoutStatusBadge(status: payout.status))
       Field(label: String(localized: "payout.field.arrival"), value: formatInstant(payout.arrivalDate, locale: locale.identifier), stacked: true)
       Field(label: String(localized: "payout.field.method"), value: String(localized: "payout.method.\(payout.method)"), stacked: true)
       Field(label: String(localized: "payout.field.type"), value: String(localized: "payout.type.\(payout.type)"), stacked: true)

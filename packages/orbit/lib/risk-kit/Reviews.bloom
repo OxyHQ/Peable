@@ -94,11 +94,6 @@ public func ruleActionTone(_ action: String) -> Tone {
 
 public func ruleActionLabel(_ action: String) -> String { labelFor("radar.action", action) }
 
-/// Whether the signed-in person may perform the money verbs (`useDashboardPermissions().can('money')`, `billing:manage`).
-///
-/// TODO(peable: the scope's `OxyApplication` does not decode `callerMembership.permissions` yet, so `src/scope/permissions.ts` is not
-/// ported): until it is, the controls are offered and the gateway's 403 is what refuses a person without `billing:manage`.
-public func canManageMoney() -> Bool { true }
 
 /// A 404 for the object itself (a first run is the page gate's): it does not exist in this mode.
 public func isNotFoundState(_ state: ErrorState) -> Bool {

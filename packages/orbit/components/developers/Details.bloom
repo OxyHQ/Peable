@@ -120,7 +120,7 @@ public struct EventDetailPage: View {
             if let requestId = found.request.id {
               FieldView(
                 label: String(localized: "developers.eventDetail.request"),
-                content: Button(requestId)
+                value: Button(requestId)
                   .style(.plain)
                   .size(.sm)
                   .link(requestLogPath(requestId))

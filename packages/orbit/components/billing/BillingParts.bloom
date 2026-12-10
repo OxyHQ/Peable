@@ -9,8 +9,6 @@ import OrbitPage
 // A field's label column (`w-44`) and its value's narrowest (`min-w-48`). The tables' widths are the space scale's nearest: the
 // original's 130 and 180 columns are 128 and 192, its 760 and 820 tables 768 (TODO(bloom: `.minWidth` of a table and its columns takes
 // only space tokens)).
-let FIELD_LABEL: Double = 176.0
-let FIELD_VALUE: Double = 192.0
 
 public struct SubscriptionStatusBadge: View {
   public let status: String
@@ -51,35 +49,6 @@ public struct RowList: View {
       Text(empty).font("body-2").foreground(.muted)
     } else {
       VStack(alignment: .leading, spacing: .none) { items }.frame(width: .full)
-    }
-  }
-}
-
-/// One attribute whose value is a view (a link, a badge and a link): `Field`'s two layouts, a row in the page, stacked in a detail's side
-/// panel (the original's `Field` with a node value).
-public struct FieldView: View {
-  public let label: String
-  public var stacked: Bool = false
-  public let value: View
-
-  public var body: some View {
-    if stacked {
-      VStack(alignment: .leading, spacing: "2xs") {
-        Text(label).font("caption-1").weight(.medium).foreground(.muted)
-        value
-      }
-      .padding(.vertical, .sm)
-      .border(.border, .hairline, .bottom)
-      .frame(width: .full)
-    } else {
-      HStack(alignment: .top, spacing: .lg) {
-        Text(label).font("body-2").weight(.medium).foreground(.muted).frame(width: FIELD_LABEL)
-        VStack(alignment: .leading, spacing: .none) { value }.grow().frame(minWidth: FIELD_VALUE)
-      }
-      .wrap()
-      .padding(.vertical, .sm)
-      .border(.border, .hairline, .bottom)
-      .frame(width: .full)
     }
   }
 }

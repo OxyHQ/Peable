@@ -9,30 +9,6 @@ import OrbitSession
 
 /// An attribute whose value is a view (a badge): the row `Field` draws, with a view where its text would be.
 // TODO(orbit: one Field): `OrbitPage.Field` takes text only; the original's `Field` takes any value.
-struct SellerViewField: View {
-  let label: String
-  let value: View
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: "2xs") {
-      Text(label).font("caption-1").weight(.medium).foreground(.muted)
-      value
-    }
-    .padding(.vertical, .sm)
-    .border(.border, .hairline, .bottom)
-    .frame(width: .full)
-  }
-}
-
-/// `charges_enabled` / `payouts_enabled`, as the provider reports them (`EnabledBadge`).
-struct EnabledBadge: View {
-  let enabled: Bool
-
-  var body: some View {
-    ConnectBadge(label: enabled ? String(localized: "account.enabled") : String(localized: "account.disabled"), tone: enabled ? .success : .danger)
-  }
-}
-
 /// A minted onboarding link, shown to be COPIED (`MintedLink`): it is the seller who opens it, not the marketplace. It is never stored: it
 /// expires within minutes at the provider (a FairCoin key link within the hour).
 struct MintedLink: View {
@@ -176,15 +152,17 @@ struct SellerAside: View {
       Field(label: String(localized: "connect.field.externalRef"), value: seller.externalRef, mono: true, stacked: true)
       Field(label: String(localized: "connect.column.rails"), value: seller.rails.map { sellerRailLabel($0) }.joined(separator: ", "), stacked: true)
       if card {
-        SellerViewField(label: String(localized: "connect.field.payable"), value: EnabledBadge(enabled: seller.payable))
-        SellerViewField(label: String(localized: "account.charges"), value: EnabledBadge(enabled: seller.chargesEnabled))
-        SellerViewField(label: String(localized: "account.payouts"), value: EnabledBadge(enabled: seller.payoutsEnabled))
-        SellerViewField(
+        FieldView(label: String(localized: "connect.field.payable"), stacked: true, value: EnabledBadge(enabled: seller.payable))
+        FieldView(label: String(localized: "account.charges"), stacked: true, value: EnabledBadge(enabled: seller.chargesEnabled))
+        FieldView(label: String(localized: "account.payouts"), stacked: true, value: EnabledBadge(enabled: seller.payoutsEnabled))
+        FieldView(
           label: String(localized: "account.capability.card_payments"),
+          stacked: true,
           value: ConnectBadge(label: capabilityLabel(seller.cardPaymentsCapability), tone: capabilityTone(seller.cardPaymentsCapability)),
         )
-        SellerViewField(
+        FieldView(
           label: String(localized: "account.capability.transfers"),
+          stacked: true,
           value: ConnectBadge(label: capabilityLabel(seller.transfersCapability), tone: capabilityTone(seller.transfersCapability)),
         )
         Field(label: String(localized: "account.country"), value: seller.country ?? notSet, stacked: true)

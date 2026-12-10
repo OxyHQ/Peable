@@ -7,6 +7,7 @@ import OrbitApi
 import OrbitFormat
 import OrbitPage
 import OrbitSession
+import ScopeKit
 import TerminalKit
 
 /// An outcome's Admonition style (`ADMONITION_TYPE`).
@@ -111,7 +112,7 @@ struct Collection: View {
   var body: some View {
     let outcome = readerOutcome(reader, payment)
     let collecting = isCollecting(reader)
-    let allowed = terminalCanWrite()
+    let allowed = canPerform(.money)
     let test = isTestMode(scope.environment)
     PageSection(
       title: String(localized: "collect.title"),
@@ -237,7 +238,7 @@ struct Manage: View {
   }
 
   var body: some View {
-    let allowed = terminalCanWrite()
+    let allowed = canPerform(.money)
     let busy = isCollecting(reader)
     VStack(alignment: .leading, spacing: .md) {
       FormField(

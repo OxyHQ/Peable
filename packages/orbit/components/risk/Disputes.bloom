@@ -8,6 +8,7 @@ import OrbitPage
 import OrbitSession
 import Payments
 import RiskKit
+import ScopeKit
 
 /// The page size of the disputes list (`DISPUTES_PAGE_SIZE`).
 public let DISPUTES_PAGE_SIZE = 25
@@ -272,7 +273,7 @@ struct EvidenceEditor: View {
 
   var body: some View {
     let now = nowSeconds()
-    let permitted = canManageMoney()
+    let permitted = canPerform(.money)
     let locked = !permitted || evidenceLocked(dispute, now)
     let busy = saving || closing
     let changed = !evidenceChanges(dispute, form).isEmpty
