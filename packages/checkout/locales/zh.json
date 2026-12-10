@@ -59,6 +59,7 @@
   "submitting": "正在处理…",
   "paymentHeading": "付款",
   "cardPreparing": "正在准备安全的银行卡表单…",
+  "cardFieldsTitle": "卡片信息",
   "payAnotherWay": "或使用其他方式付款",
   "paymentNotCompleted": "付款未完成。你可以重试。",
   "confirmingReturn": "正在确认你的付款…",

@@ -25,6 +25,8 @@ struct EmbedScreen: View {
   @State private var failure: LoadFailure? = none
   /// The host's restyle: the seed of the colour it asked for, over the merchant's.
   @State private var restyle: String? = none
+  /// The host's `appearance` as it sent it, for the card fields (each value checked where it is used).
+  @State private var hostAppearance: JSONValue? = none
 
   func secret() -> String? { fragmentValue("cs", path: "/embed/\(sessionId)") }
 
@@ -65,6 +67,8 @@ struct EmbedScreen: View {
           initialSession: loaded,
           clientSecret: key,
           embedded: true,
+          appearanceOverride: hostAppearance,
+          returnPath: "/embed/\(sessionId)",
           onComplete: { done in post("complete", ["success_url": done.success_url.map { String.encode($0) } ?? JSONValue.null]) },
           onExpired: { _ in post("expired") },
         )
@@ -99,7 +103,9 @@ struct EmbedScreen: View {
         let data = message.data
         if data["source"]?.string != EMBED_MESSAGE_SOURCE || data["version"]?.int != EMBED_PROTOCOL_VERSION { continue }
         if data["session_id"]?.string != sessionId || data["type"]?.string != "appearance" { continue }
-        if let seed = appearanceSeed(data["appearance"] ?? JSONValue.null) { restyle = seed }
+        let appearance = data["appearance"] ?? JSONValue.null
+        if jsonIsObject(appearance) { hostAppearance = appearance }
+        if let seed = appearanceSeed(appearance) { restyle = seed }
       }
     }
   }

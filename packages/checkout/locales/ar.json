@@ -59,6 +59,7 @@
   "submitting": "جارٍ المعالجة…",
   "paymentHeading": "الدفع",
   "cardPreparing": "جارٍ تجهيز نموذج بطاقة آمن…",
+  "cardFieldsTitle": "تفاصيل البطاقة",
   "payAnotherWay": "أو ادفع بطريقة أخرى",
   "paymentNotCompleted": "لم تكتمل عملية الدفع. يمكنك المحاولة مرة أخرى.",
   "confirmingReturn": "جارٍ تأكيد دفعتك…",

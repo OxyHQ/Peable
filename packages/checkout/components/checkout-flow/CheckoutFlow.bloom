@@ -4,6 +4,7 @@
 // the gateway created its payment or setup on confirm) → `complete` or `expired`. Every step change is the gateway's
 // answer: `complete` is reached only when a read of the session says so, never because a provider callback resolved.
 
+import CardFields
 import CheckoutClient
 import CheckoutConfig
 import CheckoutDraft
@@ -49,6 +50,11 @@ public func initialMethod(_ session: CheckoutSessionPublic) -> String {
   return session.payment_method_types.contains("card") ? "card" : "faircoin"
 }
 
+/// How often a setup-mode session is re-read once its confirmation was accepted (`SETUP_POLL_MS`): no socket covers a
+/// SetupIntent, so the page follows the gateway until it completes the session, and stops after `SETUP_FOLLOW_READS`.
+public let SETUP_POLL_MS = 3000.0
+public let SETUP_FOLLOW_READS = 40
+
 /// The tax pricings asked for, numbered: a plain counter, read and bumped by the pricing task only.
 public final class PricingSequence {
   var latest = 0
@@ -66,6 +72,10 @@ public struct CheckoutSessionView: View {
   public let clientSecret: String
   /// The embedded frame: no back link of its own, and the host is told of the end instead of the page leaving.
   public var embedded: Bool = false
+  /// An embedding page's `appearance` (the embed protocol's restyle), over the merchant's branding.
+  public var appearanceOverride: JSONValue? = none
+  /// This page's path, which a bank's page sends a card payer back to (`/c/<session>`, `/embed/<session>`).
+  public var returnPath: String? = none
   public var onComplete: ((CheckoutSessionPublic) -> Void)? = none
   public var onExpired: ((CheckoutSessionPublic) -> Void)? = none
 
@@ -82,6 +92,8 @@ public struct CheckoutSessionView: View {
   @State private var ended: SessionStep? = none
   /// Leaving for the merchant's `success_url` (`redirectTo`): the page says so instead of its result.
   @State private var redirecting = false
+  /// The provider accepted the setup: the page follows the gateway until it completes the session.
+  @State private var setupAccepted = false
   @Environment(\.locale) private var pageLocale
 
   func client() -> PeableCheckoutClient { checkoutClient() }
@@ -306,12 +318,30 @@ public struct CheckoutSessionView: View {
                 .onPress { if taxReady { submit() } }
             } else {
               SectionHeading(text: t("paymentHeading", locale))
-              if session.setup_intent != none {
-                // TODO(peable: the provider's fields page): a setup is confirmed in the provider's own fields (`CardUnavailable`).
-                CardUnavailable()
+              if let setup = session.setup_intent {
+                // Saving a card (`SetupPayment`): the provider's fields over the SetupIntent's credential, then its
+                // `confirmSetup`; the session completes when the gateway has seen the provider's verified result.
+                CardFields(
+                  readAction: { try await client().setupClientAction(setup.id, secret: setup.client_secret) },
+                  mode: "setup",
+                  submitLabel: label,
+                  appearance: providerAppearance(session.branding, override: appearanceOverride),
+                  returnPath: returnPath ?? "/c/\(session.id)",
+                  onAccepted: {
+                    setupAccepted = true
+                    Task { await refresh() }
+                  },
+                )
+                .id(setup.id)
               } else if let paying = session.payment_intent {
-                CheckoutView(initial: paying, submitLabel: label, onIntentChange: { _ in Task { await refresh() } })
-                  .id(paying.id)
+                CheckoutView(
+                  initial: paying,
+                  submitLabel: label,
+                  appearance: providerAppearance(session.branding, override: appearanceOverride),
+                  returnPath: returnPath ?? "/c/\(session.id)",
+                  onIntentChange: { _ in Task { await refresh() } },
+                )
+                .id(paying.id)
                 if let other = otherMethod(), !(other == "faircoin" && faircoinUnavailableText(session.faircoin, locale) != none) {
                   Button(other == "faircoin" ? t("payWithFaircoinInstead", locale) : t("payByCardInstead", locale))
                     .style(.plain)
@@ -351,7 +381,21 @@ public struct CheckoutSessionView: View {
       }
       now = Date.now.timeIntervalSince1970
     }
-    // How the SESSION stands is never asked on a clock: the payment's push and the payer coming back read it.
+    // An accepted setup has no push: the session is read every `SETUP_POLL_MS` until the gateway completes it.
+    .task(id: "setup-\(setupAccepted)-\(session.status)") {
+      if !setupAccepted || session.status != "open" { return }
+      var reads = 0
+      while reads < SETUP_FOLLOW_READS && session.status == "open" {
+        do {
+          try await sleep(for: .milliseconds(SETUP_POLL_MS))
+        } catch {
+          return
+        }
+        await refresh()
+        reads += 1
+      }
+    }
+    // How a payment's SESSION stands is never asked on a clock: the payment's push and the payer coming back read it.
     .task(id: "return-\(sessionStep(session, now: now) == .payment)") {
       if sessionStep(session, now: now) != .payment { return }
       var last = 0.0

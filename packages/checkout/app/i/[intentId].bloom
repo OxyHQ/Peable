@@ -27,7 +27,7 @@ struct IntentScreen: View {
         PendingLine(text: t(loadFailureKey(failed), page))
       } else if let loaded = intent {
         VStack(alignment: .leading, spacing: .lg) {
-          CheckoutView(initial: loaded)
+          CheckoutView(initial: loaded, returnPath: "/i/\(intentId)")
           CheckoutFooter()
         }
         .frame(width: .full)

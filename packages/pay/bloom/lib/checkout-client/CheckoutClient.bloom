@@ -106,6 +106,18 @@ extension PeableCheckoutClient {
     )
   }
 
+  /// `POST /v1/payment_intents/:id/client_action`: what a card payment is confirmed with in the provider's fields, read
+  /// with the payment's own client secret.
+  public func clientAction(_ id: String, secret: String) async throws -> PeableClientAction {
+    try await call(PeableClientAction.self, .post, "v1/payment_intents/\(percentEncoded(id))/client_action", secret: secret)
+  }
+
+  /// `POST /v1/setup_intents/:id/client_action`: what a setup (a card saved for later) is confirmed with, read with the
+  /// SetupIntent's own client secret.
+  public func setupClientAction(_ id: String, secret: String) async throws -> PeableClientAction {
+    try await call(PeableClientAction.self, .post, "v1/setup_intents/\(percentEncoded(id))/client_action", secret: secret)
+  }
+
   // ---- Checkout sessions ----------------------------------------------------------
 
   func sessionPath(_ id: String) -> String { "v1/checkout_sessions/\(percentEncoded(id))/public" }
@@ -163,6 +175,22 @@ extension PeableCheckoutClient {
   /// `GET /v1/billing_portal/public/:token`.
   public func portal(_ token: String) async throws -> PublicPortalSession {
     try await call(PublicPortalSession.self, .get, portalPath(token))
+  }
+
+  /// `POST /v1/billing_portal/public/:token/payment_method_update`: the SetupIntent a new card is saved through.
+  public func startPaymentMethodUpdate(_ token: String) async throws -> PortalPaymentMethodSetup {
+    try await call(PortalPaymentMethodSetup.self, .post, "\(portalPath(token))/payment_method_update", body: jsonObject([:]))
+  }
+
+  /// `POST /v1/billing_portal/public/:token/payment_method_update/complete`: the gateway makes the saved card the
+  /// customer's default once the provider reported the setup, never on this page's word.
+  public func finishPaymentMethodUpdate(_ token: String, setupIntent: String) async throws -> PortalPaymentMethodUpdate {
+    try await call(
+      PortalPaymentMethodUpdate.self,
+      .post,
+      "\(portalPath(token))/payment_method_update/complete",
+      body: jsonObject(["setup_intent": String.encode(setupIntent)]),
+    )
   }
 
   /// A portal action (`cancel`, `renew`, `change_plan`, `customer`): the gateway answers the session as it now stands.

@@ -59,6 +59,7 @@
   "submitting": "İşleniyor…",
   "paymentHeading": "Ödeme",
   "cardPreparing": "Güvenli kart formu hazırlanıyor…",
+  "cardFieldsTitle": "Kart bilgileri",
   "payAnotherWay": "Veya başka bir yolla öde",
   "paymentNotCompleted": "Ödeme tamamlanmadı. Tekrar deneyebilirsin.",
   "confirmingReturn": "Ödemen onaylanıyor…",

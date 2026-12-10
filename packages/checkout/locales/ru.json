@@ -59,6 +59,7 @@
   "submitting": "Обрабатываем…",
   "paymentHeading": "Оплата",
   "cardPreparing": "Готовим защищённую форму для карты…",
+  "cardFieldsTitle": "Данные карты",
   "payAnotherWay": "Или оплатите другим способом",
   "paymentNotCompleted": "Платёж не завершён. Можно попробовать ещё раз.",
   "confirmingReturn": "Подтверждаем платёж…",

@@ -59,6 +59,7 @@
   "submitting": "প্রক্রিয়া করা হচ্ছে…",
   "paymentHeading": "পেমেন্ট",
   "cardPreparing": "একটি সুরক্ষিত কার্ড ফর্ম প্রস্তুত করা হচ্ছে…",
+  "cardFieldsTitle": "কার্ডের বিবরণ",
   "payAnotherWay": "অথবা অন্যভাবে পেমেন্ট করুন",
   "paymentNotCompleted": "পেমেন্ট সম্পন্ন হয়নি। আপনি আবার চেষ্টা করতে পারেন।",
   "confirmingReturn": "আপনার পেমেন্ট নিশ্চিত করা হচ্ছে…",

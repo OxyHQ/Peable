@@ -59,6 +59,7 @@
   "submitting": "処理しています…",
   "paymentHeading": "お支払い",
   "cardPreparing": "安全なカード入力フォームを準備しています…",
+  "cardFieldsTitle": "カード情報",
   "payAnotherWay": "または別の方法で支払う",
   "paymentNotCompleted": "お支払いは完了しませんでした。もう一度お試しいただけます。",
   "confirmingReturn": "お支払いを確認しています…",

@@ -59,6 +59,7 @@
   "submitting": "Wird verarbeitet…",
   "paymentHeading": "Zahlung",
   "cardPreparing": "Ein sicheres Kartenformular wird vorbereitet…",
+  "cardFieldsTitle": "Kartendaten",
   "payAnotherWay": "Oder anders bezahlen",
   "paymentNotCompleted": "Die Zahlung wurde nicht abgeschlossen. Sie können es erneut versuchen.",
   "confirmingReturn": "Ihre Zahlung wird bestätigt…",

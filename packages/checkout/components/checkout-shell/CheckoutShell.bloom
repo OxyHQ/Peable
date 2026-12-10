@@ -105,7 +105,8 @@ public struct ErrorNotice: View {
       .padding(.vertical, .sm)
       .background(.errorSubtle)
       .corner(.md)
-      .frame(width: .full)
+      // Stretched across its column, not `width: 100%`: on the DOM a padded text at full width overflowed by its padding.
+      .alignSelf(.stretch)
       .role(.alert)
   }
 }

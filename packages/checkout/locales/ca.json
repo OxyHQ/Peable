@@ -59,6 +59,7 @@
   "submitting": "S’està processant…",
   "paymentHeading": "Pagament",
   "cardPreparing": "S’està preparant un formulari de targeta segur…",
+  "cardFieldsTitle": "Dades de la targeta",
   "payAnotherWay": "O paga d’una altra manera",
   "paymentNotCompleted": "El pagament no s’ha completat. Pots tornar-ho a provar.",
   "confirmingReturn": "S’està confirmant el pagament…",

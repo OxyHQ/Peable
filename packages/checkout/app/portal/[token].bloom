@@ -1,3 +1,4 @@
+import CardFields
 import CheckoutClient
 import CheckoutConfig
 import CheckoutErrors
@@ -51,12 +52,17 @@ struct PortalScreen: View {
         PendingLine(text: message)
       } else if let session = portal {
         PortalPage(
+          token: token,
           session: session,
           busy: busy,
           error: actionError,
           editingCard: $editingCard,
           editingDetails: $editingDetails,
           act: { action, payload in act(action, payload) },
+          onCardSaved: { next in
+            portal = next
+            editingCard = false
+          },
         )
       } else {
         CheckoutSkeleton(label: t("loadingBilling", page))
@@ -98,12 +104,14 @@ func invoiceStatusKey(_ status: String) -> String {
 
 /// The portal's sections, once it is read.
 private struct PortalPage: View {
+  let token: String
   let session: PublicPortalSession
   let busy: Bool
   let error: String?
   @Binding var editingCard: Bool
   @Binding var editingDetails: Bool
   let act: (String, JSONValue) -> Void
+  let onCardSaved: (PublicPortalSession) -> Void
   @Environment(\.locale) private var pageLocale
 
   var body: some View {
@@ -184,9 +192,7 @@ private struct PortalPage: View {
               ?? t("noCardOnFile", locale),
           )
           if editingCard {
-            // TODO(peable: the provider's fields page): a card is saved in the provider's own fields (`CardUnavailable`).
-            ErrorNotice(text: t("cardUpdateUnavailable", locale))
-            Button(t("cancel", locale)).style(.plain).onPress { editingCard = false }
+            PortalCardUpdate(token: token, onUpdated: onCardSaved, onCancel: { editingCard = false })
           } else {
             Button(method != none ? t("updateCard", locale) : t("addCard", locale)).style(.outline).onPress { editingCard = true }
           }
@@ -290,5 +296,77 @@ private struct PortalDetailsForm: View {
       }
     }
     .frame(width: .full)
+  }
+}
+
+/// Replacing the customer's card (`PortalPaymentMethod`, ADR 0018 §9): the portal asks the gateway for a SetupIntent, the
+/// provider's fields save the card over its credential (the card never touches this app), and the gateway makes the new
+/// method the customer's default, and every live subscription's, once the provider reports the setup succeeded: never on
+/// the strength of this page's callback.
+private struct PortalCardUpdate: View {
+  let token: String
+  let onUpdated: (PublicPortalSession) -> Void
+  let onCancel: () -> Void
+  @State private var setup: PortalPaymentMethodSetup? = none
+  @State private var failed: String? = none
+  /// The provider has not reported the setup yet: the portal shows the new card once it has.
+  @State private var pending = false
+  @State private var finishing = false
+  @State private var finishError: String? = none
+  @Environment(\.locale) private var pageLocale
+
+  func finish(_ started: PortalPaymentMethodSetup) {
+    finishing = true
+    finishError = none
+    let lang = pageLocale.identifier
+    Task {
+      do {
+        let finished = try await checkoutClient().finishPaymentMethodUpdate(token, setupIntent: started.setup_intent)
+        if finished.status == "succeeded" {
+          onUpdated(finished.session)
+        } else {
+          pending = true
+        }
+      } catch {
+        finishError = failureText(error, fallback: t("cardSaveFailed", lang), locale: lang)
+      }
+      finishing = false
+    }
+  }
+
+  var body: some View {
+    let locale = pageLocale.identifier
+    VStack(alignment: .leading, spacing: .sm) {
+      if pending {
+        HintLine(text: t("cardConfirmingReload", locale))
+      } else if let message = failed {
+        ErrorNotice(text: message)
+      } else if let started = setup {
+        CardFields(
+          readAction: { try await checkoutClient().setupClientAction(started.setup_intent, secret: started.client_secret) },
+          mode: "setup",
+          submitLabel: t("saveCard", locale),
+          busyLabel: t("saving", locale),
+          unavailableText: t("cardUpdateUnavailable", locale),
+          onAccepted: { finish(started) },
+        )
+        .id(started.setup_intent)
+        if let message = finishError { ErrorNotice(text: message) }
+      } else {
+        SkeletonGroup {
+          Skeleton("rect").frame(width: .full, height: "160").corner(.md)
+        }
+        .label(t("cardPreparing", locale))
+      }
+      Button(t("cancel", locale)).style(.plain).disabled(finishing).onPress { onCancel() }
+    }
+    .frame(width: .full)
+    .task {
+      do {
+        setup = try await checkoutClient().startPaymentMethodUpdate(token)
+      } catch {
+        failed = failureText(error, fallback: t("cardUpdateUnavailable", locale), locale: locale)
+      }
+    }
   }
 }

@@ -1,0 +1,376 @@
+// The card rail's payer surface (`CardPayment`, `SetupPayment` and `PortalPaymentMethod` on `main`): the card provider's
+// own secure fields, its wallets and their confirmation, in Peable's card fields page (`public/card-fields/`), which this
+// page frames with Bloom's `WebContent` and talks to over its message line.
+//
+// ## The PAN never touches this app
+//
+// Every field is the provider's iframe inside that page, served from the provider's origin. This view holds a confirmation
+// credential for as long as it hands it to the page, and never sees a card number, an IBAN or a bank login.
+//
+// ## Success is not what this view decides
+//
+// `accepted` means the provider accepted the confirmation. It does NOT mean the payment settled, and it does not complete a
+// checkout session: the payment's status arrives over the socket `CheckoutView` holds, and a session ends only once the
+// gateway says so.
+
+import CheckoutConfig
+import CheckoutErrors
+import CheckoutShell
+import CheckoutText
+import PeableWire
+
+/// Where Peable's card fields page is, on the checkout's own origin.
+public let CARD_FIELDS_PATH = "/card-fields/index.html"
+
+/// The fragment item a return from a bank's page carries (the checkout's own address is the provider's `return_url`).
+public let CARD_RETURN_ITEM = "card_return=1"
+
+/// The card fields page of this checkout: its own origin's page, none off the web.
+@MainActor
+public func cardFieldsURL() -> URL? {
+  guard let origin = Browser.origin else { return none }
+  return URL.parse("\(origin)\(CARD_FIELDS_PATH)")
+}
+
+/// The address a bank's page sends the payer back to: this page as it is (its secrets stay in the fragment), marked as a
+/// return; none off the web.
+@MainActor
+public func cardReturnURL(_ path: String) -> String? {
+  guard let origin = Browser.origin else { return none }
+  let fragment = Browser.fragment ?? ""
+  return "\(origin)\(path)#\(withCardReturn(fragment))"
+}
+
+/// A fragment with the return item added once.
+public func withCardReturn(_ fragment: String) -> String {
+  let items = fragment.components(separatedBy: "&").filter { !$0.isEmpty && $0 != CARD_RETURN_ITEM }
+  return (items + [CARD_RETURN_ITEM]).joined(separator: "&")
+}
+
+/// A fragment without the return item.
+public func withoutCardReturn(_ fragment: String) -> String {
+  fragment.components(separatedBy: "&").filter { !$0.isEmpty && $0 != CARD_RETURN_ITEM }.joined(separator: "&")
+}
+
+/// Whether this page load is a return from a bank's page (the provider sent the payer back to it).
+@MainActor
+public func isCardReturn() -> Bool {
+  (Browser.fragment ?? "").components(separatedBy: "&").contains(CARD_RETURN_ITEM)
+}
+
+/// The return's address without the provider's query (its client secret among it) or the return item: the address bar,
+/// the history and a link the payer copies keep neither.
+@MainActor
+public func leaveCardReturn(_ path: String) {
+  let rest = withoutCardReturn(Browser.fragment ?? "")
+  replace(href: rest.isEmpty ? path : "\(path)#\(rest)")
+}
+
+// ---- The provider's appearance -----------------------------------------------------
+// bloom:colour-data the provider's Elements appearance (`THEME_DEFAULTS` of the SDK's appearance module): values handed to the provider's fields, never this page's colours
+
+/// Font stacks for the branding fonts: local and system fonts only, never a remote load (`FONT_STACKS`).
+public func brandingFontStack(_ font: String) -> String {
+  switch font {
+  case "inter": return "Inter, system-ui, -apple-system, \"Segoe UI\", sans-serif"
+  case "roboto": return "Roboto, system-ui, -apple-system, \"Segoe UI\", sans-serif"
+  case "open_sans": return "\"Open Sans\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+  case "lato": return "Lato, system-ui, -apple-system, \"Segoe UI\", sans-serif"
+  case "source_sans": return "\"Source Sans 3\", \"Source Sans Pro\", system-ui, sans-serif"
+  case "noto_sans": return "\"Noto Sans\", system-ui, -apple-system, sans-serif"
+  case "serif": return "Georgia, \"Times New Roman\", Times, serif"
+  case "monospace": return "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+  default: return "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif"
+  }
+}
+
+/// The corner of a border style (`BORDER_RADII`).
+public func brandingRadius(_ style: String) -> String {
+  switch style {
+  case "pill": return "999px"
+  case "rectangular", "sharp": return "0px"
+  default: return "8px"
+  }
+}
+
+/// The provider's Elements `appearance` for a merchant's branding (`providerAppearance`: `appearanceFromBranding` then
+/// `toProviderAppearance`): Peable's theme is the provider's `stripe` base with the merchant's colour, font and corners; an
+/// embedding page's `appearance` may change the theme and the colours, each one only when it is a `#rgb`/`#rrggbb` colour.
+public func providerAppearance(_ branding: CheckoutBranding, override: JSONValue? = none) -> JSONValue {
+  let asked = override?["theme"]?.string ?? "peable"
+  let theme = asked == "night" || asked == "flat" ? asked : "peable"
+  var variables: [String: String] = [
+    "colorPrimary": theme == "night" ? "#58a6ff" : "#1f6feb",
+    "colorBackground": theme == "night" ? "#0d1117" : (theme == "flat" ? "#f6f8fa" : "#ffffff"),
+    "colorText": theme == "night" ? "#e6edf3" : "#0b1f33",
+    "colorDanger": theme == "night" ? "#ff7b72" : "#c62828",
+    "fontFamily": brandingFontStack(branding.font),
+    "borderRadius": brandingRadius(branding.border_style),
+    "spacingUnit": "4px",
+  ]
+  if seedColor(branding.primary_color) != none { variables["colorPrimary"] = branding.primary_color }
+  for name in ["colorPrimary", "colorBackground", "colorText", "colorDanger"] {
+    if let value = override?["variables"]?[name]?.string, seedColor(value) != none { variables[name] = value }
+  }
+  var encoded: [String: JSONValue] = [:]
+  for (name, value) in variables { encoded[name] = String.encode(value) }
+  return jsonObject([
+    "theme": String.encode(theme == "peable" ? "stripe" : theme),
+    "variables": jsonObject(encoded),
+  ])
+}
+
+// ---- The line ------------------------------------------------------------------------
+
+/// What the card fields page said.
+public enum CardFieldsEvent: Equatable {
+  /// It is listening: mount the fields.
+  case hello
+  /// The fields are drawn.
+  case ready
+  /// Its content is this tall.
+  case resize(Double)
+  /// The wallets this device can run.
+  case wallets([String])
+  /// The provider accepted the confirmation: the gateway's status decides the rest.
+  case accepted
+  /// Declined, incomplete or abandoned: recoverable, the fields stay.
+  case declined(String)
+  /// A bank's page the payment hands over to: the checkout leaves for it in its own tab.
+  case redirect(String)
+  /// Back from a bank's page inside the frame: `failed` when the bank or the payer abandoned it.
+  case returned(Bool)
+  /// The fields could not be drawn: `unavailable`, `provider_unreachable`, `fields_failed`.
+  case failed(String)
+}
+
+/// One message of the card fields page, read; none for anything else.
+public func cardFieldsEvent(_ data: JSONValue) -> CardFieldsEvent? {
+  switch data["type"]?.string ?? "" {
+  case "hello": return .hello
+  case "ready": return .ready
+  case "resize":
+    guard let height = data["height"]?.number, height >= 0 else { return none }
+    return .resize(height)
+  case "wallets": return .wallets((data["wallets"]?.array ?? []).compactMap { $0.string })
+  case "outcome":
+    if data["kind"]?.string == "accepted" { return .accepted }
+    return .declined(data["message"]?.string ?? "")
+  case "redirect":
+    guard let url = data["url"]?.string, url.hasPrefix("https://") else { return none }
+    return .redirect(url)
+  case "returned": return .returned(data["outcome"]?.string == "failed")
+  case "error": return .failed(data["code"]?.string ?? "fields_failed")
+  default: return none
+  }
+}
+
+/// The page's `mount`: the provider's key and credential (and the seller's account a direct charge is confirmed on), what is
+/// confirmed, the payer's language, the merchant's appearance, whether wallets are offered, the divider's words and where
+/// a bank sends the payer back. None when the credential is not one the fields can confirm (a `redirect`, no key).
+public func cardFieldsMount(
+  _ action: PeableClientAction,
+  mode: String,
+  locale: String,
+  appearance: JSONValue?,
+  wallets: Bool,
+  divider: String,
+  returnURL: String?,
+) -> JSONValue? {
+  guard action.kind == "client_secret", let key = action.publishable_key, !key.isEmpty, !action.value.isEmpty else { return none }
+  var message: [String: JSONValue] = [
+    "type": String.encode("mount"),
+    "publishable_key": String.encode(key),
+    "client_secret": String.encode(action.value),
+    "mode": String.encode(mode),
+    "locale": String.encode(locale),
+    "wallets": Bool.encode(wallets),
+    "divider": String.encode(divider),
+  ]
+  if let account = action.provider_account, !account.isEmpty { message["provider_account"] = String.encode(account) }
+  if let shown = appearance { message["appearance"] = shown }
+  if let back = returnURL { message["return_url"] = String.encode(back) }
+  return jsonObject(message)
+}
+
+/// Where the fields stand.
+public enum CardFieldsPhase: Equatable {
+  case loading
+  case ready
+  case confirming
+  case unavailable
+}
+
+/// The provider's fields for one payment or setup, and the button that confirms them. Give it `.id(…)` of what it
+/// confirms: a form mounted against a previous payment would confirm the wrong one.
+public struct CardFields: View {
+  /// Reads the provider's credential (`client_action`), once per mount.
+  public let readAction: () async throws -> PeableClientAction
+  /// `payment` or `setup`.
+  public var mode: String = "payment"
+  public let submitLabel: String
+  /// The button's words while confirming.
+  public var busyLabel: String? = none
+  /// What the payer reads when this credential cannot be confirmed here.
+  public var unavailableText: String? = none
+  /// The provider's appearance (`providerAppearance`), the merchant's branding.
+  public var appearance: JSONValue? = none
+  /// Offer the wallets this device can run above the fields (a payment's, never a setup's).
+  public var wallets: Bool = false
+  /// This page's path, which a bank's page sends the payer back to; none when a return lands in the frame.
+  public var returnPath: String? = none
+  /// The gateway's word on the last attempt (`last_payment_error`, while the payment is back to `requires_payment_method`).
+  public var declined: String? = none
+  /// Back from a bank and waiting for the gateway: no form, which would invite a second attempt.
+  public var awaitingReturn: Bool = false
+  /// The provider accepted a confirmation.
+  public var onAccepted: (() -> Void)? = none
+  /// The payer came back from a bank's page inside the frame (`true`: failed or abandoned).
+  public var onReturned: ((Bool) -> Void)? = none
+
+  @State private var channel = WebContentChannel()
+  @State private var action: PeableClientAction? = none
+  @State private var phase: CardFieldsPhase = .loading
+  @State private var height = 0.0
+  @State private var walletsShown = false
+  @State private var notice: String? = none
+  @Environment(\.locale) private var pageLocale
+
+  func lang() -> String { pageLocale.identifier }
+
+  func send(_ type: String) { _ = channel.post(message: jsonObject(["type": String.encode(type)])) }
+
+  func mountFields() {
+    guard let credential = action else { return }
+    let back = returnPath.flatMap { cardReturnURL($0) }
+    if let message = cardFieldsMount(
+      credential,
+      mode: mode,
+      locale: lang(),
+      appearance: appearance,
+      wallets: wallets && mode == "payment",
+      divider: t("payAnotherWay", lang()),
+      returnURL: back,
+    ) {
+      _ = channel.post(message: message)
+    } else {
+      phase = .unavailable
+      notice = unavailableText ?? t("cardUnavailable", lang())
+    }
+  }
+
+  func received(_ data: JSONValue) {
+    guard let event = cardFieldsEvent(data) else { return }
+    switch event {
+    case .hello:
+      if !awaitingReturn { mountFields() }
+    case .ready:
+      if phase == .loading { phase = .ready }
+    case let .resize(next):
+      height = next
+    case let .wallets(available):
+      walletsShown = !available.isEmpty
+    case .accepted:
+      // Accepted, deliberately NOT announced as success: the button stays busy until the gateway's status moves.
+      phase = .confirming
+      notice = none
+      onAccepted?()
+    case let .declined(message):
+      phase = .ready
+      notice = message.isEmpty ? t(mode == "setup" ? "setupFailed" : "cardDeclined", lang()) : message
+    case let .redirect(address):
+      if let url = URL.parse(address) {
+        phase = .confirming
+        _ = Browser.open(url, target: .sameTab)
+      }
+    case let .returned(failed):
+      onReturned?(failed)
+      if failed { notice = t("paymentNotCompleted", lang()) }
+    case .failed:
+      phase = .unavailable
+      notice = t("cardFormFailed", lang())
+    }
+  }
+
+  func confirm() {
+    if phase != .ready { return }
+    phase = .confirming
+    notice = none
+    send("confirm")
+  }
+
+  public var body: some View {
+    let locale = lang()
+    let shownError = notice ?? declined
+    VStack(alignment: .leading, spacing: .sm) {
+      if !awaitingReturn && phase != .unavailable, action != none, let page = cardFieldsURL() {
+        WebContent(
+          url: page,
+          channel: channel,
+          permissions: [.payment],
+          title: t("cardFieldsTitle", locale),
+          onMessage: { message in received(message.data) },
+          appPage: true,
+        )
+        // Drawn at its content's height once the fields are there; the skeleton holds their place until then. The page is
+        // the provider's light surface, a card on the checkout's own.
+        .frame(width: .full, height: phase == .loading ? 0.0 : height)
+        .corner(.md)
+        .border(.border, .hairline)
+      }
+      if phase == .loading && !awaitingReturn {
+        SkeletonGroup {
+          VStack(alignment: .leading, spacing: .sm) {
+            Skeleton("rect").frame(width: .full, height: "44").corner(.md)
+            HStack(spacing: .sm) {
+              Skeleton("rect").frame(width: .full, height: "44").corner(.md)
+              Skeleton("rect").frame(width: .full, height: "44").corner(.md)
+            }
+            Skeleton("rect").frame(width: .full, height: "44").corner(.md)
+          }
+          .frame(width: .full)
+        }
+        .label(t("cardPreparing", locale))
+      }
+      if awaitingReturn {
+        HintLine(text: t("confirmingReturn", locale))
+      }
+      if let message = shownError { ErrorNotice(text: message) }
+      if phase != .unavailable && !awaitingReturn {
+        // A second press during confirmation is the ordinary way a payer creates a duplicate authorization attempt.
+        Button(phase == .confirming ? (busyLabel ?? t("confirming", locale)) : submitLabel)
+          .style(.solid)
+          .size(.lg)
+          .frame(width: .full)
+          .disabled(phase != .ready)
+          .onPress { confirm() }
+      }
+    }
+    .frame(width: .full)
+    .task {
+      if awaitingReturn { return }
+      do {
+        let read = try await readAction()
+        if read.kind != "client_secret" || (read.publishable_key ?? "").isEmpty {
+          phase = .unavailable
+          notice = unavailableText ?? t("cardUnavailable", locale)
+          return
+        }
+        action = read
+      } catch {
+        phase = .unavailable
+        notice = failureText(error, fallback: t("cardFormFailed", locale), locale: locale)
+      }
+    }
+    // The gateway declined an attempt the provider had accepted (3-D Secure failed, the bank refused): the form is offered
+    // again on the same payment.
+    .onChange(of: declined) { _, next in
+      if next != none && phase == .confirming { phase = .ready }
+    }
+    .onChange(of: appearance) { _, next in
+      if let shown = next, phase != .loading {
+        _ = channel.post(message: jsonObject(["type": String.encode("appearance"), "appearance": shown]))
+      }
+    }
+  }
+}

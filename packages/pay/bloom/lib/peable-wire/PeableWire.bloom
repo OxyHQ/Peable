@@ -157,6 +157,30 @@ public struct PublicSetupIntent: Codable, Equatable {
   public let status: String
 }
 
+/// What a card payment or setup is confirmed with in the provider's fields (`POST /v1/payment_intents/:id/client_action`,
+/// `POST /v1/setup_intents/:id/client_action`): `kind` `client_secret` (the PROVIDER's credential in `value`, with the
+/// provider's publishable key and, for a seller's direct charge, the provider account the fields act on) or `redirect`
+/// (an address, which these pages do not follow). Never stored: it is read when the fields mount.
+public struct PeableClientAction: Codable, Equatable {
+  public let kind: String
+  public let value: String
+  public let publishable_key: String?
+  public let provider_account: String?
+}
+
+/// The SetupIntent the portal asks for to replace the customer's card (`POST …/payment_method_update`).
+public struct PortalPaymentMethodSetup: Codable, Equatable {
+  public let setup_intent: String
+  public let client_secret: String
+}
+
+/// The portal's word on a replaced card (`POST …/payment_method_update/complete`): `status` `succeeded` (the session as it
+/// now stands) or `pending` (the provider has not reported the setup yet).
+public struct PortalPaymentMethodUpdate: Codable, Equatable {
+  public let status: String
+  public let session: PublicPortalSession
+}
+
 /// The FAIR amount a fiat order was quoted at (ADR 0021): until `expires_at`.
 public struct FaircoinQuote: Codable, Equatable {
   public let amount: String

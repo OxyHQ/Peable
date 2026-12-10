@@ -59,6 +59,7 @@
   "submitting": "प्रोसेस हो रहा है…",
   "paymentHeading": "भुगतान",
   "cardPreparing": "सुरक्षित कार्ड फ़ॉर्म तैयार हो रहा है…",
+  "cardFieldsTitle": "कार्ड का विवरण",
   "payAnotherWay": "या किसी और तरीके से भुगतान करें",
   "paymentNotCompleted": "भुगतान पूरा नहीं हुआ। आप फिर से कोशिश कर सकते हैं।",
   "confirmingReturn": "आपके भुगतान की पुष्टि हो रही है…",

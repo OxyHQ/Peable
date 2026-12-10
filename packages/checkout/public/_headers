@@ -1,0 +1,7 @@
+# The card fields page (public/card-fields/) runs the card provider's script and nothing else: its own files, the
+# provider's script and frames, the provider's API. No inline script; the provider's frames set their own styles.
+/card-fields/*
+  Content-Security-Policy: default-src 'none'; script-src 'self' https://js.stripe.com https://*.js.stripe.com; frame-src https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com; connect-src https://api.stripe.com https://*.stripe.com; img-src 'self' https://*.stripe.com data:; style-src 'self' 'unsafe-inline'; font-src 'self' https://*.stripe.com; base-uri 'none'; form-action 'none'; object-src 'none'
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Content-Type-Options: nosniff
+  Cache-Control: no-cache

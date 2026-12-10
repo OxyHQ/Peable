@@ -59,6 +59,7 @@
   "submitting": "Processando…",
   "paymentHeading": "Pagamento",
   "cardPreparing": "Preparando um formulário de cartão seguro…",
+  "cardFieldsTitle": "Dados do cartão",
   "payAnotherWay": "Ou pague de outra forma",
   "paymentNotCompleted": "O pagamento não foi concluído. Você pode tentar novamente.",
   "confirmingReturn": "Confirmando seu pagamento…",

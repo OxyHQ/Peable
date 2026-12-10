@@ -1,6 +1,7 @@
 // Paying ONE payment (`CheckoutView`, `PayWithPeable`, `StatusPanel`, `PaymentMethodChoice` and `useLiveIntent` on
 // `main`): the FairCoin hand-off, the card rail, or the payment's status, always as the gateway last said it was.
 
+import CardFields
 import CheckoutClient
 import CheckoutConfig
 import CheckoutShell
@@ -34,6 +35,10 @@ public func isPayableCardIntent(_ intent: PaymentIntent) -> Bool {
 public struct CheckoutView: View {
   public let initial: PaymentIntent
   public var submitLabel: String? = none
+  /// The provider's appearance for the card fields: the merchant's branding.
+  public var appearance: JSONValue? = none
+  /// This page's path, which a bank's page sends a card payer back to.
+  public var returnPath: String? = none
   public var onIntentChange: ((PaymentIntent) -> Void)? = none
   @State private var intent: PaymentIntent = initial
   @State private var realtimeUnavailable = false
@@ -58,7 +63,7 @@ public struct CheckoutView: View {
       if awaitsFaircoinPayment(intent) {
         PayWithPeable(intent: intent)
       } else if isPayableCardIntent(intent) {
-        CardUnavailable()
+        CardPayment(intent: intent, submitLabel: submitLabel, appearance: appearance, returnPath: returnPath)
       } else {
         StatusPanel(intent: intent)
       }
@@ -110,19 +115,43 @@ public struct CheckoutView: View {
   }
 }
 
-/// The card rail.
+/// The card rail's payer surface (`CardPayment`): wallets, then the payment fields, in Peable's card fields page.
 ///
-/// TODO(peable: the provider's fields page): the card fields, the wallets and their confirmation are the provider's own
-/// iframes (`mountCardElements` of `@peable.to/sdk/checkout`), mounted by the provider's script, which a Bloom page never
-/// runs. Bloom hosts a third party's page now (`WebContent`: a sandboxed iframe, `allow="payment"`, and a message line
-/// both ways); what is missing is Peable's own small page on the checkout's origin that mounts the provider's fields and
-/// speaks that line (`confirm`, `resize`, the outcome), reviewed with the card rail. Until it exists, the page says this
-/// payment cannot be completed here, and the session page offers FairCoin instead where the order allows it.
-public struct CardUnavailable: View {
+/// What is offered is the payment's, not this page's: the gateway created the provider's payment when the payer confirmed,
+/// with the merchant's payment method configuration filtered by currency; the wallets slot shows the wallets this device
+/// can run and the fields the methods the payment offers. A return from a bank's page (this page's address marked as one)
+/// waits for the gateway's status instead of offering a fresh form, which would invite a second attempt on a payment that
+/// may already be paid.
+public struct CardPayment: View {
+  public let intent: PaymentIntent
+  public var submitLabel: String? = none
+  /// The provider's appearance: the merchant's branding.
+  public var appearance: JSONValue? = none
+  /// This page's path, which a bank's page sends the payer back to.
+  public var returnPath: String? = none
+  /// Back from a bank (read once, when the page loads): it says the payer CAME BACK, which is not a payment.
+  @State private var returned = isCardReturn()
   @Environment(\.locale) private var pageLocale
 
   public var body: some View {
-    ErrorNotice(text: t("cardUnavailable", pageLocale.identifier))
+    let declined = intent.status == "requires_payment_method" ? intent.last_payment_error?.message : none
+    // Waiting for the gateway, until it says the attempt failed.
+    let awaiting = returned && !(intent.status == "requires_payment_method" && intent.last_payment_error != none)
+    CardFields(
+      readAction: { try await checkoutClient().clientAction(intent.id, secret: intent.client_secret) },
+      submitLabel: submitLabel ?? t("pay", pageLocale.identifier),
+      appearance: appearance,
+      wallets: true,
+      returnPath: returnPath,
+      declined: declined,
+      awaitingReturn: awaiting,
+      onReturned: { failed in if !failed { returned = true } },
+    )
+    .id("\(intent.id):\(intent.client_secret):\(awaiting)")
+    .task {
+      // The provider's query (its client secret among it) and the return mark leave the address bar.
+      if returned, let path = returnPath { leaveCardReturn(path) }
+    }
   }
 }
 
