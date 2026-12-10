@@ -1,0 +1,277 @@
+// The builder's lines (`src/links/LinkLinesEditor.tsx`): what is on the link, and the catalog picker that adds a price.
+
+import CatalogKit
+import OrbitApi
+import OrbitPage
+import OrbitSession
+
+/// A catalog price as the builder holds it (`priceChoiceOf`).
+public func priceChoiceOf(_ price: Price, _ productName: String) -> LinkPriceChoice {
+  LinkPriceChoice(id: price.id, currency: price.currency, type: price.type, active: price.active, label: formatPriceLabel(price), productName: productName)
+}
+
+/// A product, then one of its active prices (`PricePicker`): the catalog picker every price-lined builder (payment links, quotes) adds a
+/// line with. `refuse` says, in words, why the chosen price cannot be added, or none.
+public struct PricePicker: View {
+  public let scope: DashboardScope
+  public let refuse: (LinkPriceChoice, Price) -> String?
+  public let onAdd: (LinkPriceChoice, Price) -> Void
+  public var disabled: Bool = false
+  public var addLabel: String? = none
+  @State private var products: [Product] = []
+  @State private var productsLoading = true
+  @State private var productsFailure: ErrorState? = none
+  @State private var productId = ""
+  @State private var priceId = ""
+  @State private var prices: [Price] = []
+  @State private var pricesLoading = false
+
+  func loadProducts() async {
+    productsLoading = true
+    productsFailure = none
+    do {
+      products = try await OrbitSession.shared.dashboard().products(scope, active: true).data
+    } catch {
+      productsFailure = errorState(error)
+    }
+    productsLoading = false
+  }
+
+  func loadPrices() async {
+    prices = []
+    if productId.isEmpty { return }
+    pricesLoading = true
+    do {
+      prices = try await OrbitSession.shared.dashboard().prices(scope, product: productId).data.filter { $0.active }
+    } catch {
+      prices = []
+    }
+    pricesLoading = false
+  }
+
+  public var body: some View {
+    let product = products.first(where: { $0.id == productId })
+    let chosen = prices.first(where: { $0.id == priceId })
+    let choice: LinkPriceChoice? = chosen.flatMap { price in product.map { priceChoiceOf(price, $0.name) } }
+    let refusal: String? = choice.flatMap { picked in chosen.flatMap { refuse(picked, $0) } }
+    VStack(alignment: .leading, spacing: .none) {
+      if productsLoading {
+        Skeleton("rect").frame(width: .full, height: "64").corner(.xl).label(String(localized: "links.pickProduct"))
+      } else if let state = productsFailure {
+        StateView(state: state, onRetry: { Task { await loadProducts() } })
+      } else if products.isEmpty {
+        Text(String(localized: "links.noProducts")).font("body-2").foreground(.muted)
+      } else {
+        VStack(alignment: .leading, spacing: .md) {
+          HStack(alignment: .top, spacing: .lg) {
+            Choice(
+              label: String(localized: "links.pickProduct"),
+              value: Binding(get: productId, set: { next in
+                productId = next
+                priceId = ""
+              }),
+              options: products.map { ChoiceOption(value: $0.id, label: $0.name) },
+              disabled: disabled,
+            )
+            .grow()
+            .frame(minWidth: "192")
+            VStack(alignment: .leading, spacing: .none) {
+              if !productId.isEmpty && pricesLoading {
+                Skeleton("rect").frame(width: .full, height: "56").corner(.md).label(String(localized: "links.pickPrice"))
+              } else {
+                Choice(
+                  label: String(localized: "links.pickPrice"),
+                  value: $priceId,
+                  options: prices.map { price in
+                    ChoiceOption(
+                      value: price.id,
+                      label: price.type == "recurring" ? "\(formatPriceLabel(price)) · \(String(localized: "links.recurringPrice"))" : formatPriceLabel(price),
+                    )
+                  },
+                  disabled: disabled || productId.isEmpty || prices.isEmpty,
+                )
+              }
+            }
+            .grow()
+            .frame(minWidth: "192")
+          }
+          .wrap()
+          if !productId.isEmpty && !pricesLoading && prices.isEmpty {
+            Text(String(localized: "links.noPrices")).font("caption-1").foreground(.muted)
+          }
+          if let reason = refusal {
+            Text(reason).font("caption-1").foreground(.errorText).role(.alert)
+          }
+          HStack {
+            Button(addLabel ?? String(localized: "links.addLine"))
+              .style(.outline)
+              .size(.sm)
+              .disabled(disabled || choice == none || refusal != none)
+              .onPress {
+                if let picked = choice, let source = chosen {
+                  onAdd(picked, source)
+                  priceId = ""
+                }
+              }
+          }
+          .justify(.end)
+        }
+        .padding(.md)
+        .border(.border, .hairline)
+        .corner(.xl)
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)") { await loadProducts() }
+    .task(id: "prices-\(productId)") { await loadPrices() }
+  }
+}
+
+/// One line (`LineRow`): the product and price, its quantity, and the bounds a payer may change it within.
+struct LineRow: View {
+  let index: Int
+  let line: LinkLineForm
+  let errors: LinkFormErrors
+  let disabled: Bool
+  let onChange: (LinkLineForm) -> Void
+  let onRemove: () -> Void
+
+  func text(_ read: (LinkLineForm) -> String, _ write: (LinkLineForm, String) -> LinkLineForm) -> Binding<String> {
+    Binding(get: read(line), set: { value in onChange(write(line, value)) })
+  }
+
+  var body: some View {
+    let at = "line_items[\(index)]"
+    let boundsAt = "\(at)[adjustable_quantity]"
+    VStack(alignment: .leading, spacing: .md) {
+      HStack(alignment: .center, spacing: .sm) {
+        VStack(alignment: .leading, spacing: "2xs") {
+          Text(line.price.productName).font("body-2").weight(.semibold)
+          HStack(alignment: .center, spacing: .none) {
+            Text("\(line.price.label) · ").font("caption-1").foreground(.muted)
+            Text(line.price.id).font("caption-1").font("mono").foreground(.muted)
+          }
+          .wrap()
+          if let error = errorHint(errors, "\(at)[price]") {
+            Text(error).font("caption-1").foreground(.errorText)
+          }
+        }
+        .grow()
+        .frame(minWidth: "192")
+        Button(String(localized: "links.removeLine")).style(.plain).tint(.danger).size(.sm).disabled(disabled).onPress { onRemove() }
+      }
+      .wrap()
+      .justify(.between)
+      HStack(alignment: .top, spacing: .lg) {
+        FormField(
+          label: String(localized: "links.quantity"),
+          value: text({ $0.quantity }, { prior, value in
+            var next = prior
+            next.quantity = value
+            return next
+          }),
+          hint: errorHint(errors, "\(at)[quantity]"),
+          disabled: disabled,
+          invalid: errors["\(at)[quantity]"] != none,
+          keyboard: "number-pad",
+        )
+        .frame(width: "128")
+        ToggleRow(
+          label: String(localized: "links.adjustable"),
+          value: Binding(get: line.adjustable, set: { value in
+            var next = line
+            next.adjustable = value
+            onChange(next)
+          }),
+          hint: String(localized: "links.adjustableHelp"),
+          disabled: disabled,
+        )
+        .grow()
+        .frame(minWidth: "192")
+      }
+      .wrap()
+      if line.adjustable {
+        HStack(alignment: .center, spacing: .lg) {
+          FormField(
+            label: String(localized: "links.minimum"),
+            value: text({ $0.minimum }, { prior, value in
+              var next = prior
+              next.minimum = value
+              return next
+            }),
+            placeholder: "0",
+            disabled: disabled,
+            invalid: errors[boundsAt] != none,
+            keyboard: "number-pad",
+          )
+          .frame(width: "128")
+          FormField(
+            label: String(localized: "links.maximum"),
+            value: text({ $0.maximum }, { prior, value in
+              var next = prior
+              next.maximum = value
+              return next
+            }),
+            placeholder: "99",
+            disabled: disabled,
+            invalid: errors[boundsAt] != none,
+            keyboard: "number-pad",
+          )
+          .frame(width: "128")
+          if let error = errorHint(errors, boundsAt) {
+            Text(error).font("caption-1").foreground(.errorText)
+          }
+        }
+        .wrap()
+      }
+    }
+    .padding(.vertical, .md)
+    .border(.border, .hairline, .bottom)
+  }
+}
+
+/// The builder's lines (`LinkLinesEditor`): what is on the link, and the picker that adds a price.
+public struct LinkLinesEditor: View {
+  public let scope: DashboardScope
+  @Binding public var lines: [LinkLineForm]
+  public let errors: LinkFormErrors
+  public var disabled: Bool = false
+
+  func replaceLine(_ index: Int, _ line: LinkLineForm) {
+    var next = lines
+    next[index] = line
+    lines = next
+  }
+
+  func removeLine(_ index: Int) {
+    var next: [LinkLineForm] = []
+    for (at, each) in lines.enumerated() {
+      if at != index { next.append(each) }
+    }
+    lines = next
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: .md) {
+      for (index, line) in lines.enumerated() {
+        LineRow(
+          index: index,
+          line: line,
+          errors: errors,
+          disabled: disabled,
+          onChange: { next in replaceLine(index, next) },
+          onRemove: { removeLine(index) },
+        )
+        .id(line.price.id)
+      }
+      if let error = errorHint(errors, "line_items") {
+        Text(error).font("caption-1").foreground(.errorText).role(.alert)
+      }
+      PricePicker(
+        scope: scope,
+        refuse: { price, _ in priceRefusal(lines, price).map { String(localized: "links.refusal.\($0)") } },
+        onAdd: { price, _ in lines = lines + [lineFor(price)] },
+        disabled: disabled,
+      )
+    }
+  }
+}

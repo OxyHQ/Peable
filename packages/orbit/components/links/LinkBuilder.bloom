@@ -1,0 +1,108 @@
+// A new payment link (`app/(orbit)/links/new.tsx`): its lines from the catalog and its options, every refusal on its field, then the link
+// to share.
+
+import CatalogKit
+import OrbitApi
+import OrbitPage
+import OrbitSession
+
+/// The created link (`Created`): its URL and QR, the way to its page, and another one.
+struct CreatedLink: View {
+  let link: PaymentLink
+  let onAnother: () -> Void
+
+  var body: some View {
+    PageSection(
+      title: String(localized: "links.created"),
+      description: linkSummary(link),
+      content: VStack(alignment: .leading, spacing: .md) {
+        LinkShare(url: link.url, qr: true)
+        HStack(alignment: .center, spacing: .sm) {
+          Button(String(localized: "links.openDetail")).style(.outline).onPress { replace(href: "/links/\(link.id)") }
+          Button(String(localized: "links.createAnother")).style(.plain).onPress { onAnother() }
+        }
+        .wrap()
+      },
+    )
+  }
+}
+
+/// The builder (`Builder`).
+public struct LinkBuilder: View {
+  public let scope: DashboardScope
+  @State private var lines: [LinkLineForm] = []
+  @State private var options = EMPTY_LINK_OPTIONS
+  @State private var errors: LinkFormErrors = [:]
+  @State private var created: PaymentLink? = none
+  @State private var creating = false
+
+  func submit() {
+    let result = buildCreateLinkBody(lines, options)
+    errors = linkErrorsOf(result)
+    guard let fields = linkBodyOf(result) else {
+      toast.error(String(localized: "links.fixErrors"))
+      return
+    }
+    creating = true
+    Task {
+      do {
+        let link = try await OrbitSession.shared.dashboard().createPaymentLink(scope, jsonObject(fields))
+        toast.success(String(localized: "links.created"))
+        created = link
+      } catch {
+        if let refusal = orbitApiError(error) {
+          errors = serverErrors(refusal.param, linkFormFields(lines.count, options.customFields.count))
+        }
+        toast.error(describeError(error, fallback: String(localized: "error.generic")))
+      }
+      creating = false
+    }
+  }
+
+  func another() {
+    created = none
+    lines = []
+    options = EMPTY_LINK_OPTIONS
+    errors = [:]
+  }
+
+  public var body: some View {
+    let currency = linkCurrency(lines)
+    VStack(alignment: .leading, spacing: "2xl") {
+      if let link = created {
+        CreatedLink(link: link, onAnother: { another() })
+      } else {
+        PageSection(
+          title: String(localized: "links.lines"),
+          description: currency.map { String(localized: "links.linesCurrency", args: ["currency": $0]) } ?? String(localized: "links.linesIntro"),
+          content: LinkLinesEditor(scope: scope, lines: $lines, errors: errors, disabled: creating),
+        )
+        PageSection(
+          title: String(localized: "links.options"),
+          content: LinkOptionsFields(form: $options, errors: errors, disabled: creating),
+        )
+        HStack(alignment: .center, spacing: .md) {
+          if !errors.isEmpty {
+            Text(String(localized: "links.fixErrors")).font("caption-1").foreground(.errorText)
+          }
+          Button(String(localized: "links.create")).style(.solid).loading(creating).onPress { submit() }
+        }
+        .wrap()
+        .justify(.end)
+      }
+    }
+  }
+}
+
+/// The page's content: the builder, a fresh one per application and mode, or the permission it needs.
+public struct NewLinkContent: View {
+  public let scope: DashboardScope
+
+  public var body: some View {
+    if canPerform(.configure) {
+      LinkBuilder(scope: scope).id("\(scope.applicationId):\(scope.environment.rawValue)")
+    } else {
+      PermissionNotice(action: .configure)
+    }
+  }
+}

@@ -1,0 +1,13 @@
+import Links
+import OrbitPage
+
+/// A new payment link (`/links/new`): the builder, or why the person may not make one.
+struct NewPaymentLinkScreen: View {
+  var body: some View {
+    OrbitScreen(
+      title: String(localized: "links.new"),
+      description: String(localized: "links.newIntro"),
+      content: { scope in NewLinkContent(scope: scope) },
+    )
+  }
+}

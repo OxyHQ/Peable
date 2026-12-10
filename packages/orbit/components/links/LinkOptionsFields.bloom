@@ -1,0 +1,379 @@
+// Every option of a link (`src/links/LinkOptionsFields.tsx`): the same fields on create and on edit. What it collects, its custom fields,
+// what happens after the payment, the limit, the button's words and the checkout's language.
+
+import CatalogKit
+import OrbitPage
+
+func submitOptions() -> [ChoiceOption] {
+  ORBIT_SUBMIT_TYPES.map { ChoiceOption(value: $0, label: String(localized: "links.submit.\($0)")) }
+}
+
+func localeOptions() -> [ChoiceOption] {
+  [ChoiceOption(value: "auto", label: String(localized: "links.locale.auto"))]
+    + ORBIT_CHECKOUT_LOCALES.map { ChoiceOption(value: $0, label: String(localized: "links.locale.\($0)")) }
+}
+
+func fieldTypeOptions() -> [ChoiceOption] {
+  ORBIT_CUSTOM_FIELD_TYPES.map { ChoiceOption(value: $0, label: String(localized: "links.customField.type.\($0)")) }
+}
+
+/// One custom field (`CustomFieldEditor`): its label (the key follows it until the merchant chooses one), key and type, then a dropdown's
+/// options or a text's lengths, and whether it is optional.
+struct CustomFieldEditor: View {
+  let index: Int
+  let field: CustomFieldForm
+  let errors: LinkFormErrors
+  let disabled: Bool
+  let onChange: (CustomFieldForm) -> Void
+  let onRemove: () -> Void
+
+  var body: some View {
+    let at = "custom_fields[\(index)]"
+    let lengthsAt = "\(at)[\(field.type)]"
+    VStack(alignment: .leading, spacing: .md) {
+      HStack(alignment: .top, spacing: .lg) {
+        FormField(
+          label: String(localized: "links.customField.label"),
+          value: Binding(get: field.label, set: { label in
+            var next = field
+            next.label = label
+            // Follow the label until the merchant chooses a key of their own.
+            if field.key.isEmpty || field.key == keyFromLabel(field.label) { next.key = keyFromLabel(label) }
+            onChange(next)
+          }),
+          hint: errorHint(errors, "\(at)[label]"),
+          disabled: disabled,
+          invalid: errors["\(at)[label]"] != none,
+          autocapitalize: "sentences",
+        )
+        .grow()
+        .frame(minWidth: "192")
+        FormField(
+          label: String(localized: "links.customField.key"),
+          value: Binding(get: field.key, set: { key in
+            var next = field
+            next.key = key
+            onChange(next)
+          }),
+          hint: errorHint(errors, "\(at)[key]", String(localized: "links.customField.keyHelp")),
+          disabled: disabled,
+          invalid: errors["\(at)[key]"] != none,
+        )
+        .grow()
+        .frame(minWidth: "192")
+        Choice(
+          label: String(localized: "links.customField.type"),
+          value: Binding(get: field.type, set: { kind in
+            var next = field
+            next.type = kind
+            onChange(next)
+          }),
+          options: fieldTypeOptions(),
+          disabled: disabled,
+        )
+        .frame(width: "160")
+      }
+      .wrap()
+      if field.type == "dropdown" {
+        FormField(
+          label: String(localized: "links.customField.options"),
+          value: Binding(get: field.options, set: { options in
+            var next = field
+            next.options = options
+            onChange(next)
+          }),
+          hint: errorHint(errors, "\(at)[dropdown]", String(localized: "links.customField.optionsHelp")),
+          disabled: disabled,
+          invalid: errors["\(at)[dropdown]"] != none,
+          multiline: true,
+          autocapitalize: "sentences",
+        )
+      } else {
+        HStack(alignment: .top, spacing: .lg) {
+          FormField(
+            label: String(localized: "links.customField.minimumLength"),
+            value: Binding(get: field.minimumLength, set: { value in
+              var next = field
+              next.minimumLength = value
+              onChange(next)
+            }),
+            hint: errorHint(errors, lengthsAt),
+            disabled: disabled,
+            invalid: errors[lengthsAt] != none,
+            keyboard: "number-pad",
+          )
+          .grow()
+          .frame(minWidth: "160")
+          FormField(
+            label: String(localized: "links.customField.maximumLength"),
+            value: Binding(get: field.maximumLength, set: { value in
+              var next = field
+              next.maximumLength = value
+              onChange(next)
+            }),
+            disabled: disabled,
+            invalid: errors[lengthsAt] != none,
+            keyboard: "number-pad",
+          )
+          .grow()
+          .frame(minWidth: "160")
+        }
+        .wrap()
+      }
+      HStack(alignment: .center, spacing: .sm) {
+        ToggleRow(
+          label: String(localized: "links.customField.optional"),
+          value: Binding(get: field.optional, set: { optional in
+            var next = field
+            next.optional = optional
+            onChange(next)
+          }),
+          disabled: disabled,
+        )
+        .grow()
+        .frame(minWidth: "192")
+        Button(String(localized: "links.customField.remove")).style(.plain).tint(.danger).size(.sm).disabled(disabled).onPress { onRemove() }
+      }
+      .wrap()
+      .justify(.between)
+    }
+    .padding(.md)
+    .border(.border, .hairline)
+    .corner(.xl)
+  }
+}
+
+public struct LinkOptionsFields: View {
+  @Binding public var form: LinkOptionsForm
+  public let errors: LinkFormErrors
+  public var disabled: Bool = false
+
+  /// A binding to one Boolean option.
+  func flag(_ read: (LinkOptionsForm) -> Bool, _ write: (LinkOptionsForm, Bool) -> LinkOptionsForm) -> Binding<Bool> {
+    Binding(get: read(form), set: { value in form = write(form, value) })
+  }
+
+  /// A binding to one text option.
+  func text(_ read: (LinkOptionsForm) -> String, _ write: (LinkOptionsForm, String) -> LinkOptionsForm) -> Binding<String> {
+    Binding(get: read(form), set: { value in form = write(form, value) })
+  }
+
+  func setField(_ index: Int, _ field: CustomFieldForm) {
+    var next = form
+    var fields = next.customFields
+    fields[index] = field
+    next.customFields = fields
+    form = next
+  }
+
+  func removeField(_ index: Int) {
+    var next = form
+    var fields: [CustomFieldForm] = []
+    for (at, each) in next.customFields.enumerated() {
+      if at != index { fields.append(each) }
+    }
+    next.customFields = fields
+    form = next
+  }
+
+  func addField() {
+    var next = form
+    next.customFields = next.customFields + [EMPTY_CUSTOM_FIELD]
+    form = next
+  }
+
+  public var body: some View {
+    let shippingAt = "shipping_address_collection[allowed_countries]"
+    let redirectAt = "after_completion[redirect][url]"
+    let messageAt = "after_completion[hosted_confirmation][custom_message]"
+    let limitAt = "restrictions[completed_sessions][limit]"
+    VStack(alignment: .leading, spacing: "2xl") {
+      VStack(alignment: .leading, spacing: .sm) {
+        Text(String(localized: "links.options.collect")).font("body").weight(.semibold)
+        ToggleRow(
+          label: String(localized: "links.options.promotionCodes"),
+          value: flag({ $0.allowPromotionCodes }, { prior, value in
+            var next = prior
+            next.allowPromotionCodes = value
+            return next
+          }),
+          disabled: disabled,
+        )
+        ToggleRow(
+          label: String(localized: "links.options.billingAddressRequired"),
+          value: flag({ $0.billingAddress == "required" }, { prior, value in
+            var next = prior
+            next.billingAddress = value ? "required" : "auto"
+            return next
+          }),
+          hint: String(localized: "links.options.billingAddressHelp"),
+          disabled: disabled,
+        )
+        ToggleRow(
+          label: String(localized: "links.options.phone"),
+          value: flag({ $0.phone }, { prior, value in
+            var next = prior
+            next.phone = value
+            return next
+          }),
+          disabled: disabled,
+        )
+        ToggleRow(
+          label: String(localized: "links.options.taxId"),
+          value: flag({ $0.taxId }, { prior, value in
+            var next = prior
+            next.taxId = value
+            return next
+          }),
+          disabled: disabled,
+        )
+        ToggleRow(
+          label: String(localized: "links.options.terms"),
+          value: flag({ $0.termsOfService }, { prior, value in
+            var next = prior
+            next.termsOfService = value
+            return next
+          }),
+          hint: String(localized: "links.options.termsHelp"),
+          disabled: disabled,
+        )
+        ToggleRow(
+          label: String(localized: "links.options.automaticTax"),
+          value: flag({ $0.automaticTax }, { prior, value in
+            var next = prior
+            next.automaticTax = value
+            return next
+          }),
+          hint: String(localized: "links.options.automaticTaxHelp"),
+          disabled: disabled,
+        )
+        FormField(
+          label: String(localized: "links.options.shippingCountries"),
+          value: text({ $0.shippingCountries }, { prior, value in
+            var next = prior
+            next.shippingCountries = value
+            return next
+          }),
+          hint: errorHint(errors, shippingAt, String(localized: "links.options.shippingCountriesHelp")),
+          placeholder: "ES, FR, DE",
+          disabled: disabled,
+          invalid: errors[shippingAt] != none,
+          autocapitalize: "characters",
+        )
+      }
+
+      VStack(alignment: .leading, spacing: .md) {
+        HStack(alignment: .center, spacing: .sm) {
+          Text(String(localized: "links.customFields")).font("body").weight(.semibold)
+          Button(String(localized: "links.customField.add"))
+            .style(.outline)
+            .size(.sm)
+            .disabled(disabled || form.customFields.count >= LINK_CUSTOM_FIELDS_MAX)
+            .onPress { addField() }
+        }
+        .wrap()
+        .justify(.between)
+        Text(errorHint(errors, "custom_fields", String(localized: "links.customFieldsHelp")) ?? "").font("caption-1").foreground(.muted)
+        // Fields have no identity of their own until saved; the position is it.
+        for (index, field) in form.customFields.enumerated() {
+          CustomFieldEditor(
+            index: index,
+            field: field,
+            errors: errors,
+            disabled: disabled,
+            onChange: { next in setField(index, next) },
+            onRemove: { removeField(index) },
+          )
+          .id("field-\(index)")
+        }
+      }
+
+      VStack(alignment: .leading, spacing: .md) {
+        Text(String(localized: "links.afterCompletion")).font("body").weight(.semibold)
+        Segmented(text({ $0.afterCompletion }, { prior, value in
+          var next = prior
+          next.afterCompletion = value
+          return next
+        })) {
+          Option("hosted_confirmation", String(localized: "links.afterCompletion.hosted"))
+          Option("redirect", String(localized: "links.afterCompletion.redirect"))
+        }
+        .size(.sm)
+        .disabled(disabled)
+        .label(String(localized: "links.afterCompletion"))
+        if form.afterCompletion == "redirect" {
+          FormField(
+            label: String(localized: "links.afterCompletion.url"),
+            value: text({ $0.redirectUrl }, { prior, value in
+              var next = prior
+              next.redirectUrl = value
+              return next
+            }),
+            hint: errorHint(errors, redirectAt, String(localized: "links.afterCompletion.urlHelp")),
+            placeholder: "https://example.com/thanks?session={CHECKOUT_SESSION_ID}",
+            disabled: disabled,
+            invalid: errors[redirectAt] != none,
+            keyboard: "url",
+          )
+        } else {
+          FormField(
+            label: String(localized: "links.afterCompletion.message"),
+            value: text({ $0.confirmationMessage }, { prior, value in
+              var next = prior
+              next.confirmationMessage = value
+              return next
+            }),
+            hint: errorHint(errors, messageAt, String(localized: "links.afterCompletion.messageHelp")),
+            disabled: disabled,
+            invalid: errors[messageAt] != none,
+            multiline: true,
+            autocapitalize: "sentences",
+          )
+        }
+      }
+
+      HStack(alignment: .top, spacing: .lg) {
+        FormField(
+          label: String(localized: "links.options.sessionsLimit"),
+          value: text({ $0.sessionsLimit }, { prior, value in
+            var next = prior
+            next.sessionsLimit = value
+            return next
+          }),
+          hint: errorHint(errors, limitAt, String(localized: "links.options.sessionsLimitHelp")),
+          disabled: disabled,
+          invalid: errors[limitAt] != none,
+          keyboard: "number-pad",
+        )
+        .grow()
+        .frame(minWidth: "192")
+        Choice(
+          label: String(localized: "links.options.submitType"),
+          value: text({ $0.submitType }, { prior, value in
+            var next = prior
+            next.submitType = value
+            return next
+          }),
+          options: submitOptions(),
+          disabled: disabled,
+        )
+        .grow()
+        .frame(minWidth: "192")
+        Choice(
+          label: String(localized: "links.options.locale"),
+          value: text({ $0.locale }, { prior, value in
+            var next = prior
+            next.locale = value
+            return next
+          }),
+          options: localeOptions(),
+          disabled: disabled,
+        )
+        .grow()
+        .frame(minWidth: "192")
+      }
+      .wrap()
+    }
+    .frame(width: .full)
+  }
+}

@@ -1,0 +1,202 @@
+// One payment link (`app/(orbit)/links/[id].tsx`): what it sells and its status, its URL and QR with Activate or Deactivate, its details,
+// its fixed lines and its options to edit. A contribution link shows no lines and no options: it is the organization's.
+
+import CatalogKit
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+
+/// The link's lines (`LineItems`): fixed once the link is shared.
+struct LinkLines: View {
+  let link: PaymentLink
+
+  var body: some View {
+    PageSection(
+      title: String(localized: "links.lines"),
+      description: String(localized: "links.linesFixed"),
+      content: VStack(alignment: .leading, spacing: .none) {
+        for item in link.lineItems {
+          let adjustable = item.adjustableQuantity?.enabled == true
+            ? " · \(String(localized: "links.adjustableRange", args: ["minimum": "\(item.adjustableQuantity?.minimum ?? 0)", "maximum": "\(item.adjustableQuantity?.maximum ?? 99)"]))"
+            : ""
+          VStack(alignment: .leading, spacing: .xs) {
+            Text(item.description).font("body-2").weight(.semibold)
+            HStack(alignment: .center, spacing: .lg) {
+              Text("\(String(localized: "links.quantityValue", args: ["quantity": "\(item.quantity)"]))\(adjustable)").font("caption-1").foreground(.muted)
+              if let unit = item.unitAmount {
+                Text(formatAmount(unit, item.currency)).font("caption-1").foreground(.muted)
+              }
+              if let price = item.price?.string {
+                Text(price).font("caption-1").font("mono").foreground(.muted).selectable()
+              }
+            }
+            .wrap()
+          }
+          .padding(.vertical, .md)
+          .border(.border, .hairline, .bottom)
+          .frame(width: .full)
+          .id(item.id)
+        }
+      },
+    )
+  }
+}
+
+/// The link's options to edit (`EditOptions`), seeded from the stored link (the view is keyed by `updated_at`).
+struct EditLinkOptions: View {
+  let scope: DashboardScope
+  let link: PaymentLink
+  let onChanged: () -> Void
+  @State private var form: LinkOptionsForm = linkOptionsOf(link)
+  @State private var errors: LinkFormErrors = [:]
+  @State private var saving = false
+
+  func submit() {
+    let result = buildUpdateLinkBody(form)
+    errors = linkErrorsOf(result)
+    guard let fields = linkBodyOf(result) else {
+      toast.error(String(localized: "links.fixErrors"))
+      return
+    }
+    saving = true
+    Task {
+      do {
+        let _ = try await OrbitSession.shared.dashboard().updatePaymentLink(scope, link.id, jsonObject(fields))
+        toast.success(String(localized: "links.saved"))
+        onChanged()
+      } catch {
+        if let refusal = orbitApiError(error) {
+          errors = serverErrors(refusal.param, linkFormFields(0, form.customFields.count))
+        }
+        toast.error(describeError(error, fallback: String(localized: "error.generic")))
+      }
+      saving = false
+    }
+  }
+
+  var body: some View {
+    let locked = !canPerform(.configure)
+    PageSection(
+      title: String(localized: "links.options"),
+      content: VStack(alignment: .leading, spacing: .md) {
+        LinkOptionsFields(form: $form, errors: errors, disabled: saving || locked)
+        HStack {
+          Button(String(localized: "action.save")).style(.solid).loading(saving).disabled(locked).onPress { submit() }
+        }
+        .justify(.end)
+      },
+    )
+  }
+}
+
+/// The side panel (`aside`): share and (de)activate, then the details.
+struct LinkAside: View {
+  let scope: DashboardScope
+  let link: PaymentLink
+  let onChanged: () -> Void
+  @State private var toggling = false
+  @Environment(\.locale) private var locale
+
+  func toggle() {
+    toggling = true
+    Task {
+      do {
+        let updated = try await OrbitSession.shared.dashboard().updatePaymentLink(scope, link.id, jsonObject(["active": Bool.encode(!link.active)]))
+        toast.success(updated.active ? String(localized: "links.activated") : String(localized: "links.deactivated"))
+        onChanged()
+      } catch {
+        toast.error(describeError(error, fallback: String(localized: "error.generic")))
+      }
+      toggling = false
+    }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      PageSection(
+        title: String(localized: "links.share"),
+        content: VStack(alignment: .leading, spacing: .md) {
+          LinkShare(url: link.url, qr: true)
+          HStack(alignment: .center, spacing: .sm) {
+            Button(link.active ? String(localized: "links.deactivate") : String(localized: "links.activate"))
+              .style(.outline)
+              .size(.sm)
+              .loading(toggling)
+              .disabled(!canPerform(.configure))
+              .onPress { toggle() }
+          }
+          Text(String(localized: "links.deactivateHelp")).font("caption-1").foreground(.muted)
+        },
+      )
+      PageSection(
+        title: String(localized: "links.details"),
+        content: VStack(alignment: .leading, spacing: .none) {
+          Field(label: String(localized: "links.field.id"), value: link.id, mono: true)
+          Field(label: String(localized: "links.field.currency"), value: link.currency)
+          Field(label: String(localized: "links.field.created"), value: formatInstant(link.created, locale: locale.identifier))
+          if link.restrictions != none {
+            Field(label: String(localized: "links.field.sessions"), value: sessionsLabel(link))
+          }
+        },
+      )
+    }
+  }
+}
+
+/// One link, read and drawn (`LinkLoader` and `LinkDetail`).
+public struct LinkDetail: View {
+  public let scope: DashboardScope
+  public let id: String
+  @State private var link: PaymentLink? = none
+  @State private var failure: ErrorState? = none
+  @State private var version = 0
+
+  func load() async {
+    failure = none
+    do {
+      link = try await OrbitSession.shared.dashboard().paymentLink(scope, id)
+    } catch {
+      failure = errorState(error)
+    }
+  }
+
+  func refresh() { version += 1 }
+
+  func notFound(_ state: ErrorState) -> Bool {
+    if case .notFound(_, _) = state { return true }
+    return false
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      if let state = failure, link == none {
+        if notFound(state) {
+          NotFoundState(title: String(localized: "links.notFound"))
+        } else {
+          StateView(state: state, onRetry: { Task { await load() } })
+        }
+      } else if let current = link {
+        let summary = linkSummary(current)
+        PermissionNotice(action: .configure)
+        HStack(alignment: .center, spacing: .md) {
+          Text(summary.isEmpty ? current.id : summary).font("title-1").weight(.bold).selectable()
+          LinkStatusBadge(active: current.active)
+        }
+        .wrap()
+        DetailLayout(
+          main: VStack(alignment: .leading, spacing: "2xl") {
+            if current.contribution == none {
+              LinkLines(link: current)
+              EditLinkOptions(scope: scope, link: current, onChanged: { refresh() }).id("\(current.updatedAt)")
+            }
+          },
+          aside: LinkAside(scope: scope, link: current, onChanged: { refresh() }),
+        )
+      } else {
+        PageSkeleton(kind: .detail, label: String(localized: "link.title"))
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(id)|\(version)") { await load() }
+  }
+}
