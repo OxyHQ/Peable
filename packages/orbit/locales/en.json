@@ -1936,6 +1936,7 @@
   "shell.nav.billingSettings": "Settings and features",
   "shell.nav.catalog": "Product catalog",
   "shell.notifications": "Notifications",
+  "shell.notifications.empty": "No notifications",
   "shell.palette.empty": "Nothing matches.",
   "shell.palette.group.actions": "Actions",
   "shell.palette.group.applications": "Switch application",

@@ -1,0 +1,236 @@
+// Orbit's global search results as rows (`src/search/results.ts`), the shell's keys (`src/shell/shortcuts.ts`) and which of the shell's
+// overlays is open (the search, the command palette, the shortcuts' help). Pure, so the mapping is tested without a renderer.
+//
+// Where a hit opens follows the screens that exist: a payment opens itself; a charge and a refund open their payment; a product opens itself
+// and a price its product; a customer, a subscription and an invoice open themselves.
+
+import OrbitApi
+import OrbitFormat
+
+/// One hit as a row: what it is called, what is said beside it, and where it opens (`none` when Orbit has no screen for the object).
+public struct SearchRow: Equatable {
+  /// The object's id: the row's key, unique within a group.
+  public let key: String
+  public let label: String
+  public let sublabel: String
+  public let href: String?
+}
+
+/// The parts that are there, joined by a middle dot.
+func joinParts(_ parts: [String?]) -> String {
+  parts.compactMap { part in
+    guard let part = part, !part.isEmpty else { return none }
+    return part
+  }
+  .joined(separator: " · ")
+}
+
+/// The words for one value of a vocabulary (`labelFor`): the catalog's, or the value itself when no catalog has it.
+func vocabularyLabel(_ prefix: String, _ value: String) -> String {
+  let key = "\(prefix).\(value)"
+  let label = String(localized: key)
+  return label == key ? value : label
+}
+
+func paymentHref(_ id: String) -> String { "/payments/\(id)" }
+
+/// The rows of one group, in the gateway's order (newest first). A hit that cannot be read is left out.
+public func searchRows(_ group: DashboardSearchGroup) -> [SearchRow] {
+  switch group.resource {
+  case "payment_intents":
+    return group.data.compactMap { item in
+      guard let intent = try? PaymentIntent.decode(item, "data") else { return none }
+      return SearchRow(
+        key: intent.id,
+        label: formatAmount(intent.amount, intent.currency),
+        sublabel: joinParts([vocabularyLabel("paymentStatus", intent.status), intent.receiptEmail, intent.description, intent.id]),
+        href: paymentHref(intent.id),
+      )
+    }
+  case "charges":
+    return group.data.compactMap { item in
+      guard let charge = try? SearchCharge.decode(item, "data") else { return none }
+      let card = charge.paymentMethodDetails?.card
+      var cardText: String? = none
+      if let last4 = card?.last4, !last4.isEmpty { cardText = "\(card?.brand ?? "") ···· \(last4)".trimmed() }
+      return SearchRow(
+        key: charge.id,
+        label: formatAmount(charge.amount, charge.currency),
+        sublabel: joinParts([charge.billingDetails?.email, cardText, charge.id]),
+        href: referenceId(charge.paymentIntent).map { paymentHref($0) },
+      )
+    }
+  case "refunds":
+    return group.data.compactMap { item in
+      guard let refund = try? SearchRefund.decode(item, "data") else { return none }
+      return SearchRow(
+        key: refund.id,
+        label: formatAmount(refund.amount, refund.currency),
+        sublabel: joinParts([refund.status, refund.id]),
+        href: referenceId(refund.paymentIntent).map { paymentHref($0) },
+      )
+    }
+  case "customers":
+    return group.data.compactMap { item in
+      guard let customer = try? SearchCustomer.decode(item, "data") else { return none }
+      return SearchRow(
+        key: customer.id,
+        label: customer.name ?? customer.email ?? customer.id,
+        sublabel: joinParts([customer.name != none ? customer.email : none, customer.phone, customer.id]),
+        href: "/customers/\(customer.id)",
+      )
+    }
+  case "products":
+    return group.data.compactMap { item in
+      guard let product = try? SearchProduct.decode(item, "data") else { return none }
+      return SearchRow(
+        key: product.id,
+        label: product.name,
+        sublabel: joinParts([String(localized: product.active ? "search.active" : "search.archived"), product.id]),
+        href: "/products/\(product.id)",
+      )
+    }
+  case "prices":
+    return group.data.compactMap { item in
+      guard let price = try? SearchPrice.decode(item, "data") else { return none }
+      let amount = price.unitAmount.map { formatAmount($0, price.currency) }
+      let name = price.nickname ?? price.lookupKey
+      return SearchRow(
+        key: price.id,
+        label: name ?? amount ?? price.id,
+        sublabel: joinParts([name == none ? none : amount, price.nickname == none ? none : price.lookupKey, price.id]),
+        href: referenceId(price.product).map { "/products/\($0)" },
+      )
+    }
+  case "subscriptions":
+    return group.data.compactMap { item in
+      guard let subscription = try? SearchSubscription.decode(item, "data") else { return none }
+      return SearchRow(
+        key: subscription.id,
+        label: subscription.description ?? subscription.id,
+        sublabel: joinParts([
+          vocabularyLabel("subscriptionStatus", subscription.status),
+          referenceId(subscription.customer),
+          subscription.description == none ? none : subscription.id,
+        ]),
+        href: "/subscriptions/\(subscription.id)",
+      )
+    }
+  case "invoices":
+    return group.data.compactMap { item in
+      guard let invoice = try? SearchInvoice.decode(item, "data") else { return none }
+      return SearchRow(
+        key: invoice.id,
+        label: invoice.number ?? invoice.id,
+        sublabel: joinParts([
+          formatAmount(invoice.total, invoice.currency),
+          vocabularyLabel("invoiceStatus", invoice.status),
+          invoice.customerEmail,
+          invoice.number == none ? none : invoice.id,
+        ]),
+        href: "/invoices/\(invoice.id)",
+      )
+    }
+  default:
+    // A resource the gateway added after this build: its hits are not drawn.
+    return []
+  }
+}
+
+/// The heading of a group.
+public func searchGroupTitle(_ resource: String) -> String { String(localized: "search.group.\(resource)") }
+
+/// How long typing must pause before the box asks the gateway.
+public let SEARCH_DEBOUNCE_MS = 300.0
+
+/// The query the box sends for what was typed, or `none` for nothing to send. Bounded like the gateway's `q` (1000 characters): longer
+/// input is refused there, so it is never sent.
+public func searchTerm(_ input: String) -> String? {
+  let term = input.trimmed()
+  if term.isEmpty || term.count > 1000 { return none }
+  return term
+}
+
+// The app-wide keys (`shortcuts.ts`), written once for the shortcut and its hint (`Kbd`):
+//   Mod+K  the command palette (pages and actions), from anywhere, a text field included, as everywhere else that key means it
+//   /      the search over the application's objects (Stripe's search key), never while typing: a slash in a field is a slash
+//   Mod+\  collapse or expand the sidebar
+
+/// The command palette's chord.
+public let PALETTE_SHORTCUT = "Mod+K"
+/// The search's key.
+public let SEARCH_SHORTCUT = "/"
+/// The sidebar's fold.
+public let SIDEBAR_SHORTCUT = "Mod+\\"
+
+/// One row of the shortcuts' help: the chord and what it does.
+public struct ShortcutHelp: Equatable {
+  public let chord: String
+  public let labelKey: String
+}
+
+/// The shortcuts' help, in the order the help lists them (`SHORTCUTS`).
+public let SHELL_SHORTCUTS: [ShortcutHelp] = [
+  ShortcutHelp(chord: PALETTE_SHORTCUT, labelKey: "shell.help.palette"),
+  ShortcutHelp(chord: SEARCH_SHORTCUT, labelKey: "shell.help.slash"),
+  ShortcutHelp(chord: SIDEBAR_SHORTCUT, labelKey: "shell.help.sidebar"),
+]
+
+/// A chord as text, where the platform draws no key cap (Android): `Mod` is Ctrl there, as a keyboard attached to a phone has no ⌘.
+public func chordText(_ chord: String) -> String { chord.replacingOccurrences(of: "Mod", with: "Ctrl") }
+
+/// The words the command palette also matches a destination by (`keywords` of the original's registry, `destinations.ts`); the palette
+/// adds the destination's address. Kept here until the registry (`lib/destinations`) carries them itself.
+public let DESTINATION_KEYWORDS: [String: [String]] = [
+  "home": ["overview"],
+  "balances": ["money", "available", "pending", "ledger"],
+  "payouts": ["transfers", "bank", "withdraw"],
+  "payments": ["transactions", "charges", "payment intents"],
+  "customers": ["payers", "buyers", "clients", "balance"],
+  "products": ["products", "prices", "catalog"],
+  "disputes": ["chargebacks", "evidence"],
+  "radar": ["radar", "fraud", "rules", "block", "allow", "risk"],
+  "reviews": ["radar", "fraud", "review queue", "approve", "refuse"],
+  "links": ["checkout", "share", "url"],
+  "terminal": ["card reader", "in person", "point of sale", "pos", "locations", "readers", "tap"],
+  "subscriptions": ["recurring", "plans", "renewals"],
+  "invoices": ["bills", "credit notes", "pdf"],
+  "quotes": ["estimates", "proposals", "offers", "quotations"],
+  "billing-settings": ["dunning", "retries", "features", "entitlements", "customer emails"],
+  "connect": ["connected accounts", "sellers", "marketplace", "platform", "transfers"],
+  "reports": ["reporting", "balance summary", "reconciliation", "export", "csv"],
+  "tax": ["tax", "vat", "sales tax", "assessment", "thresholds", "obligations"],
+  "tax-business": ["tax", "legal entity", "operating locations", "sales destinations", "onboarding"],
+  "tax-registrations": ["tax", "registrations", "authority", "vat number", "permit"],
+  "tax-documents": ["tax", "documents", "certificate", "checklist"],
+  "tax-review": ["tax", "review queue", "findings", "decisions"],
+  "tax-deadlines": ["tax", "deadlines", "due dates", "returns", "oss"],
+  "tax-history": ["tax", "history", "audit", "actions"],
+  "tax-collection": ["tax", "collection", "approval", "tax settings", "tax report", "csv"],
+  "contributions": ["donations", "tips"],
+  "account": ["onboarding", "verification", "capabilities", "requirements"],
+  "identity": ["identity verification", "kyc", "id document", "passport", "selfie", "verify"],
+  "branding": ["logo", "colors", "checkout appearance", "emails"],
+  "developers": ["webhooks", "events", "api", "endpoints", "logs", "requests"],
+  "settings": ["merchant", "payment methods", "domains", "preferences", "team", "members", "business details", "language"],
+]
+
+/// Which of the shell's overlays is open: the shell draws them once, over every page; the top bar and the palette open them.
+@Observable
+@MainActor
+public final class ShellOverlays {
+  public static let shared = ShellOverlays()
+
+  /// The search over the application's objects (`SearchDialog`).
+  public var searchOpen: Bool = false
+  /// The command palette.
+  public var paletteOpen: Bool = false
+  /// The shortcuts' help (`HelpDialog`).
+  public var helpOpen: Bool = false
+
+  public init() {}
+
+  public func openSearch() { searchOpen = true }
+  public func openPalette() { paletteOpen = true }
+  public func openHelp() { helpOpen = true }
+}

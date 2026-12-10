@@ -1,0 +1,197 @@
+// Orbit's one search box (`src/search/SearchBox.tsx`) and the dialog the top bar, `/` and the command palette open it in
+// (`src/shell/SearchDialog.tsx`): over every searchable resource of the selected application and mode (`GET …/search?q=`). Typing settles
+// for a moment before the gateway is asked; the results are grouped by resource, newest first, at most five each, and open the screen each
+// object has.
+
+import OrbitApi
+import OrbitSession
+import ScopeKit
+import SearchKit
+
+/// One hit: its label, and beside it what identifies it; a link to its page when Orbit has one (`ResultRow`).
+struct SearchResultRow: View {
+  let row: SearchRow
+  let onOpen: (String) -> Void
+
+  var body: some View {
+    let detail = row.href == none ? "\(row.sublabel) · \(String(localized: "search.noDetail"))" : row.sublabel
+    if let href = row.href {
+      Button {
+        VStack(alignment: .leading, spacing: "2xs") {
+          Text(row.label).font("body-2").weight(.medium)
+          Text(detail).font("caption-1").foreground(.muted)
+        }
+        .frame(width: .full)
+      }
+      .style(.plain)
+      .tint(.neutral)
+      .link(href)
+      .label("\(row.label), \(row.sublabel)")
+      .onPress { onOpen(href) }
+      .frame(width: .full)
+    } else {
+      VStack(alignment: .leading, spacing: "2xs") {
+        Text(row.label).font("body-2").weight(.medium)
+        Text(detail).font("caption-1").foreground(.muted).selectable()
+      }
+      .padding(.vertical, .sm)
+      .frame(width: .full)
+    }
+  }
+}
+
+/// The rows a search is being asked for: the shape of a group, as bones.
+struct SearchSkeleton: View {
+  var body: some View {
+    VStack(alignment: .leading, spacing: .sm) {
+      Skeleton("rect").frame(width: "96", height: "10")
+      for row in [0, 1, 2] {
+        VStack(alignment: .leading, spacing: .xs) {
+          Skeleton("rect").frame(width: "40%", height: "11")
+          Skeleton("rect").frame(width: "70%", height: "10")
+        }
+        .padding(.vertical, .sm)
+        .id("bone-\(row)")
+      }
+    }
+    .frame(width: .full)
+    .label(String(localized: "search.searching"))
+  }
+}
+
+/// The search box over one application in one mode (`SearchBox`).
+public struct SearchBox: View {
+  public let scope: DashboardScope
+  public var autoFocus: Bool = false
+  /// A result was chosen: its page is opened after this.
+  public var onOpen: ((String) -> Void)? = none
+  @State private var input = ""
+  /// What was typed, once typing paused (`useDebounced`): the query sent, or none.
+  @State private var term: String? = none
+  @State private var result: DashboardSearchResult? = none
+  @State private var loading = false
+  @State private var failure: String? = none
+
+  func open(_ href: String) {
+    onOpen?(href)
+    push(href: href)
+  }
+
+  func panel(_ asked: String) -> View {
+    if loading {
+      SearchSkeleton()
+    } else if let message = failure {
+      Admonition { Text(message) }.style(.error).frame(width: .full).role(.alert)
+    } else if let found = result, !found.groups.isEmpty {
+      VStack(alignment: .leading, spacing: .lg) {
+        for group in found.groups {
+          VStack(alignment: .leading, spacing: .xs) {
+            Text(searchGroupTitle(group.resource).uppercased()).font("caption-1").weight(.medium).foreground(.muted)
+            for row in searchRows(group) {
+              SearchResultRow(row: row, onOpen: { href in open(href) }).id(row.key)
+            }
+            if group.hasMore {
+              Text(String(localized: "search.more")).font("caption-1").foreground(.muted)
+            }
+          }
+          .id(group.resource)
+        }
+      }
+      .frame(width: .full)
+    } else {
+      Text(String(localized: "search.empty", args: ["q": asked])).font("body-2").foreground(.muted)
+    }
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: .md) {
+      if autoFocus {
+        Search($input)
+          .placeholder(String(localized: "search.placeholder"))
+          .label(String(localized: "search.label"))
+          .autocapitalize(.none)
+          .autocorrect(false)
+          .autoFocus()
+          .onClearText { input = "" }
+      } else {
+        Search($input)
+          .placeholder(String(localized: "search.placeholder"))
+          .label(String(localized: "search.label"))
+          .autocapitalize(.none)
+          .autocorrect(false)
+          .onClearText { input = "" }
+      }
+      if let asked = term {
+        VStack(alignment: .leading, spacing: .md) {
+          Text(String(localized: "search.hint")).font("caption-1").foreground(.muted)
+          panel(asked)
+        }
+        .padding(.lg)
+        .background(.card)
+        .border(.border, .hairline)
+        .corner("2xl")
+        .frame(width: .full)
+      }
+    }
+    .frame(width: .full)
+    // Typing settles for a moment before anything is sent; a new keystroke cancels the wait.
+    .task(id: input) {
+      let next = searchTerm(input)
+      if next == none {
+        term = none
+        return
+      }
+      do {
+        try await sleep(for: .milliseconds(SEARCH_DEBOUNCE_MS))
+      } catch {
+        return
+      }
+      term = next
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(term ?? "")") {
+      guard let asked = term else {
+        result = none
+        failure = none
+        loading = false
+        return
+      }
+      loading = true
+      failure = none
+      do {
+        result = try await OrbitSession.shared.dashboard().search(scope, asked)
+      } catch {
+        // A newer query cancelled this one: what it answers no longer matters.
+        if Task.isCancelled { return }
+        result = none
+        failure = describeError(error, fallback: String(localized: "error.generic"))
+      }
+      loading = false
+    }
+  }
+}
+
+/// The top bar's search in a dialog, over the selected application and mode (`SearchDialog`). A result opens its object's page, and the
+/// dialog goes with the page it was opened over.
+public struct SearchDialog: View {
+  private let overlays = ShellOverlays.shared
+  private let scope = ScopeStore.shared
+
+  public var body: some View {
+    Dialog(
+      VStack(alignment: .leading, spacing: .none) {
+        if let current = scope.scope {
+          SearchBox(scope: current, autoFocus: true, onOpen: { _ in overlays.searchOpen = false })
+            .id("\(current.applicationId):\(current.environment.rawValue)")
+        } else {
+          EmptyState(String(localized: "scope.noApplications.title")).style(.compact).description(String(localized: "shell.scope.choose"))
+        }
+      }
+      .padding(.horizontal, .xl)
+      .padding(.bottom, .xl)
+      .frame(width: .full),
+    )
+    .title(String(localized: "search.label"))
+    .frame(maxWidth: "640")
+    .presented(Binding(get: overlays.searchOpen, set: { on in overlays.searchOpen = on }))
+  }
+}

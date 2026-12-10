@@ -1,0 +1,97 @@
+import OrbitApi
+import SearchKit
+
+func group(_ resource: String, _ json: String) -> DashboardSearchGroup {
+  DashboardSearchGroup(resource: resource, object: resource, data: (try? JSON.decode(JSONValue.self, from: json))?.array ?? [], hasMore: false)
+}
+
+test("opens a payment on its own page") {
+  let rows = searchRows(group("payment_intents", """
+    [{"id":"pi_1","status":"succeeded","rail":"card","amount":"1250","currency":"EUR","customer":null,"payment_method":null,"latest_charge":null,"review":null,"last_payment_error":null,"cancellation_reason":null,"canceled_at":null,"description":null,"receipt_email":"a@b.c","faircoin":null,"connected_account":null,"application_fee_amount":null,"application_fee_rate_bps":null,"expires_at":null,"created":1,"updated_at":1}]
+    """))
+  #expect(rows.count == 1)
+  #expect(rows[0].href == "/payments/pi_1")
+  #expect(rows[0].label == "12.50 EUR")
+  #expect(rows[0].sublabel.contains("a@b.c"))
+  #expect(rows[0].sublabel.contains("pi_1"))
+}
+
+test("opens a charge and a refund on their payment, expanded or not") {
+  let charges = searchRows(group("charges", """
+    [{"id":"ch_1","payment_intent":{"id":"pi_2"},"amount":"500","currency":"USD","billing_details":{"email":"jenny@example.com","name":null,"phone":null,"address":null},"payment_method_details":{"type":"card","card":{"brand":"visa","last4":"4242"}}}]
+    """))
+  #expect(charges[0].href == "/payments/pi_2")
+  #expect(charges[0].sublabel == "jenny@example.com · visa ···· 4242 · ch_1")
+
+  let refunds = searchRows(group("refunds", """
+    [{"id":"re_1","payment_intent":"pi_3","amount":"100","currency":"EUR","status":"succeeded"}]
+    """))
+  #expect(refunds[0].href == "/payments/pi_3")
+  #expect(refunds[0].label == "1.00 EUR")
+}
+
+test("opens a customer on itself, and names it by name, then email, then id") {
+  let rows = searchRows(group("customers", """
+    [{"id":"cus_1","name":"Jenny Rosen","email":"jenny@example.com","phone":null},{"id":"cus_2","name":null,"email":"only@example.com","phone":null},{"id":"cus_3","name":null,"email":null,"phone":null}]
+    """))
+  #expect(rows.map { $0.href ?? "" } == ["/customers/cus_1", "/customers/cus_2", "/customers/cus_3"])
+  #expect(rows.map { $0.label } == ["Jenny Rosen", "only@example.com", "cus_3"])
+  #expect(rows[0].sublabel == "jenny@example.com · cus_1")
+}
+
+test("opens a subscription and an invoice on themselves") {
+  let subscriptions = searchRows(group("subscriptions", """
+    [{"id":"sub_1","status":"past_due","customer":{"id":"cus_1"},"description":null}]
+    """))
+  #expect(subscriptions[0].href == "/subscriptions/sub_1")
+  #expect(subscriptions[0].label == "sub_1")
+  #expect(subscriptions[0].sublabel.contains("cus_1"))
+
+  let invoices = searchRows(group("invoices", """
+    [{"id":"in_1","number":"ABCD-0001","status":"open","total":"1250","currency":"EUR","customer_email":"jenny@example.com"}]
+    """))
+  #expect(invoices[0].href == "/invoices/in_1")
+  #expect(invoices[0].label == "ABCD-0001")
+  #expect(invoices[0].sublabel.contains("12.50 EUR"))
+  #expect(invoices[0].sublabel.contains("jenny@example.com"))
+  #expect(invoices[0].sublabel.contains("in_1"))
+}
+
+test("opens a product on itself and a price on its product") {
+  let products = searchRows(group("products", """
+    [{"id":"prod_1","name":"Shirt","active":false}]
+    """))
+  #expect(products[0].href == "/products/prod_1")
+  #expect(products[0].sublabel.hasSuffix(" · prod_1"))
+
+  let prices = searchRows(group("prices", """
+    [{"id":"price_1","product":"prod_1","unit_amount":"2000","currency":"EUR","nickname":null,"lookup_key":"shirt_monthly"}]
+    """))
+  #expect(prices[0].href == "/products/prod_1")
+  #expect(prices[0].label == "shirt_monthly")
+  #expect(prices[0].sublabel == "20.00 EUR · price_1")
+}
+
+test("labels a nameless price by its amount") {
+  let rows = searchRows(group("prices", """
+    [{"id":"price_2","product":{"id":"prod_2"},"unit_amount":"300","currency":"USD","nickname":null,"lookup_key":null}]
+    """))
+  #expect(rows[0].label == "3.00 USD")
+  #expect(rows[0].sublabel == "price_2")
+  #expect(rows[0].href == "/products/prod_2")
+}
+
+test("draws nothing for a resource this build does not know") {
+  #expect(searchRows(group("quotes", "[{\"id\":\"qt_1\"}]")).isEmpty)
+}
+
+test("sends trimmed input, and nothing for blank or over-long input") {
+  #expect(searchTerm("  pi_1 ") == "pi_1")
+  #expect(searchTerm("   ") == none)
+  #expect(searchTerm(Array(repeating: "x", count: 1001).joined(separator: "")) == none)
+}
+
+test("lists the shortcuts in the help's order, written for a keyboard without a key cap") {
+  #expect(SHELL_SHORTCUTS.map { $0.chord } == ["Mod+K", "/", "Mod+\\"])
+  #expect(chordText(PALETTE_SHORTCUT) == "Ctrl+K")
+}

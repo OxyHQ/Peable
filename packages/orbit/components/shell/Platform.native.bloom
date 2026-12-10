@@ -1,0 +1,17 @@
+// The shell's pieces Android does not draw yet (`Platform.web.bloom` is the web's): Bloom's Compose backend draws neither `Command` nor `Kbd`.
+
+import SearchKit
+
+/// The command palette (Mod+K).
+// TODO(bloom: Command on Android): Android has no palette until the Compose backend draws `Command`; Mod+K opens nothing there.
+struct CommandPalette: View {
+  var body: some View { EmptyView() }
+}
+
+/// A shortcut's key, written as text.
+// TODO(bloom: Kbd on Android): a key cap once Compose draws `Kbd`.
+struct ShortcutKey: View {
+  let chord: String
+
+  var body: some View { Text(chordText(chord)).font("body-2").font("mono").foreground(.muted) }
+}

@@ -1,0 +1,8 @@
+// The search's key at the end of the top bar's search: none on Android, as the original showed it on the web only (a phone has no `/` to
+// press). `ShortcutHint.web.bloom` is the web's.
+
+struct ShortcutHint: View {
+  let chord: String
+
+  var body: some View { EmptyView() }
+}
