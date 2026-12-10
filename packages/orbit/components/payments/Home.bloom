@@ -1,12 +1,12 @@
 // Home (`app/(orbit)/index.tsx`): today's and the week's volume over the first page of payments, the available balance, what is on its way
-// to the bank, and the latest payments. A failure of one figure is its own banner; the rest of Home still renders.
-//
-// Not ported yet: the FairCoin wallet's setup card over the tiles (`FaircoinWalletSetup`).
+// to the bank, and the latest payments. A failure of one figure is its own banner; the rest of Home still renders. Over it all, the
+// FairCoin wallet's setup task while FairCoin cannot be received (`FaircoinWalletSetup`).
 
 import OrbitApi
 import OrbitFormat
 import OrbitPage
 import OrbitSession
+import PaymentMethods
 
 /// The sample is the first page of the list at the gateway's maximum page size.
 let SAMPLE_SIZE = 100
@@ -178,6 +178,8 @@ public struct HomeOverview: View {
 
   public var body: some View {
     VStack(alignment: .leading, spacing: "2xl") {
+      // FairCoin is always offered; until the owner's Peable wallet exists it cannot be received.
+      FaircoinWalletSetup(scope: scope)
       if let state = failureOf(balance) { FailureBanner(state: state, onRetry: { Task { await loadBalance() } }) }
       if let state = failureOf(payouts), !payoutsMissing { FailureBanner(state: state, onRetry: { Task { await loadPayouts() } }) }
       HStack(alignment: .top, spacing: .lg) {
@@ -218,7 +220,8 @@ public struct HomeOverview: View {
       async let a: Void = loadPayments()
       async let b: Void = loadBalance()
       async let c: Void = loadPayouts()
-      _ = await (a, b, c)
+      async let d: Void = FaircoinWalletStatus.shared.load(scope)
+      _ = await (a, b, c, d)
     }
   }
 }

@@ -1,0 +1,132 @@
+// Settings › Business details (`app/(orbit)/settings/business.tsx`): the business profile and statement descriptors of the merchant's
+// own account, written with `POST …/account` (the provider keeps them; Orbit reads them back). A value can be changed, not removed.
+
+import OrbitApi
+import OrbitPage
+import OrbitSession
+import ScopeKit
+import SettingsKit
+
+/// How a profile field is typed.
+func businessKeyboard(_ field: String) -> FormKeyboard {
+  switch field {
+  case "url", "supportUrl": return .url
+  case "supportEmail": return .email
+  case "mcc": return .number
+  default: return .text
+  }
+}
+
+struct BusinessDetails: View {
+  let scope: DashboardScope
+  let initial: Account
+  @State private var account: Account = initial
+  @State private var form: BusinessForm = businessFormOf(initial)
+  @State private var invalidField: String? = none
+  @State private var invalidReason: String = "invalid"
+  @State private var saving = false
+  private let permissions = DashboardPermissions.shared
+
+  func submit() {
+    switch buildBusinessBody(form, businessFormOf(account)) {
+    case let .invalid(field, reason):
+      invalidField = field
+      invalidReason = reason
+    case let .ok(sent):
+      invalidField = none
+      guard let changes = sent else {
+        toast.success(String(localized: "business.nothingChanged"))
+        return
+      }
+      saving = true
+      Task {
+        do {
+          let saved = try await OrbitSession.shared.dashboard().updateAccount(scope, changes)
+          // A saved account resets the form to what the provider now reports.
+          account = saved
+          form = businessFormOf(saved)
+          toast.success(String(localized: "business.saved"))
+        } catch {
+          failToast(error)
+        }
+        saving = false
+      }
+    }
+  }
+
+  func field(_ name: String) -> View {
+    let wrong = invalidField == name
+    FormField(
+      label: String(localized: "business.field.\(name)"),
+      value: Binding(get: businessValue(form, name), set: { v in form = settingBusiness(form, name, v) }),
+      hint: wrong ? (invalidReason == "cannotClear" ? String(localized: "business.cannotClear") : String(localized: "business.invalid")) : none,
+      disabled: saving || !permissions.can(.money),
+      invalid: wrong,
+      multiline: name == "productDescription",
+      keyboard: businessKeyboard(name),
+      capitalize: name == "name" || name == "productDescription" ? "sentences" : "none",
+    )
+    .id(name)
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      PermissionNotice(action: .money)
+      PageSection(
+        title: String(localized: "business.profile"),
+        content: VStack(alignment: .leading, spacing: .md) {
+          for name in BUSINESS_PROFILE_FIELDS { field(name) }
+        },
+      )
+      PageSection(
+        title: String(localized: "business.descriptors"),
+        description: String(localized: "business.descriptorsIntro"),
+        content: VStack(alignment: .leading, spacing: .md) {
+          for name in BUSINESS_DESCRIPTOR_FIELDS { field(name) }
+        },
+      )
+      HStack(spacing: .sm) {
+        Button(String(localized: "business.save")).style(.solid).disabled(saving || !permissions.can(.money)).onPress { submit() }
+      }
+      .justify(.end)
+      .frame(width: .full)
+    }
+    .frame(width: .full)
+  }
+}
+
+/// Business details (`BusinessLoader`): the account, or what stands in its way.
+public struct BusinessPage: View {
+  public let scope: DashboardScope
+  @State private var account: Account? = none
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      account = try await OrbitSession.shared.dashboard().account(scope)
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: .none) {
+      if loading {
+        FormSkeleton(label: String(localized: "business.title"))
+      } else if let state = failure {
+        StateView(state: state, onRetry: { Task { await load() } })
+      } else if let found = account {
+        BusinessDetails(scope: scope, initial: found).id(found.id)
+      } else {
+        AccountMissing(environment: scope.environment)
+      }
+    }
+    .frame(width: .full)
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)") { await load() }
+    .task(id: ScopeStore.shared.organizationId ?? "") { await DashboardPermissions.shared.load() }
+  }
+}

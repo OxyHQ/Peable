@@ -1,0 +1,13 @@
+import OrbitPage
+import SettingsPages
+
+/// Business details (`/settings/business`).
+struct BusinessScreen: View {
+  var body: some View {
+    OrbitScreen(
+      title: String(localized: "business.title"),
+      description: String(localized: "business.description"),
+      content: { scope in BusinessPage(scope: scope).id("\(scope.applicationId):\(scope.environment.rawValue)") },
+    )
+  }
+}

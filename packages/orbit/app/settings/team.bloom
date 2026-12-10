@@ -1,0 +1,9 @@
+import OrbitPage
+import SettingsPages
+
+/// Team (`/settings/team`): the owning account's members, read from Oxy; no merchant needed.
+struct TeamScreen: View {
+  var body: some View {
+    OrbitScreen(title: String(localized: "team.title"), description: String(localized: "team.description"), merchant: false, content: { scope in TeamPage() })
+  }
+}

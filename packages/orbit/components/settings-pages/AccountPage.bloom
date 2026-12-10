@@ -1,0 +1,250 @@
+// Account (`app/(orbit)/account.tsx`): the merchant's own fiat account at the provider in this mode. Without one, the form that opens it
+// (country and business type); with one, its status, the hosted onboarding, what the provider still waits on, its capabilities and its
+// business profile.
+
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+import ScopeKit
+import SettingsKit
+
+/// Where Orbit runs off the web, so the provider sends the merchant back to it (the original's `OXY_AUTH_REDIRECT_URI`).
+let ORBIT_URL = "https://orbit.peable.to"
+
+/// Where a hosted page sends its visitor back to: the origin Orbit runs at (`orbitOrigin`).
+func orbitOrigin() -> String { Browser.origin ?? originOf(ORBIT_URL) }
+
+/// Opening the account the first time (`CreateAccount`).
+struct CreateAccount: View {
+  let scope: DashboardScope
+  let onCreated: (Account) -> Void
+  @State private var form = CreateAccountForm()
+  @State private var invalid = false
+  @State private var saving = false
+  private let permissions = DashboardPermissions.shared
+
+  func submit() {
+    guard let sent = buildCreateAccountBody(form) else {
+      invalid = true
+      return
+    }
+    invalid = false
+    saving = true
+    Task {
+      do {
+        let account = try await OrbitSession.shared.dashboard().updateAccount(scope, sent)
+        toast.success(String(localized: "account.create.created"))
+        onCreated(account)
+      } catch {
+        failToast(error)
+      }
+      saving = false
+    }
+  }
+
+  var body: some View {
+    let busy = saving || !permissions.can(.money)
+    PageSection(
+      title: String(localized: "account.create.title"),
+      description: String(localized: "account.create.intro", args: ["mode": modeLabel(scope)]),
+      content: VStack(alignment: .leading, spacing: .md) {
+        PermissionNotice(action: .money)
+        FormField(
+          label: String(localized: "account.create.country"),
+          value: Binding(get: form.country, set: { v in form.country = v }),
+          hint: invalid ? String(localized: "account.create.invalid.country") : String(localized: "account.create.countryHelp"),
+          placeholder: "ES",
+          disabled: busy,
+          invalid: invalid,
+          capitalize: "characters",
+        )
+        VStack(alignment: .leading, spacing: "6") {
+          Text(String(localized: "account.create.businessType")).font("caption-1").weight(.medium).foreground(.muted)
+          Segmented(
+            Binding(get: form.businessType, set: { v in form.businessType = v }),
+            Option("company", String(localized: "account.create.company")),
+            Option("individual", String(localized: "account.create.individual")),
+          )
+          .size(.sm)
+          .disabled(busy)
+          .label(String(localized: "account.create.businessType"))
+        }
+        HStack(spacing: .sm) {
+          Button(String(localized: "account.create.submit")).style(.solid).disabled(busy).onPress { submit() }
+        }
+        .justify(.end)
+        .frame(width: .full)
+      },
+    )
+  }
+}
+
+/// The hosted onboarding (`Onboarding`): its link is minted on the press and opened at once, never stored.
+struct Onboarding: View {
+  let scope: DashboardScope
+  let account: Account
+  @State private var opening = false
+  private let permissions = DashboardPermissions.shared
+
+  func open() {
+    if opening { return }
+    opening = true
+    Task {
+      do {
+        let link = try await OrbitSession.shared.dashboard().createAccountLink(scope, onboardingLinkBody(orbitOrigin()))
+        // The hosted page replaces Orbit in a browser; elsewhere it opens in the system browser.
+        if let url = URL.parse(link.url) {
+          if !Browser.open(url, target: .sameTab) { _ = Browser.open(url) }
+        }
+      } catch {
+        failToast(error)
+      }
+      opening = false
+    }
+  }
+
+  var body: some View {
+    let action = onboardingAction(chargesEnabled: account.chargesEnabled, payoutsEnabled: account.payoutsEnabled, requirements: account.requirements)
+    PageSection(
+      title: String(localized: "account.onboarding"),
+      description: String(localized: "account.onboarding.help"),
+      content: VStack(alignment: .leading, spacing: .md) {
+        PermissionNotice(action: .money)
+        HStack(spacing: .sm) {
+          Button(String(localized: "account.onboarding.\(action)"))
+            .style(action == "update" ? .outline : .solid)
+            .disabled(!permissions.can(.money) || opening)
+            .onPress { open() }
+        }
+      },
+    )
+  }
+}
+
+/// What the provider still waits on (`Requirements`).
+struct Requirements: View {
+  let requirements: AccountRequirements
+
+  var body: some View {
+    PageSection(
+      title: String(localized: "account.requirements"),
+      description: String(localized: "account.requirementsIntro"),
+      content: VStack(alignment: .leading, spacing: .none) {
+        if requirementsClear(requirements) {
+          Text(String(localized: "account.requirements.allClear")).font("body-2").foreground(.muted)
+        } else {
+          if let reason = disabledReasonLabel(requirements.disabledReason) {
+            FieldView(
+              label: String(localized: "account.requirements.disabledReason"),
+              content: VStack(alignment: .leading, spacing: "2xs") {
+                Text(reason).font("body-2").weight(.semibold)
+                Text(requirements.disabledReason ?? "").font("caption-1").font("mono").selectable()
+              },
+            )
+          }
+          for group in REQUIREMENT_GROUPS {
+            if !requirementGroup(requirements, group).isEmpty {
+              FieldView(
+                label: String(localized: "account.requirements.\(group)"),
+                content: VStack(alignment: .leading, spacing: .xs) {
+                  for item in requirementLabels(requirementGroup(requirements, group)) {
+                    Text("• \(item)").font("body-2").id(item)
+                  }
+                },
+              )
+              .id(group)
+            }
+          }
+        }
+      },
+    )
+  }
+}
+
+/// The account (`AccountDetail`).
+struct AccountDetail: View {
+  let scope: DashboardScope
+  let account: Account
+  @Environment(\.locale) private var locale
+
+  var body: some View {
+    let notSet = String(localized: "account.notSet")
+    let profile = account.businessProfile
+    VStack(alignment: .leading, spacing: "2xl") {
+      PageSection(
+        title: String(localized: "account.status"),
+        content: VStack(alignment: .leading, spacing: .none) {
+          FieldView(label: String(localized: "account.charges"), content: EnabledBadge(enabled: account.chargesEnabled))
+          FieldView(label: String(localized: "account.payouts"), content: EnabledBadge(enabled: account.payoutsEnabled))
+          Field(label: String(localized: "account.id"), value: account.id, mono: true)
+          Field(label: String(localized: "account.country"), value: account.country)
+          Field(label: String(localized: "account.defaultCurrency"), value: account.defaultCurrency?.uppercased() ?? notSet)
+          Field(
+            label: String(localized: "account.lastSynced"),
+            value: account.lastSyncedAt == none ? String(localized: "account.never") : formatInstant(account.lastSyncedAt, locale: locale.identifier),
+          )
+        },
+      )
+      Onboarding(scope: scope, account: account)
+      Requirements(requirements: account.requirements)
+      PageSection(
+        title: String(localized: "account.capabilities"),
+        content: VStack(alignment: .leading, spacing: .none) {
+          FieldView(label: String(localized: "account.capability.card_payments"), content: CapabilityBadge(status: account.capabilities.cardPayments))
+          FieldView(label: String(localized: "account.capability.transfers"), content: CapabilityBadge(status: account.capabilities.transfers))
+        },
+      )
+      PageSection(
+        title: String(localized: "account.businessProfile"),
+        content: VStack(alignment: .leading, spacing: .none) {
+          Field(label: String(localized: "account.profile.name"), value: profile.name ?? notSet)
+          Field(label: String(localized: "account.profile.url"), value: profile.url ?? notSet)
+          Field(label: String(localized: "account.profile.supportEmail"), value: profile.supportEmail ?? notSet)
+          Field(label: String(localized: "account.profile.supportUrl"), value: profile.supportUrl ?? notSet)
+          Field(label: String(localized: "account.profile.productDescription"), value: profile.productDescription ?? notSet)
+          Field(label: String(localized: "account.profile.mcc"), value: profile.mcc ?? notSet, mono: true)
+          Field(label: String(localized: "account.statementDescriptor"), value: account.settings.payments.statementDescriptor ?? notSet, mono: true)
+          Field(label: String(localized: "account.payoutDescriptor"), value: account.settings.payouts.statementDescriptor ?? notSet, mono: true)
+        },
+      )
+    }
+    .frame(width: .full)
+  }
+}
+
+/// Account (`AccountLoader`): the account, the form that opens it, or what stands in its way.
+public struct AccountPage: View {
+  public let scope: DashboardScope
+  @State private var account: Account? = none
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      account = try await OrbitSession.shared.dashboard().account(scope)
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: .none) {
+      if loading {
+        FormSkeleton(label: String(localized: "account.title"))
+      } else if let state = failure {
+        StateView(state: state, onRetry: { Task { await load() } })
+      } else if let found = account {
+        AccountDetail(scope: scope, account: found)
+      } else {
+        CreateAccount(scope: scope, onCreated: { created in account = created })
+      }
+    }
+    .frame(width: .full)
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)") { await load() }
+    .task(id: ScopeStore.shared.organizationId ?? "") { await DashboardPermissions.shared.load() }
+  }
+}

@@ -33,6 +33,6 @@ test("puts owners first, direct before inherited, then by name") {
 test("names a member by display name, else handle, else id") {
   let base = member()
   #expect(teamRowOf(base, none).name == "u")
-  #expect(teamRowOf(base, TeamUser(id: "u", username: "ana", name: none)).name == "ana")
-  #expect(teamRowOf(base, TeamUser(id: "u", username: "ana", name: jsonObject(["displayName": String.encode(" Ana López ")]))).name == "Ana López")
+  #expect(teamRowOf(base, TeamUser(id: "u", mongoId: none, username: "ana", name: none)).name == "ana")
+  #expect(teamRowOf(base, TeamUser(id: "u", mongoId: none, username: "ana", name: jsonObject(["displayName": String.encode(" Ana López ")]))).name == "Ana López")
 }

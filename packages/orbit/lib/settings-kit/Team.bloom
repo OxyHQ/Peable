@@ -59,11 +59,19 @@ public func sortMembers(_ rows: [TeamRow]) -> [TeamRow] {
   }
 }
 
-/// A person as Oxy's `users` answers them: only what a name is made of.
+/// A person as Oxy's `POST /users/by-ids` answers them: only what a name is made of. The id is `id`, else `_id`.
 public struct TeamUser: Codable, Equatable {
-  public let id: String
+  public let id: String?
+  @CodingKey("_id") public let mongoId: String?
   public let username: String?
   public let name: JSONValue?
+}
+
+/// A person's id (`getNormalizedUserId`).
+public func teamUserId(_ user: TeamUser) -> String { user.id ?? user.mongoId ?? "" }
+
+public struct TeamMemberList: Codable, Equatable {
+  public var members: [TeamMember] = []
 }
 
 /// The name shown for a member: the display name, else the handle, else `fallback`.

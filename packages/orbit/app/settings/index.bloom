@@ -1,0 +1,9 @@
+import OrbitPage
+import SettingsPages
+
+/// Settings (`/settings`): the merchant is registered here, so the page does not wait for one.
+struct SettingsScreen: View {
+  var body: some View {
+    OrbitScreen(title: String(localized: "settings.title"), merchant: false, content: { scope in SettingsPage(scope: scope) })
+  }
+}
