@@ -87,12 +87,6 @@ func pickerTypes(_ purpose: String) -> [UTType] {
   return out
 }
 
-/// A stored file (`file_…`), as an upload answers.
-public struct FileObject: Codable, Equatable {
-  public let id: String
-  public var filename: String? = none
-}
-
 public struct FileUploadField: View {
   public let scope: DashboardScope
   /// Only a purpose a merchant may upload: a report's CSV is Peable's own output.
@@ -103,8 +97,6 @@ public struct FileUploadField: View {
   @State private var uploading = false
   @State private var progress = 0.0
 
-  // TODO(peable: `FILE_UPLOAD_ACTION` needs the scope's `callerMembership.permissions`, not decoded yet): the gateway's 403 refuses a person
-  // without the purpose's permission.
 
   func choose() async {
     if uploading { return }
@@ -124,18 +116,14 @@ public struct FileUploadField: View {
     uploading = true
     progress = 0.1
     do {
-      let response = try await OrbitSession.shared.dashboard().transport.client.upload(
-        .post,
-        dashboardPath(scope, "/files"),
+      let stored = try await OrbitSession.shared.dashboard().uploadFile(
+        scope,
+        purpose: purpose,
         file: file.url,
         name: file.name,
-        field: "file",
         mimeType: file.mimeType,
-        fields: ["purpose": purpose],
-        query: ["environment": scope.environment.rawValue],
         onProgress: { share in progress = share },
       )
-      let stored = try response.decode(FileObject.self)
       progress = 1.0
       onUploaded(stored)
     } catch {
@@ -154,7 +142,7 @@ public struct FileUploadField: View {
       }
       .style(.outline)
       .size(.sm)
-      .disabled(disabled || uploading)
+      .disabled(disabled || uploading || !canPerform(fileUploadAction(purpose)))
       .label(label)
       .onPress { Task { await choose() } }
       Text("\(policy.types.map { $0.uppercased() }.joined(separator: ", ")) · \(formatBytes(policy.maxBytes))").font("caption-1").foreground(.muted)

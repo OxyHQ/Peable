@@ -1,0 +1,63 @@
+// A sketch of the hosted checkout's header and pay button in the merchant's branding (`src/branding/BrandingPreview.tsx`), drawn from
+// `brandingPreview`, the same values checkout reads. Plain colours, not theme roles: this is the merchant's look, not Orbit's.
+// bloom:colour-data the merchant's checkout as the payer sees it (its own white card, its colours), not Orbit's chrome
+//
+// TODO(bloom: a font family by name): the original sets the preview's text in the chosen font's CSS stack (`fontFamily`); Bloom's
+// `.font` takes its own type roles only, so the preview keeps the page's face.
+
+import BrandingKit
+
+/// A corner radius in points as Bloom's corner rung: 0, 4, 8 and anything rounder than 16 as a full curve.
+func cornerOf(_ radius: Double) -> Corner {
+  if radius <= 0 { return .none }
+  if radius <= 4 { return .xs }
+  if radius <= 8 { return .sm }
+  if radius <= 16 { return .lg }
+  return .full
+}
+
+public struct BrandingPreview: View {
+  public let preview: BrandingPreviewValues
+  public let merchantName: String
+
+  public var body: some View {
+    let radius = preview.radius
+    VStack(alignment: .leading, spacing: .lg) {
+      HStack(alignment: .center, spacing: .md) {
+        if preview.showIcon {
+          VStack(spacing: .none) {}.frame(width: "36", height: "36").background(Color(hex: preview.accentColor)).corner(cornerOf(min(radius, 18.0)))
+        }
+        if preview.showLogo {
+          VStack(spacing: .none) {}.frame(width: "96", height: "28").background(Color(hex: preview.accentColor)).opacity("85").corner(.xs)
+        }
+        Text(merchantName).font("body").weight(.semibold).foreground(Color(hex: preview.accentColor))
+      }
+      VStack(alignment: .leading, spacing: "6") {
+        Text(String(localized: "branding.preview.item")).font("caption-1").foreground(Color(hex: "#57606a"))
+        Text("24.00 EUR").font("title-1").weight(.bold).foreground(Color(hex: preview.accentColor))
+      }
+      HStack(alignment: .center, spacing: .none) {
+        Text(String(localized: "branding.preview.email")).font("body-2").foreground(Color(hex: "#8c959f"))
+      }
+      .padding(.vertical, "10")
+      .padding(.horizontal, .md)
+      .border(Color(hex: "#d0d7de"), .hairline)
+      .corner(cornerOf(radius))
+      .frame(width: .full)
+      HStack(alignment: .center, spacing: .none) {
+        Text(String(localized: "branding.preview.pay")).font("body").weight(.semibold).foreground(Color(hex: preview.onPrimary))
+      }
+      .justify(.center)
+      .padding(.vertical, .md)
+      .background(Color(hex: preview.primaryColor))
+      .corner(cornerOf(radius))
+      .frame(width: .full)
+    }
+    .padding(.xl)
+    .background(Color(hex: "#ffffff"))
+    .border(Color(hex: "#d0d7de"), .hairline)
+    .corner(cornerOf(min(radius, 16.0)))
+    .frame(width: .full, maxWidth: "420")
+    .label(String(localized: "branding.preview"))
+  }
+}

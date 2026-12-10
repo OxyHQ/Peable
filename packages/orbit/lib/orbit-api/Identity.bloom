@@ -1,0 +1,109 @@
+// Identity verification's routes (`dashboardApi.identity` of `src/api/dashboard.ts`, ADR 0023): sessions over the provider's hosted flow
+// and their reports' check outcomes. Orbit never asks for `verified_outputs` (the gateway refuses it here); personal data is read with the
+// merchant credential only.
+
+/// Why a verification attempt failed, in Orbit's words (`VerificationError`).
+public struct VerificationError: Codable, Equatable {
+  public let code: String?
+  public let reason: String
+}
+
+/// A document session's options (`VerificationDocumentOptions`); `allowed_types` `none` accepts all three.
+public struct VerificationDocumentOptions: Codable, Equatable {
+  @CodingKey("allowed_types") public let allowedTypes: [String]?
+  @CodingKey("require_id_number") public let requireIdNumber: Bool?
+  @CodingKey("require_live_capture") public let requireLiveCapture: Bool?
+  @CodingKey("require_matching_selfie") public let requireMatchingSelfie: Bool?
+}
+
+public struct VerificationOptions: Codable, Equatable {
+  public let document: VerificationDocumentOptions?
+}
+
+/// A redaction's progress (`processing`, `redacted`).
+public struct VerificationRedaction: Codable, Equatable {
+  public let status: String
+}
+
+/// A verification session (`vs_…`). `url` is the hosted page, only while `requires_input` and on a create or a retrieve.
+public struct VerificationSession: Codable, Equatable {
+  public let id: String
+  public let type: String
+  public let status: String
+  public var options: VerificationOptions = VerificationOptions(document: none)
+  public let url: String?
+  @CodingKey("return_url") public let returnUrl: String?
+  @CodingKey("client_reference_id") public let clientReferenceId: String?
+  @CodingKey("last_error") public let lastError: VerificationError?
+  public let redaction: VerificationRedaction?
+  public var livemode: Bool = false
+  public let created: Int
+}
+
+public struct VerificationSessionList: Codable, Equatable {
+  public let data: [VerificationSession]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// One check's outcome (`VerificationCheck`): whether it verified, and why not.
+public struct VerificationCheck: Codable, Equatable {
+  public let status: String
+  public let error: VerificationError?
+}
+
+/// One attempt (`vr_…`): each check's outcome, nothing the person submitted; a check that did not run is `none`.
+public struct VerificationReport: Codable, Equatable {
+  public let id: String
+  public let type: String
+  public let document: VerificationCheck?
+  @CodingKey("id_number") public let idNumber: VerificationCheck?
+  public let selfie: VerificationCheck?
+  public let created: Int
+}
+
+public struct VerificationReportList: Codable, Equatable {
+  public let data: [VerificationReport]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// The page size of the sessions list (`IDENTITY_PAGE_SIZE`).
+public let IDENTITY_PAGE_SIZE = 25
+
+extension DashboardApi {
+  /// A page of verification sessions, newest first; `status` narrows it.
+  public func verificationSessions(_ scope: DashboardScope, status: String? = none, startingAfter: String? = none) async throws -> VerificationSessionList {
+    var query: [String: String] = ["limit": "\(IDENTITY_PAGE_SIZE)"]
+    if let status = status { query = query.setting("status", status) }
+    if let after = startingAfter { query = query.setting("starting_after", after) }
+    return try await transport.get(dashboardPath(scope, "/identity/verification_sessions"), query: scoped(scope, query), as: VerificationSessionList.self)
+  }
+
+  /// One session, reconciled with the provider by the gateway (and carrying its link while open).
+  public func verificationSession(_ scope: DashboardScope, _ id: String) async throws -> VerificationSession {
+    try await transport.get(dashboardPath(scope, "/identity/verification_sessions/\(id)"), query: scoped(scope), as: VerificationSession.self)
+  }
+
+  /// Creates a session under one idempotency key per attempt: a retry after an unknown outcome makes one session, not two.
+  public func createVerificationSession(_ scope: DashboardScope, _ params: JSONValue, idempotencyKey: String) async throws -> VerificationSession {
+    let response = try await transport.client
+      .adding(header: "Idempotency-Key", value: idempotencyKey)
+      .send(.post, dashboardPath(scope, "/identity/verification_sessions"), query: scoped(scope), json: params)
+    return try response.decode(VerificationSession.self)
+  }
+
+  /// `cancel` (only while `requires_input`) or `redact` (irreversible; refused while `processing`).
+  public func actOnVerificationSession(_ scope: DashboardScope, _ id: String, action: String) async throws -> VerificationSession {
+    let response = try await transport.client.send(.post, dashboardPath(scope, "/identity/verification_sessions/\(id)/\(action)"), query: scoped(scope), json: jsonObject([:]))
+    return try response.decode(VerificationSession.self)
+  }
+
+  /// A session's reports, newest first: one per attempt.
+  public func verificationReports(_ scope: DashboardScope, session id: String) async throws -> [VerificationReport] {
+    let page = try await transport.get(
+      dashboardPath(scope, "/identity/verification_reports"),
+      query: scoped(scope, ["verification_session": id, "limit": "100"]),
+      as: VerificationReportList.self,
+    )
+    return page.data
+  }
+}

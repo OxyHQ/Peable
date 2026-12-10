@@ -1,0 +1,23 @@
+import Identity
+import OrbitApi
+import OrbitPage
+
+/// Identity (`/identity`): verification sessions, filtered by status, and "Verify someone".
+struct IdentityScreen: View {
+  @State private var status = ALL_VERIFICATION_STATUSES
+  @State private var creating = false
+  @State private var created: VerificationSession? = none
+
+  var body: some View {
+    OrbitScreen(
+      title: String(localized: "identity.title"),
+      description: String(localized: "identity.description"),
+      actions: Button(String(localized: "identity.new")).style(.solid).onPress {
+        created = none
+        creating = true
+      },
+      filters: VerificationStatusFilter(status: $status),
+      content: { scope in IdentityContent(scope: scope, status: status, creating: $creating, created: $created) },
+    )
+  }
+}

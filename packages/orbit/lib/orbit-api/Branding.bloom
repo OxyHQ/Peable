@@ -1,0 +1,44 @@
+// Branding, customer emails and the business logo's upload (`dashboardApi.branding`, `.emailSettings`, `.files` of `src/api/dashboard.ts`):
+// how the merchant's checkout pages and emails look, which emails are sent, and the `file_…` a logo is uploaded as.
+
+/// The merchant's branding (`branding_settings`); a `none` colour, font or corner style is Peable's default.
+public struct MerchantBranding: Codable, Equatable {
+  @CodingKey("use_avatar_as_icon") public var useAvatarAsIcon: Bool = false
+  public let logo: String?
+  @CodingKey("primary_color") public let primaryColor: String?
+  @CodingKey("accent_color") public let accentColor: String?
+  public let font: String?
+  @CodingKey("border_style") public let borderStyle: String?
+  @CodingKey("terms_of_service_url") public let termsOfServiceUrl: String?
+  @CodingKey("updated_at") public let updatedAt: Int?
+}
+
+/// Which emails Peable sends the merchant's customers in this mode (`email_settings`).
+public struct MerchantEmailSettings: Codable, Equatable {
+  @CodingKey("payment_receipts") public var paymentReceipts: Bool = false
+  @CodingKey("refund_notices") public var refundNotices: Bool = false
+  @CodingKey("checkout_confirmations") public var checkoutConfirmations: Bool = false
+  @CodingKey("support_email") public let supportEmail: String?
+  @CodingKey("updated_at") public let updatedAt: Int?
+}
+
+extension DashboardApi {
+  public func branding(_ scope: DashboardScope) async throws -> MerchantBranding {
+    try await transport.get(dashboardPath(scope, "/branding"), query: scoped(scope), as: MerchantBranding.self)
+  }
+
+  /// Saves the fields `patch` names (`null` clears one to Peable's default).
+  public func updateBranding(_ scope: DashboardScope, _ patch: JSONValue) async throws -> MerchantBranding {
+    let response = try await transport.client.send(.post, dashboardPath(scope, "/branding"), query: scoped(scope), json: patch)
+    return try response.decode(MerchantBranding.self)
+  }
+
+  public func emailSettings(_ scope: DashboardScope) async throws -> MerchantEmailSettings {
+    try await transport.get(dashboardPath(scope, "/email_settings"), query: scoped(scope), as: MerchantEmailSettings.self)
+  }
+
+  public func updateEmailSettings(_ scope: DashboardScope, _ patch: JSONValue) async throws -> MerchantEmailSettings {
+    let response = try await transport.client.send(.post, dashboardPath(scope, "/email_settings"), query: scoped(scope), json: patch)
+    return try response.decode(MerchantEmailSettings.self)
+  }
+}

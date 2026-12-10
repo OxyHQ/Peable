@@ -1,0 +1,157 @@
+// Identity (`app/(orbit)/identity/index.tsx`): the application's verification sessions in this mode, newest first, a page at a time,
+// filtered by status; "Verify someone" opens the create form above the list, and a created session's one-time link is shown once.
+//
+// TODO(orbit: permissions): the original offers "Verify someone" only to a person who may move money (`can('money')`); Orbit's scope does
+// not read the application's `callerMembership.permissions` yet, so the gateway's 403 is what says so.
+
+import IdentityKit
+import OrbitApi
+import OrbitPage
+import OrbitSession
+
+/// "All statuses", the filter's first choice.
+public let ALL_VERIFICATION_STATUSES = "all"
+
+/// The status filter (built at render: the language can change while Orbit is open).
+public struct VerificationStatusFilter: View {
+  @Binding var status: String
+
+  public var body: some View {
+    Choice(
+      label: String(localized: "identity.filter"),
+      value: status,
+      options: [ChoiceOption(value: ALL_VERIFICATION_STATUSES, label: String(localized: "identity.filter.all"))]
+        + ORBIT_VERIFICATION_STATUSES.map { ChoiceOption(value: $0, label: verificationStatusLabel($0)) },
+      small: true,
+onChange: { next in status = next },
+)
+    .frame(width: "224")
+  }
+}
+
+/// The sessions, a page at a time (`SessionList`).
+struct SessionList: View {
+  let scope: DashboardScope
+  let status: String
+  let onCreate: () -> Void
+  /// Bumped after a create, so the list reads the new session.
+  let generation: Int
+  @State private var rows: [VerificationSession] = []
+  @State private var hasMore = false
+  @State private var loading = true
+  @State private var loadingMore = false
+  @State private var failure: ErrorState? = none
+
+  func filter() -> String? { status == ALL_VERIFICATION_STATUSES ? none : status }
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      let page = try await OrbitSession.shared.dashboard().verificationSessions(scope, status: filter())
+      rows = page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func more() async {
+    guard let last = rows.last else { return }
+    loadingMore = true
+    do {
+      let page = try await OrbitSession.shared.dashboard().verificationSessions(scope, status: filter(), startingAfter: last.id)
+      rows = rows + page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loadingMore = false
+  }
+
+  func empty() -> View {
+    if filter() != none {
+      EmptyState(String(localized: "identity.empty.title")).style(.compact).description(String(localized: "identity.empty.body"))
+    } else {
+      ListEmpty(
+        title: String(localized: "identity.empty.firstTitle"),
+        description: String(localized: "identity.empty.firstBody"),
+        actionLabel: String(localized: "identity.new"),
+        onAction: { onCreate() },
+      )
+    }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .lg) {
+      if loading {
+        PageSkeleton(kind: .table, label: String(localized: "identity.title"))
+      } else if let state = failure, rows.isEmpty {
+        StateView(state: state, onRetry: { Task { await load() } })
+      } else {
+        VerificationTable(sessions: rows, empty: empty())
+        ListFooter(count: rows.count, hasMore: hasMore, loading: loadingMore, onMore: { Task { await more() } })
+      }
+    }
+    .frame(width: .full)
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(status)|\(generation)") { await load() }
+  }
+}
+
+/// A just-created session's one-time link, with the way to its page (`Created`).
+struct CreatedLink: View {
+  let session: VerificationSession
+  let onDone: () -> Void
+
+  var body: some View {
+    if let url = hostedLinkOf(status: session.status, redacted: session.redaction != none, url: session.url) {
+      HostedLink(
+        url: url,
+        footer: Button(String(localized: "identity.link.open")).style(.plain).size(.sm).onPress {
+          onDone()
+          push(href: "/identity/\(session.id)")
+        },
+      )
+    }
+  }
+}
+
+/// The page under its header: the created link, the create form, then the list.
+public struct IdentityContent: View {
+  public let scope: DashboardScope
+  public let status: String
+  @Binding public var creating: Bool
+  /// The session just created, whose link is shown once.
+  @Binding public var created: VerificationSession?
+  @State private var generation = 0
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: .lg) {
+      if let session = created {
+        CreatedLink(session: session, onDone: { created = none })
+      }
+      if creating {
+        CreateVerification(
+          scope: scope,
+          onCreated: { session in
+            creating = false
+            created = session
+            generation += 1
+          },
+          onClose: { creating = false },
+        )
+      }
+      SessionList(
+        scope: scope,
+        status: status,
+        onCreate: {
+          created = none
+          creating = true
+        },
+        generation: generation,
+      )
+    }
+    .frame(width: .full)
+  }
+}

@@ -1,0 +1,307 @@
+// Branding (`app/(orbit)/branding.tsx`): how the merchant's checkout pages and customer emails look, and which emails are sent. Two cards,
+// each saving only what changed: the branding (avatar as icon, the logo file, terms of service, colours, font, corners, beside a preview
+// of the checkout) and the customer emails (receipts, refund notices, checkout confirmations, the support address).
+//
+// TODO(orbit: permissions): the original disables both cards for a person who may not configure the application (`can('configure')`,
+// with its `PermissionNotice`); Orbit's scope does not read the application's `callerMembership.permissions` yet, so the gateway's 403
+// says so.
+
+import BrandingKit
+import OrbitApi
+import OrbitPage
+import OrbitSession
+
+/// "Peable default", the font's and the corners' first choice (`DEFAULT`).
+let BRANDING_DEFAULT = "default"
+
+/// The branding card (`BrandingEditor`).
+struct BrandingEditor: View {
+  let scope: DashboardScope
+  let branding: MerchantBranding
+  let merchantName: String
+  let onSaved: (MerchantBranding) -> Void
+  @State private var useAvatarAsIcon: Bool = branding.useAvatarAsIcon
+  @State private var logo: String = branding.logo ?? ""
+  @State private var primaryColor: String = branding.primaryColor ?? ""
+  @State private var accentColor: String = branding.accentColor ?? ""
+  @State private var font: String = branding.font ?? BRANDING_DEFAULT
+  @State private var borderStyle: String = branding.borderStyle ?? BRANDING_DEFAULT
+  @State private var termsOfServiceUrl: String = branding.termsOfServiceUrl ?? ""
+  @State private var invalid: [BrandingFormError] = []
+  @State private var saving = false
+
+  func form() -> BrandingForm {
+    BrandingForm(
+      useAvatarAsIcon: useAvatarAsIcon,
+      logo: logo,
+      primaryColor: primaryColor,
+      accentColor: accentColor,
+      font: font == BRANDING_DEFAULT ? none : font,
+      borderStyle: borderStyle == BRANDING_DEFAULT ? none : borderStyle,
+      termsOfServiceUrl: termsOfServiceUrl,
+    )
+  }
+
+  func submit() {
+    switch buildBrandingPatch(branding, form()) {
+    case let .invalid(errors):
+      invalid = errors
+    case let .ok(patch):
+      invalid = []
+      if patch.isEmpty {
+        toast(String(localized: "branding.nothingChanged"), type: "success")
+        return
+      }
+      saving = true
+      Task {
+        do {
+          let saved = try await OrbitSession.shared.dashboard().updateBranding(scope, jsonObject(patch))
+          toast(String(localized: "branding.saved"), type: "success")
+          onSaved(saved)
+        } catch {
+          toast(describeError(error, fallback: String(localized: "error.generic")), type: "error")
+        }
+        saving = false
+      }
+    }
+  }
+
+  func refused(_ field: BrandingFormError) -> Bool { invalid.contains(field) }
+
+  func fontOptions() -> [ChoiceOption] {
+    [ChoiceOption(value: BRANDING_DEFAULT, label: String(localized: "branding.default"))]
+      + ORBIT_BRANDING_FONTS.map { ChoiceOption(value: $0, label: String(localized: "branding.font.\($0)")) }
+  }
+
+  func borderOptions() -> [ChoiceOption] {
+    [ChoiceOption(value: BRANDING_DEFAULT, label: String(localized: "branding.default"))]
+      + ORBIT_BORDER_STYLES.map { ChoiceOption(value: $0, label: String(localized: "branding.border.\($0)")) }
+  }
+
+  func fields() -> View {
+    VStack(alignment: .leading, spacing: .lg) {
+      ToggleField(
+        label: String(localized: "branding.useAvatar"),
+        value: $useAvatarAsIcon,
+        hint: String(localized: "branding.useAvatarHelp"),
+        disabled: saving,
+      )
+      VStack(alignment: .leading, spacing: .sm) {
+        Text(String(localized: "branding.logo")).font("body").weight(.medium)
+        Text(logo.isEmpty ? String(localized: "branding.logo.none") : logo).font("caption-1").foreground(.muted)
+        if refused(.logo) {
+          Text(String(localized: "branding.logo.invalid")).font("caption-1").foreground(.destructive)
+        }
+        // The logo is the merchant's `business_logo` File: uploaded with its purpose, then saved with the rest of the branding.
+        FileUploadField(
+          scope: scope,
+          purpose: "business_logo",
+          label: String(localized: "branding.logo.upload"),
+          disabled: saving,
+          onUploaded: { file in logo = file.id },
+        )
+        if !logo.isEmpty {
+          Button(String(localized: "branding.logo.remove")).style(.plain).size(.sm).disabled(saving).onPress { logo = "" }
+        }
+      }
+      FormField(
+        label: String(localized: "branding.termsUrl"),
+        value: $termsOfServiceUrl,
+        hint: refused(.termsOfServiceUrl) ? String(localized: "branding.termsUrlInvalid") : String(localized: "branding.termsUrlHelp"),
+        placeholder: "https://example.com/terms",
+        invalid: refused(.termsOfServiceUrl),
+        disabled: saving,
+        keyboard: .url,
+      )
+      HStack(alignment: .top, spacing: .lg) {
+        FormField(
+          label: String(localized: "branding.primaryColor"),
+          value: $primaryColor,
+          hint: refused(.primaryColor) ? String(localized: "branding.colorInvalid") : String(localized: "branding.colorHelp"),
+          placeholder: ORBIT_DEFAULT_PRIMARY_COLOR,
+          invalid: refused(.primaryColor),
+          disabled: saving,
+        )
+        .grow()
+        .frame(minWidth: "160")
+        FormField(
+          label: String(localized: "branding.accentColor"),
+          value: $accentColor,
+          hint: refused(.accentColor) ? String(localized: "branding.colorInvalid") : String(localized: "branding.colorHelp"),
+          placeholder: ORBIT_DEFAULT_ACCENT_COLOR,
+          invalid: refused(.accentColor),
+          disabled: saving,
+        )
+        .grow()
+        .frame(minWidth: "160")
+      }
+      .wrap()
+      HStack(alignment: .top, spacing: .lg) {
+        Choice(label: String(localized: "branding.font"), value: font, options: fontOptions(), disabled: saving, onChange: { next in font = next },).grow().frame(minWidth: "160")
+        Choice(label: String(localized: "branding.borderStyle"), value: borderStyle, options: borderOptions(), disabled: saving, onChange: { next in borderStyle = next },)
+          .grow()
+          .frame(minWidth: "160")
+      }
+      .wrap()
+    }
+    .grow()
+    .frame(minWidth: "288")
+  }
+
+  func preview() -> View {
+    VStack(alignment: .leading, spacing: .sm) {
+      Text(String(localized: "branding.preview")).font("caption-1").weight(.medium).foreground(.muted)
+      BrandingPreview(preview: brandingPreview(form()), merchantName: merchantName)
+      Text(String(localized: "branding.previewHelp")).font("caption-1").foreground(.muted).frame(maxWidth: "420")
+    }
+    .frame(minWidth: "288")
+  }
+
+  func content() -> View {
+    VStack(alignment: .leading, spacing: .lg) {
+      HStack(alignment: .top, spacing: "2xl") {
+        fields()
+        preview()
+      }
+      .wrap()
+      HStack(alignment: .center, spacing: .none) {
+        Button(String(localized: "action.save")).style(.solid).disabled(saving).onPress { submit() }
+      }
+      .justify(.end)
+    }
+  }
+
+  var body: some View {
+    PageSection(title: String(localized: "branding.title"), description: String(localized: "branding.intro"), content: content())
+  }
+}
+
+/// The customer-emails card (`EmailSettingsEditor`).
+struct EmailSettingsEditor: View {
+  let scope: DashboardScope
+  let settings: MerchantEmailSettings
+  let onSaved: (MerchantEmailSettings) -> Void
+  @State private var paymentReceipts: Bool = settings.paymentReceipts
+  @State private var refundNotices: Bool = settings.refundNotices
+  @State private var checkoutConfirmations: Bool = settings.checkoutConfirmations
+  @State private var supportEmail: String = settings.supportEmail ?? ""
+  @State private var invalid = false
+  @State private var saving = false
+
+  func submit() {
+    let form = EmailSettingsForm(
+      paymentReceipts: paymentReceipts,
+      refundNotices: refundNotices,
+      checkoutConfirmations: checkoutConfirmations,
+      supportEmail: supportEmail,
+    )
+    guard let patch = buildEmailSettingsPatch(settings, form) else {
+      invalid = true
+      return
+    }
+    invalid = false
+    if patch.isEmpty {
+      toast(String(localized: "branding.nothingChanged"), type: "success")
+      return
+    }
+    saving = true
+    Task {
+      do {
+        let saved = try await OrbitSession.shared.dashboard().updateEmailSettings(scope, jsonObject(patch))
+        toast(String(localized: "emails.saved"), type: "success")
+        onSaved(saved)
+      } catch {
+        toast(describeError(error, fallback: String(localized: "error.generic")), type: "error")
+      }
+      saving = false
+    }
+  }
+
+  func content() -> View {
+    VStack(alignment: .leading, spacing: .md) {
+      ToggleField(label: String(localized: "emails.receipts"), value: $paymentReceipts, hint: String(localized: "emails.receiptsHelp"), disabled: saving)
+      ToggleField(label: String(localized: "emails.refunds"), value: $refundNotices, hint: String(localized: "emails.refundsHelp"), disabled: saving)
+      ToggleField(
+        label: String(localized: "emails.confirmations"),
+        value: $checkoutConfirmations,
+        hint: String(localized: "emails.confirmationsHelp"),
+        disabled: saving,
+      )
+      FormField(
+        label: String(localized: "emails.supportEmail"),
+        value: $supportEmail,
+        hint: invalid ? String(localized: "emails.supportEmailInvalid") : String(localized: "emails.supportEmailHelp"),
+        invalid: invalid,
+        disabled: saving,
+        keyboard: .email,
+      )
+      HStack(alignment: .center, spacing: .none) {
+        Button(String(localized: "action.save")).style(.solid).disabled(saving).onPress { submit() }
+      }
+      .justify(.end)
+    }
+  }
+
+  var body: some View {
+    PageSection(title: String(localized: "emails.title"), description: String(localized: "emails.intro"), content: content())
+  }
+}
+
+/// The page's three reads, then the two cards (`Settings`).
+public struct BrandingSettings: View {
+  public let scope: DashboardScope
+  @State private var merchant: MerchantProfile? = none
+  @State private var branding: MerchantBranding? = none
+  @State private var emails: MerchantEmailSettings? = none
+  @State private var loading = true
+  @State private var missing = false
+  @State private var failure: ErrorState? = none
+
+  func load() async {
+    loading = true
+    failure = none
+    missing = false
+    do {
+      let api = OrbitSession.shared.dashboard()
+      async let profile = api.merchantProfile(scope)
+      async let look = api.branding(scope)
+      async let mail = api.emailSettings(scope)
+      let found = try await profile
+      merchant = found
+      missing = found == none
+      branding = try await look
+      emails = try await mail
+    } catch {
+      if isMerchantMissing(error) {
+        missing = true
+      } else {
+        failure = errorState(error)
+      }
+    }
+    loading = false
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      if loading {
+        PageSkeleton(kind: .detail, label: String(localized: "branding.title"))
+      } else if missing {
+        SetupPayments(environment: scope.environment)
+      } else if let state = failure {
+        StateView(state: state, onRetry: { Task { await load() } })
+      } else if let look = branding, let mail = emails {
+        BrandingEditor(
+          scope: scope,
+          branding: look,
+          merchantName: merchant?.displayName ?? String(localized: "branding.preview.merchant"),
+          onSaved: { saved in branding = saved },
+        )
+        .id("\(look.updatedAt ?? 0)")
+        EmailSettingsEditor(scope: scope, settings: mail, onSaved: { saved in emails = saved })
+          .id("\(mail.updatedAt ?? 0)")
+      }
+    }
+    .frame(width: .full)
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)") { await load() }
+  }
+}

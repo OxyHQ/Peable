@@ -1,0 +1,123 @@
+// Identity verification as pure data (`src/identity/identityForm.ts`, ADR 0023): the "Verify someone" form, the exact request body,
+// what a session's status allows, and which refusal a gateway answer is. The value sets are restated from `@peable.to/shared-types`
+// (its `VERIFICATION_*` sets), as the original restates them; the tests pin them.
+
+import OrbitApi
+
+public let ORBIT_VERIFICATION_STATUSES: [String] = ["requires_input", "processing", "verified", "canceled"]
+
+public let ORBIT_VERIFICATION_TYPES: [String] = ["document", "id_number"]
+
+public let ORBIT_DOCUMENT_TYPES: [String] = ["driving_license", "id_card", "passport"]
+
+/// `client_reference_id` and `return_url` bounds (`VERIFICATION_SESSION_LIMITS`).
+public let ORBIT_VERIFICATION_CLIENT_REFERENCE_MAX = 255
+public let ORBIT_VERIFICATION_RETURN_URL_MAX = 2048
+
+/// The "Verify someone" form as it is edited.
+public struct VerificationForm: Equatable {
+  public var type: String = "document"
+  /// Empty: every document type is accepted.
+  public var allowedTypes: [String] = []
+  public var requireLiveCapture: Bool = false
+  public var requireMatchingSelfie: Bool = false
+  public var requireIdNumber: Bool = false
+  public var returnUrl: String = ""
+  public var clientReferenceId: String = ""
+}
+
+/// The field of the form the gateway would refuse.
+public enum VerificationFormError: String, Equatable {
+  case returnUrl
+  case clientReferenceId
+}
+
+/// Where the hosted flow may send the person back: https, or http on a loopback host.
+public func isReturnUrl(_ value: String) -> Bool {
+  if value.count > ORBIT_VERIFICATION_RETURN_URL_MAX { return false }
+  guard let url = URL.parse(value) else { return false }
+  return url.scheme == "https" || (url.scheme == "http" && (url.host == "localhost" || url.host == "127.0.0.1"))
+}
+
+/// What `buildVerificationBody` answers: the create body, or the first field the gateway would refuse.
+public enum VerificationBody: Equatable {
+  case ok(JSONValue)
+  case invalid(VerificationFormError)
+}
+
+/// The create body. Document options are sent only on a document session, and only the ones turned on: an option left off is the
+/// provider's default.
+public func buildVerificationBody(_ form: VerificationForm) -> VerificationBody {
+  let returnUrl = form.returnUrl.trimmed()
+  if !returnUrl.isEmpty && !isReturnUrl(returnUrl) { return .invalid(.returnUrl) }
+  let reference = form.clientReferenceId.trimmed()
+  if reference.count > ORBIT_VERIFICATION_CLIENT_REFERENCE_MAX { return .invalid(.clientReferenceId) }
+  var document: [String: JSONValue] = [:]
+  var unique: [String] = []
+  for type in form.allowedTypes {
+    if !unique.contains(type) { unique.append(type) }
+  }
+  if !unique.isEmpty { document["allowed_types"] = Array.encode(unique.map { String.encode($0) }) { $0 } }
+  if form.requireLiveCapture { document["require_live_capture"] = Bool.encode(true) }
+  if form.requireMatchingSelfie { document["require_matching_selfie"] = Bool.encode(true) }
+  if form.requireIdNumber { document["require_id_number"] = Bool.encode(true) }
+  var request: [String: JSONValue] = ["type": String.encode(form.type)]
+  if form.type == "document" && !document.isEmpty {
+    request["options"] = jsonObject(["document": jsonObject(document)])
+  }
+  if !returnUrl.isEmpty { request["return_url"] = String.encode(returnUrl) }
+  if !reference.isEmpty { request["client_reference_id"] = String.encode(reference) }
+  return .ok(jsonObject(request))
+}
+
+/// A verification session's status as a tone (`STATUS_TONES`): `warning`, `info`, `success` or `neutral`.
+public func verificationStatusTone(_ status: String) -> String {
+  switch status {
+  case "requires_input":
+    return "warning"
+  case "processing":
+    return "info"
+  case "verified":
+    return "success"
+  default:
+    return "neutral"
+  }
+}
+
+/// A check's outcome as a tone.
+public func checkStatusTone(_ status: String) -> String { status == "verified" ? "success" : "danger" }
+
+/// What the gateway accepts from where the session stands: cancel only while `requires_input`; redact anything not `processing`
+/// and not already redacted.
+public func verificationActions(status: String, redacted: Bool) -> [String] {
+  if redacted { return [] }
+  var actions: [String] = []
+  if status == "requires_input" { actions.append("cancel") }
+  if status != "processing" { actions.append("redact") }
+  return actions
+}
+
+/// Why redact is not offered while `processing`: shown instead of a disabled button with no reason.
+public func redactWaitsForProcessing(status: String, redacted: Bool) -> Bool { !redacted && status == "processing" }
+
+/// The hosted link is only on a session the person can still open.
+public func hostedLinkOf(status: String, redacted: Bool, url: String?) -> String? {
+  status == "requires_input" && !redacted ? url : none
+}
+
+/// Which identity refusal a gateway answer is: `identity_unavailable` (503, Identity is not enabled for this mode) or
+/// `verification_session_unexpected_state` (409, the session moved). Anything else is the gateway's own message.
+public enum IdentityRefusal: Equatable {
+  case unavailable
+  case state
+}
+
+public func identityRefusalOf(_ refusal: OrbitApiError?) -> IdentityRefusal? {
+  guard let refusal = refusal else { return none }
+  if refusal.code == "identity_unavailable" { return .unavailable }
+  if refusal.code == "verification_session_unexpected_state" { return .state }
+  return none
+}
+
+/// `identityRefusalOf` for whatever was thrown.
+public func identityRefusal(_ error: Error) -> IdentityRefusal? { identityRefusalOf(orbitApiError(error)) }

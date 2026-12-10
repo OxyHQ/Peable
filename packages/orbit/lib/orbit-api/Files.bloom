@@ -1,0 +1,28 @@
+// Oxy Files through the gateway (`POST …/files`, docs/agent-rules/oxy-files.md): a merchant's uploads (a dispute's evidence, a tax
+// document, the business logo), each for one purpose.
+
+/// A stored file (`file_…`), as an upload answers.
+public struct FileObject: Codable, Equatable {
+  public let id: String
+  public var purpose: String? = none
+  public var filename: String? = none
+  public var size: Int? = none
+}
+
+extension DashboardApi {
+  /// Uploads a picked file for `purpose` as `multipart/form-data` (`purpose`, `file`); the bytes go from the picker to the gateway.
+  public func uploadFile(_ scope: DashboardScope, purpose: String, file: URL, name: String, mimeType: String?, onProgress: ((Double) -> Void)? = none) async throws -> FileObject {
+    let response = try await transport.client.upload(
+      .post,
+      dashboardPath(scope, "/files"),
+      file: file,
+      name: name,
+      field: "file",
+      mimeType: mimeType,
+      fields: ["purpose": purpose],
+      query: scoped(scope),
+      onProgress: onProgress,
+    )
+    return try response.decode(FileObject.self)
+  }
+}

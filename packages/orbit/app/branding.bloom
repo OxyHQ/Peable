@@ -1,0 +1,13 @@
+import Branding
+import OrbitPage
+
+/// Branding (`/branding`): the checkout's look and the customer emails.
+struct BrandingScreen: View {
+  var body: some View {
+    OrbitScreen(
+      title: String(localized: "branding.screenTitle"),
+      description: String(localized: "branding.screenIntro"),
+      content: { scope in BrandingSettings(scope: scope) },
+    )
+  }
+}
