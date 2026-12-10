@@ -1,0 +1,11 @@
+import Money
+import OrbitPage
+
+/// One payout (`/payouts/<po_…>`).
+struct PayoutScreen: View {
+  let id: String
+
+  var body: some View {
+    OrbitScreen(title: String(localized: "payout.title"), content: { scope in PayoutDetail(scope: scope, id: id) })
+  }
+}

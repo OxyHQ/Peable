@@ -1,0 +1,64 @@
+// The money tables on Android (`src/money/PayoutsTable.tsx`, `src/money/BalanceTransactionsTable.tsx`): the Compose backend does not draw
+// Bloom's `Table` yet, so each row is Bloom's list row with the table's columns in its title, supporting line and end, in the table's order.
+// TODO(bloom: Table on Compose): this file goes once Android draws `Table` (`MoneyTables.bloom`).
+
+import MoneyKit
+import OrbitApi
+import OrbitFormat
+
+public struct PayoutsTable: View {
+  public let payouts: [MoneyPayout]
+  public let empty: View
+  @Environment(\.locale) private var locale
+
+  public var body: some View {
+    if payouts.isEmpty {
+      empty
+    } else {
+      VStack(alignment: .leading, spacing: .none) {
+        for payout in payouts {
+          ListItem(formatSignedAmount(payout.amount, payout.currency))
+            .supporting("\(String(localized: "payout.method.\(payout.method)")) · \(String(localized: payout.automatic ? "payout.origin.automatic" : "payout.origin.manual")) · \(formatShortInstant(payout.arrivalDate, locale: locale.identifier))")
+            .supportingLines(1)
+            .trailing(PayoutStatusBadge(status: payout.status))
+            .density(.compact)
+            .onPress { push(href: "/payouts/\(payout.id)") }
+            .label("\(String(localized: "payout.title")) \(payout.id)")
+            .id(payout.id)
+        }
+      }
+      .border(.border, .hairline)
+      .corner(.xl)
+      .clipped()
+      .label(String(localized: "payouts.list"))
+    }
+  }
+}
+
+public struct BalanceTransactionsTable: View {
+  public let transactions: [BalanceTransaction]
+  public let empty: View
+  @Environment(\.locale) private var locale
+
+  public var body: some View {
+    let missing = String(localized: "money.notReported")
+    if transactions.isEmpty {
+      empty
+    } else {
+      VStack(alignment: .leading, spacing: .none) {
+        for txn in transactions {
+          ListItem("\(balanceTransactionTypeLabel(txn.type)) · \(formatSignedAmount(txn.amount, txn.currency))")
+            .supporting("\(String(localized: "balances.column.fee")) \(formatOptionalAmount(txn.fee, txn.currency, missing: missing)) · \(String(localized: "balances.column.net")) \(formatOptionalAmount(txn.net, txn.currency, missing: missing)) · \(formatShortInstant(txn.created, locale: locale.identifier))")
+            .supportingLines(2)
+            .trailing(BalanceTransactionStatusBadge(status: txn.status))
+            .density(.compact)
+            .id(txn.id)
+        }
+      }
+      .border(.border, .hairline)
+      .corner(.xl)
+      .clipped()
+      .label(String(localized: "balances.transactions"))
+    }
+  }
+}

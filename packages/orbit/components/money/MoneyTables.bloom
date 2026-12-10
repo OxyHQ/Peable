@@ -1,0 +1,91 @@
+// The money tables (`src/money/PayoutsTable.tsx`, `src/money/BalanceTransactionsTable.tsx`): Bloom's `Table`, its columns shared by the
+// header and the rows so the two cannot disagree. Android draws them from `MoneyTables.android.bloom` until Compose draws `Table`.
+// The widths are the original's on Bloom's space scale (130 → 128, 150 → 140; the tables' 940 and 1160 → 768, the columns' own
+// narrowest widths keeping the rest): TODO(bloom: a length off the space scale for Table.minWidth and TableColumn.minWidth).
+
+import MoneyKit
+import OrbitApi
+import OrbitFormat
+
+/// The payouts, each row opening its payout.
+public struct PayoutsTable: View {
+  public let payouts: [MoneyPayout]
+  /// What the table shows with no rows.
+  public let empty: View
+
+  func method(_ payout: MoneyPayout) -> String {
+    "\(String(localized: "payout.method.\(payout.method)")) · \(String(localized: payout.automatic ? "payout.origin.automatic" : "payout.origin.manual"))"
+  }
+
+  public var body: some View {
+    Table(
+      TableHeader(
+        TableColumn(String(localized: "payouts.column.amount")).share(2).minWidth("140").align(.end),
+        TableColumn(String(localized: "payouts.column.status")).share(2).minWidth("128"),
+        TableColumn(String(localized: "payouts.column.arrival")).share(2).minWidth("160"),
+        TableColumn(String(localized: "payouts.column.method")).share(2).minWidth("140"),
+        TableColumn(String(localized: "payouts.column.id")).share(3).minWidth("200"),
+        TableColumn(String(localized: "payouts.column.created")).share(2).minWidth("160"),
+      ),
+      TableBody {
+        for payout in payouts {
+          TableRow(
+            TableCell(Text(formatSignedAmount(payout.amount, payout.currency)).font("body-2").monospacedDigit()),
+            TableCell(PayoutStatusBadge(status: payout.status)),
+            TableCell(Timestamp(seconds: payout.arrivalDate, muted: true)),
+            TableCell(method(payout)),
+            TableCell(Text(payout.id).font("body-2").font("mono").foreground(.muted).lines(1)),
+            TableCell(Timestamp(seconds: payout.created, muted: true)),
+          )
+          .onPress { push(href: "/payouts/\(payout.id)") }
+          .label("\(String(localized: "payout.title")) \(payout.id)")
+          .id(payout.id)
+        }
+      }
+      .emptyState(empty),
+    )
+    .minWidth("768")
+    .label(String(localized: "payouts.list"))
+  }
+}
+
+/// Balance transactions as the provider reported them. A fee or net it did not report reads "Not reported", never `0`, which is a
+/// number somebody would subtract.
+public struct BalanceTransactionsTable: View {
+  public let transactions: [BalanceTransaction]
+  public let empty: View
+
+  public var body: some View {
+    let missing = String(localized: "money.notReported")
+    Table(
+      TableHeader(
+        TableColumn(String(localized: "balances.column.type")).share(2).minWidth("140"),
+        TableColumn(String(localized: "balances.column.amount")).share(2).minWidth("128").align(.end),
+        TableColumn(String(localized: "balances.column.fee")).share(2).minWidth("120").align(.end),
+        TableColumn(String(localized: "balances.column.net")).share(2).minWidth("128").align(.end),
+        TableColumn(String(localized: "balances.column.status")).share(2).minWidth("128"),
+        TableColumn(String(localized: "balances.column.availableOn")).share(2).minWidth("140"),
+        TableColumn(String(localized: "balances.column.created")).share(2).minWidth("140"),
+        TableColumn(String(localized: "balances.column.source")).share(3).minWidth("200"),
+      ),
+      TableBody {
+        for txn in transactions {
+          TableRow(
+            TableCell(balanceTransactionTypeLabel(txn.type)),
+            TableCell(Text(formatSignedAmount(txn.amount, txn.currency)).font("body-2").monospacedDigit()),
+            TableCell(Text(formatOptionalAmount(txn.fee, txn.currency, missing: missing)).font("body-2").monospacedDigit()),
+            TableCell(Text(formatOptionalAmount(txn.net, txn.currency, missing: missing)).font("body-2").monospacedDigit()),
+            TableCell(BalanceTransactionStatusBadge(status: txn.status)),
+            TableCell(Timestamp(seconds: txn.availableOn, muted: true)),
+            TableCell(Timestamp(seconds: txn.created, muted: true)),
+            TableCell(Text(txn.source ?? "—").font("body-2").font("mono").selectable()),
+          )
+          .id(txn.id)
+        }
+      }
+      .emptyState(empty),
+    )
+    .minWidth("768")
+    .label(String(localized: "balances.transactions"))
+  }
+}

@@ -1,0 +1,57 @@
+// The money screens' small parts (`src/ui/StatusBadge.tsx`'s payout and balance-transaction badges, `src/ui/data.tsx`'s `Timestamp`), and
+// a detail attribute whose value is a view.
+
+import MoneyKit
+import OrbitFormat
+
+/// A payout's status as a badge (`PayoutStatusBadge`).
+public struct PayoutStatusBadge: View {
+  public let status: String
+
+  public var body: some View {
+    Badge(payoutStatusLabel(status)).style(.subtle).tint(payoutStatusTone(status)).size(.labelSmall)
+  }
+}
+
+/// A balance transaction's status as a badge (`BalanceTransactionStatusBadge`).
+public struct BalanceTransactionStatusBadge: View {
+  public let status: String
+
+  public var body: some View {
+    Badge(balanceTransactionStatusLabel(status)).style(.subtle).tint(balanceTransactionStatusTone(status)).size(.labelSmall)
+  }
+}
+
+/// An instant in a table (`Timestamp`): the short form, the full one in its tooltip, an em dash with none.
+public struct Timestamp: View {
+  public let seconds: Int?
+  public var muted: Bool = false
+  @Environment(\.locale) private var locale
+
+  public var body: some View {
+    if let seconds = seconds {
+      Text(formatShortInstant(seconds, locale: locale.identifier))
+        .font("body-2")
+        .foreground(muted ? .muted : .foreground)
+        .help(formatInstant(seconds, locale: locale.identifier))
+    } else {
+      Text("—").font("body-2")
+    }
+  }
+}
+
+/// One attribute of a detail's side panel whose value is a view (a badge): the stacked `Field`'s layout.
+public struct ViewField: View {
+  public let label: String
+  public let value: View
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "2xs") {
+      Text(label).font("caption-1").weight(.medium).foreground(.muted)
+      value
+    }
+    .padding(.vertical, .sm)
+    .border(.border, .hairline, .bottom)
+    .frame(width: .full)
+  }
+}

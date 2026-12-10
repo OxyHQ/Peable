@@ -1,0 +1,52 @@
+// A labelled text field with an optional hint (`src/ui/FormField.tsx`), the one input every Orbit form uses.
+
+/// The keyboard a form field asks for (the original's `keyboardType`).
+public enum FormKeyboard: Equatable {
+  case text
+  case number
+  case decimal
+  case email
+  case url
+}
+
+public struct FormField: View {
+  public let label: String
+  @Binding public var value: String
+  public var hint: String? = none
+  public var placeholder: String? = none
+  public var disabled: Bool = false
+  public var invalid: Bool = false
+  public var secure: Bool = false
+  public var multiline: Bool = false
+  public var keyboard: FormKeyboard = .text
+
+  func input() -> View {
+    if secure {
+      SecureField($value, label).revealable().placeholder(placeholder).invalid(invalid).disabled(disabled).autocorrect(false)
+    } else {
+      switch keyboard {
+      case .number:
+        TextField($value, label).placeholder(placeholder).invalid(invalid).disabled(disabled).multiline(multiline).autocorrect(false).autocapitalize("none").keyboard("number-pad")
+      case .decimal:
+        TextField($value, label).placeholder(placeholder).invalid(invalid).disabled(disabled).multiline(multiline).autocorrect(false).autocapitalize("none").keyboard("decimal-pad")
+      case .email:
+        TextField($value, label).placeholder(placeholder).invalid(invalid).disabled(disabled).multiline(multiline).autocorrect(false).autocapitalize("none").keyboard("email-address")
+      case .url:
+        TextField($value, label).placeholder(placeholder).invalid(invalid).disabled(disabled).multiline(multiline).autocorrect(false).autocapitalize("none").keyboard("url")
+      case .text:
+        TextField($value, label).placeholder(placeholder).invalid(invalid).disabled(disabled).multiline(multiline).autocorrect(false).autocapitalize("none")
+      }
+    }
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "6") {
+      Text(label).font("caption-1").weight(.medium).foreground(.muted)
+      input()
+      if let hint = hint {
+        Text(hint).font("caption-1").foreground(invalid ? .error : .muted)
+      }
+    }
+    .frame(width: .full)
+  }
+}

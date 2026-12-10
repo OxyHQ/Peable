@@ -1,0 +1,13 @@
+import Money
+import OrbitPage
+
+/// Balances (`/balances`).
+struct BalancesScreen: View {
+  var body: some View {
+    OrbitScreen(
+      title: String(localized: "balances.title"),
+      description: String(localized: "balances.description"),
+      content: { scope in Balances(scope: scope) },
+    )
+  }
+}

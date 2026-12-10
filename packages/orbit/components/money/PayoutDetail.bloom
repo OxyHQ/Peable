@@ -1,0 +1,183 @@
+// One payout (`app/(orbit)/payouts/[id].tsx`): its amount, status and the cancel of a pending one, its reconciliation (every balance
+// transaction it paid out, with totals over all of them), beside every attribute it has.
+//
+// TODO(orbit: permissions): the original disables Cancel for a person without `money` (`PermissionNotice`); see `Payouts.bloom`.
+
+import MoneyKit
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+
+/// The balance transactions this payout paid out (`Reconciliation`), a wide page at a time.
+struct Reconciliation: View {
+  let scope: DashboardScope
+  let payout: MoneyPayout
+  @State private var first: PayoutReconciliationReport? = none
+  @State private var rows: [BalanceTransaction] = []
+  @State private var hasMore = false
+  @State private var loading = true
+  @State private var loadingMore = false
+  @State private var failure: ErrorState? = none
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      let page = try await OrbitSession.shared.dashboard().payoutReconciliation(scope, payout.id)
+      first = page
+      rows = page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func more() async {
+    guard let last = rows.last else { return }
+    loadingMore = true
+    do {
+      let page = try await OrbitSession.shared.dashboard().payoutReconciliation(scope, payout.id, startingAfter: last.id)
+      rows = rows + page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loadingMore = false
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .none) {
+      if loading {
+        PageSkeleton(kind: .table, rows: 3, label: String(localized: "payout.reconciliation"))
+      } else if let state = failure, rows.isEmpty {
+        StateView(state: state, onRetry: { Task { await load() } })
+      } else {
+        let currency = first?.currency ?? payout.currency
+        let complete = first?.status == "complete"
+        PageSection(
+          title: String(localized: "payout.reconciliation"),
+          content: VStack(alignment: .leading, spacing: .md) {
+            Admonition {
+              Text(complete ? String(localized: "payout.reconciliation.complete") : String(localized: "payout.reconciliation.pending"))
+            }
+            .style(complete ? .info : .warning)
+            .frame(width: .full)
+            if let report = first {
+              VStack(alignment: .leading, spacing: .none) {
+                Field(label: String(localized: "payout.reconciliation.count"), value: "\(report.summary.count)")
+                Field(label: String(localized: "payout.reconciliation.gross"), value: formatSignedAmount(report.summary.amount, currency))
+                Field(label: String(localized: "payout.reconciliation.fee"), value: formatSignedAmount(report.summary.fee, currency))
+                Field(label: String(localized: "payout.reconciliation.net"), value: formatSignedAmount(report.summary.net, currency))
+              }
+            }
+            BalanceTransactionsTable(transactions: rows, empty: EmptyState(String(localized: "payout.reconciliation.empty")).style(.compact))
+            ListFooter(count: rows.count, hasMore: hasMore, loading: loadingMore, onMore: { Task { await more() } })
+          },
+        )
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(payout.id)") { await load() }
+  }
+}
+
+/// Every attribute of the payout, in the side panel (`PayoutDetail`'s aside).
+struct PayoutAttributes: View {
+  let payout: MoneyPayout
+  @Environment(\.locale) private var locale
+
+  var body: some View {
+    let notSet = String(localized: "account.notSet")
+    VStack(alignment: .leading, spacing: .none) {
+      Field(label: String(localized: "payout.field.id"), value: payout.id, mono: true, stacked: true)
+      Field(label: String(localized: "payout.field.amount"), value: formatSignedAmount(payout.amount, payout.currency), stacked: true)
+      ViewField(label: String(localized: "payout.field.status"), value: PayoutStatusBadge(status: payout.status))
+      Field(label: String(localized: "payout.field.arrival"), value: formatInstant(payout.arrivalDate, locale: locale.identifier), stacked: true)
+      Field(label: String(localized: "payout.field.method"), value: String(localized: "payout.method.\(payout.method)"), stacked: true)
+      Field(label: String(localized: "payout.field.type"), value: String(localized: "payout.type.\(payout.type)"), stacked: true)
+      Field(
+        label: String(localized: "payout.field.origin"),
+        value: String(localized: payout.automatic ? "payout.origin.automatic" : "payout.origin.manual"),
+        stacked: true,
+      )
+      if let code = payout.failureCode {
+        Field(label: String(localized: "payout.field.failureCode"), value: code, mono: true, stacked: true)
+      }
+      Field(label: String(localized: "payout.field.description"), value: payout.description ?? notSet, stacked: true)
+      Field(label: String(localized: "payout.field.statementDescriptor"), value: payout.statementDescriptor ?? notSet, stacked: true)
+      if let transaction = payout.balanceTransaction {
+        Field(label: String(localized: "payout.field.balanceTransaction"), value: transaction, mono: true, stacked: true)
+      }
+      Field(label: String(localized: "payout.field.created"), value: formatInstant(payout.created, locale: locale.identifier), stacked: true)
+    }
+  }
+}
+
+/// The page (`PayoutLoader` and `PayoutDetail`).
+public struct PayoutDetail: View {
+  public let scope: DashboardScope
+  public let id: String
+  @State private var payout: MoneyPayout? = none
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+  @State private var canceling = false
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      payout = try await OrbitSession.shared.dashboard().moneyPayout(scope, id)
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func isNotFound(_ state: ErrorState) -> Bool {
+    if case .notFound(_, _) = state { return true }
+    return false
+  }
+
+  func cancel() {
+    canceling = true
+    Task {
+      do {
+        payout = try await OrbitSession.shared.dashboard().cancelPayout(scope, id)
+        toast.success(String(localized: "payout.canceled"))
+      } catch {
+        toast.error(describeError(error, fallback: String(localized: "error.generic")))
+      }
+      canceling = false
+    }
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      if loading {
+        PageSkeleton(kind: .detail, label: String(localized: "payout.title"))
+      } else if let state = failure {
+        // A 404 for this object (a first run is the page gate's): it does not exist in this mode.
+        if isNotFound(state) {
+          NotFoundState(title: String(localized: "payout.notFound"))
+        } else {
+          StateView(state: state, onRetry: { Task { await load() } })
+        }
+      } else if let found = payout {
+        HStack(alignment: .center, spacing: .md) {
+          Text(formatSignedAmount(found.amount, found.currency)).font("title-1").weight(.bold).monospacedDigit().selectable()
+          PayoutStatusBadge(status: found.status)
+          if canCancelPayout(found.status) {
+            Button(String(localized: "payout.cancel")).style(.outline).tint(.danger).size(.sm).loading(canceling).disabled(canceling).onPress { cancel() }
+          }
+        }
+        .wrap()
+        DetailLayout(
+          main: Reconciliation(scope: scope, payout: found),
+          aside: PageSection(title: String(localized: "payout.details"), content: PayoutAttributes(payout: found)),
+        )
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(id)") { await load() }
+  }
+}
