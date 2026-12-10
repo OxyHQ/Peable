@@ -7,6 +7,7 @@
 
 import OrbitApi
 import OrbitSession
+import ScopeKit
 
 /// What a purpose takes: its file types and its largest size (`FILE_PURPOSE_POLICIES`, restated; the gateway stays the authority).
 public struct FilePolicy: Equatable {
@@ -25,6 +26,9 @@ public let ORBIT_FILE_POLICIES: [String: FilePolicy] = [
 ]
 
 func policyOf(_ purpose: String) -> FilePolicy { ORBIT_FILE_POLICIES[purpose] ?? FilePolicy(types: [], maxBytes: 0) }
+
+/// The dashboard action a purpose's use needs (`FILE_UPLOAD_ACTION`): a logo is configuration, everything else money.
+public func fileUploadAction(_ purpose: String) -> DashboardAction { purpose == "business_logo" ? .configure : .money }
 
 /// Filename extensions a picker should offer for `purpose` (`jpg` also as `jpeg`).
 public func allowedExtensions(_ purpose: String) -> [String] {

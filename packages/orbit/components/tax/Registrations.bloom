@@ -1,0 +1,201 @@
+// Where the business stands with each authority, in the owner's own words (`RegistrationsSection`): declarations Peable records and never
+// verifies, each one's status changed in place, and a new one added. Submitting a registration to an authority stays the owner's job.
+
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+import ScopeKit
+import TaxKit
+
+/// "No scheme", the scheme choice's first option.
+let NO_SCHEME = "none"
+
+/// One declaration and its status change (`Row` of `RegistrationsSection`).
+struct DeclarationRow: View {
+  let row: TaxRegistrationDeclaration
+  let busy: Bool
+  let onUpdate: (String) -> Void
+  @State private var pending: String? = none
+
+  func line() -> String {
+    let scheme = row.scheme.map { " · \(String(localized: "tax.scheme.\($0)"))" } ?? ""
+    return "\(placeLabel(row.country, row.state))\(scheme)"
+  }
+
+  var body: some View {
+    TaxRow(content: HStack(alignment: .center, spacing: .sm) {
+      RowLines(content: VStack(alignment: .leading, spacing: "2xs") {
+        HStack(alignment: .center, spacing: .sm) {
+          TaxTag(tone: declarationTone(row.status), label: String(localized: "compliance.status.\(row.status)"))
+          Headline(text: line(), selectable: true)
+        }
+        .wrap()
+        Muted(text: String(localized: "compliance.registrations.unverified"))
+        Muted(text: "\(formatDay(row.effectiveFrom)) → \(formatDay(row.effectiveTo)) · \(row.collectionRegistration.map { String(localized: "compliance.registrations.collection", args: ["id": $0]) } ?? String(localized: "compliance.registrations.notCollecting"))")
+      })
+      HStack(alignment: .bottom, spacing: .sm) {
+        VStack(alignment: .leading, spacing: .none) {
+          Choice(
+            label: String(localized: "compliance.registrations.status"),
+            value: pending ?? row.status,
+            options: choiceOptions(TAX_REGISTRATION_DECLARATION_STATUSES, "compliance.status"),
+            onChange: { value in pending = value },
+            disabled: busy,
+            small: true,
+          )
+        }
+        .grow()
+        Button(String(localized: "compliance.registrations.update"))
+          .style(.outline)
+          .size(.sm)
+          .disabled(busy || pending == none || pending == row.status)
+          .onPress { if let next = pending { onUpdate(next) } }
+      }
+      .frame(minWidth: "224")
+    })
+  }
+}
+
+struct RegistrationsSection: View {
+  let scope: DashboardScope
+  @State private var declarations: TaxRegistrationDeclarationList? = none
+  @State private var failure: ErrorState? = none
+  @State private var country = ""
+  @State private var state = ""
+  @State private var status = "unknown"
+  @State private var scheme = NO_SCHEME
+  @State private var fromDay = ""
+  @State private var to = ""
+  @State private var writing = false
+  @State private var generation = 0
+
+  func api() -> DashboardApi { OrbitSession.shared.dashboard() }
+
+  func load() async {
+    failure = none
+    do {
+      declarations = try await api().taxDeclarations(scope)
+    } catch {
+      failure = errorState(error)
+    }
+  }
+
+  func write(_ action: () async throws -> Void, saved: () -> Void = {}) {
+    writing = true
+    Task {
+      do {
+        try await action()
+        reportWrite(none)
+        saved()
+        generation += 1
+      } catch {
+        reportWrite(error)
+      }
+      writing = false
+    }
+  }
+
+  /// A status change; ending a registration needs its end (today, unless the row already has one), registering one its start.
+  func change(_ row: TaxRegistrationDeclaration, _ next: String) {
+    var params: [String: JSONValue] = ["status": String.encode(next)]
+    if next == "registered" && row.effectiveFrom == none { params["effective_from"] = Int.encode(nowSeconds()) }
+    if next == "ended" && row.effectiveTo == none { params["effective_to"] = Int.encode(nowSeconds()) }
+    write({ let _ = try await api().updateTaxDeclaration(scope, row.id, jsonObject(params)) })
+  }
+
+  func add() {
+    let params = jsonObject([
+      "country": String.encode(countryCode(country) ?? country),
+      "state": codeOrNull(stateCode(state)),
+      "status": String.encode(status),
+      "scheme": scheme == NO_SCHEME ? JSONValue.null : String.encode(scheme),
+      "effective_from": parseDay(fromDay).map { Int.encode($0) } ?? JSONValue.null,
+      "effective_to": parseDay(to).map { Int.encode($0) } ?? JSONValue.null,
+    ])
+    write({ let _ = try await api().addTaxDeclaration(scope, params) }, saved: {
+      country = ""
+      state = ""
+      fromDay = ""
+      to = ""
+    })
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      if let failure = failure {
+        StateView(state: failure, onRetry: { generation += 1 })
+      } else if let list = declarations {
+        let busy = !canPerform(.money) || writing
+        let dated = status == "registered" || status == "ended"
+        Admonition(Text(String(localized: "compliance.registrations.submit"))).style(.info).frame(width: .full)
+        PageSection(
+          title: String(localized: "compliance.registrations.title"),
+          description: String(localized: "compliance.registrations.help"),
+          content: VStack(alignment: .leading, spacing: .md) {
+            if list.data.isEmpty { Muted(text: String(localized: "compliance.business.none")) }
+            VStack(alignment: .leading, spacing: .none) {
+              for row in list.data {
+                DeclarationRow(row: row, busy: busy, onUpdate: { next in change(row, next) }).id(row.id)
+              }
+            }
+            Fields(content: HStack(alignment: .top, spacing: .lg) {
+              Cell(content: FormField(
+                label: String(localized: "compliance.business.country"),
+                value: $country,
+                disabled: busy,
+                capitalize: .characters,
+              ))
+              Cell(content: FormField(
+                label: String(localized: "compliance.business.state"),
+                value: $state,
+                disabled: busy,
+                capitalize: .characters,
+              ))
+              Cell(wide: true, content: Choice(
+                label: String(localized: "compliance.registrations.status"),
+                value: status,
+                options: choiceOptions(TAX_REGISTRATION_DECLARATION_STATUSES, "compliance.status"),
+                onChange: { value in status = value },
+                disabled: busy,
+              ))
+              Cell(wide: true, content: Choice(
+                label: String(localized: "compliance.registrations.scheme"),
+                value: scheme,
+                options: [ChoiceOption(value: NO_SCHEME, label: String(localized: "compliance.registrations.noScheme"))] + choiceOptions(TAX_REGISTRATION_SCHEMES, "tax.scheme"),
+                onChange: { value in scheme = value },
+                disabled: busy,
+              ))
+            })
+            if dated {
+              Fields(content: HStack(alignment: .top, spacing: .lg) {
+                Cell(content: FormField(
+                  label: String(localized: "compliance.registrations.effectiveFrom"),
+                  value: $fromDay,
+                  placeholder: "2026-01-01",
+                  disabled: busy,
+                ))
+                if status == "ended" {
+                  Cell(content: FormField(
+                    label: String(localized: "compliance.registrations.effectiveTo"),
+                    value: $to,
+                    placeholder: "2026-06-30",
+                    disabled: busy,
+                  ))
+                }
+              })
+            }
+            ActionRow(content: Button(String(localized: "compliance.registrations.add"))
+              .style(.outline)
+              .disabled(busy || countryCode(country) == none || (dated && parseDay(fromDay) == none))
+              .onPress { add() })
+          },
+        )
+      } else {
+        PageSkeleton(kind: .table, label: String(localized: "compliance.section.registrations"))
+      }
+    }
+    .frame(width: .full)
+    .task(id: "\(generation)") { await load() }
+  }
+}

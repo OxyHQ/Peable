@@ -1,0 +1,129 @@
+// The Tax workspace's small parts (the top of `src/tax/ComplianceSections.tsx`): a value's badge, a muted line, a record's row, a form's
+// row of fields and their cells, and the one way a write reports itself.
+
+import OrbitApi
+import OrbitPage
+import TaxKit
+
+/// Bloom's tone for a workspace tone.
+func badgeTone(_ tone: TaxTone) -> Tone {
+  switch tone {
+  case .success:
+    return .success
+  case .warning:
+    return .warning
+  case .danger:
+    return .danger
+  case .info:
+    return .info
+  case .neutral:
+    return .neutral
+  }
+}
+
+/// A value's badge (`Tag`).
+struct TaxTag: View {
+  let tone: TaxTone
+  let label: String
+
+  var body: some View {
+    Badge(label).style(.subtle).tint(badgeTone(tone)).size(.labelSmall)
+  }
+}
+
+/// A muted line (`Muted`).
+struct Muted: View {
+  let text: String
+
+  var body: some View {
+    Text(text).font("caption-1").foreground(.muted)
+  }
+}
+
+/// A line of the page's text (`body-2-regular`).
+struct BodyLine: View {
+  let text: String
+
+  var body: some View {
+    Text(text).font("body-2")
+  }
+}
+
+/// A record's headline (`body-2-semibold`).
+struct Headline: View {
+  let text: String
+  var selectable: Bool = false
+
+  var body: some View {
+    if selectable {
+      Text(text).font("body-2").weight(.semibold).selectable()
+    } else {
+      Text(text).font("body-2").weight(.semibold)
+    }
+  }
+}
+
+/// One record: its lines at the start, its badge or action at the end, divided by a hairline (`Row`).
+struct TaxRow: View {
+  let content: View
+
+  var body: some View {
+    HStack(alignment: .center, spacing: .sm) { content }
+      .wrap()
+      .justify(.between)
+      .padding(.vertical, .md)
+      .border(.border, .hairline, .bottom)
+      .frame(width: .full)
+  }
+}
+
+/// A record's lines, taking the row's room (`gap-0.5 flex-1 min-w-56`).
+struct RowLines: View {
+  let content: View
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: "2xs") { content }.grow().frame(minWidth: "224")
+  }
+}
+
+/// A form's fields, wrapping (`Fields`).
+struct Fields: View {
+  let content: View
+
+  var body: some View {
+    HStack(alignment: .top, spacing: .lg) { content }.wrap().frame(width: .full)
+  }
+}
+
+/// One field's cell (`Cell`): wide ones from 224, the others from 160.
+struct Cell: View {
+  var wide: Bool = false
+  let content: View
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .none) { content }.grow().frame(minWidth: wide ? "224" : "160")
+  }
+}
+
+/// A form's button row, at the end edge.
+struct ActionRow: View {
+  let content: View
+
+  var body: some View {
+    HStack(alignment: .center, spacing: .sm) { content }.justify(.end).frame(width: .full)
+  }
+}
+
+/// The options of a closed value set, as a `Choice` takes them.
+func choiceOptions(_ values: [String], _ prefix: String) -> [ChoiceOption] {
+  taxOptions(values, prefix).map { option in ChoiceOption(value: option.value, label: option.label) }
+}
+
+/// A compliance write's ending (`useComplianceWrite`): the saved toast, or the gateway's own refusal.
+func reportWrite(_ error: Error?) {
+  if let failure = error {
+    toast.error(describeError(failure, fallback: String(localized: "compliance.error")))
+  } else {
+    toast.success(String(localized: "compliance.saved"))
+  }
+}

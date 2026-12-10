@@ -1,0 +1,479 @@
+// Peable Tax as the application's owner reads and changes it (`src/api/dashboard.ts`'s `tax` and `src/tax/complianceApi.ts`): the
+// collection settings and their registrations, codes, approval and filing report (ADR 0011, the ONLY place collection is turned on),
+// and the business compliance records beside them (ADR 0020), which record and assess and never reach collection. `billing:read` to
+// look, `billing:manage` for every write and decision. Amounts are base-unit strings, instants Unix seconds.
+
+// ── The wire: collection (ADR 0011) ─────────────────────────────────────────────
+
+/// A head office (`TaxAddress`).
+public struct TaxAddress: Codable, Equatable {
+  public let country: String
+  public var state: String? = none
+  @CodingKey("postal_code") public var postalCode: String? = none
+  public var city: String? = none
+  public var line1: String? = none
+  public var line2: String? = none
+}
+
+/// The merchant's tax settings (`tax.settings`): `active` once the owner approved, any edit returns them to `draft`.
+public struct TaxSettings: Codable, Equatable {
+  public let status: String
+  @CodingKey("legal_name") public let legalName: String?
+  @CodingKey("head_office") public let headOffice: TaxAddress?
+  @CodingKey("default_tax_code") public let defaultTaxCode: String
+  @CodingKey("default_tax_behavior") public let defaultTaxBehavior: String
+  public let provider: String?
+  @CodingKey("approved_at") public let approvedAt: Int?
+}
+
+/// A registration that lets the seller collect (`taxreg_…`).
+public struct TaxRegistration: Codable, Equatable {
+  public let id: String
+  public let country: String
+  public let state: String?
+  public let scheme: String
+  @CodingKey("registration_number") public let registrationNumber: String?
+  public let status: String
+}
+
+public struct TaxRegistrationList: Codable, Equatable {
+  public var data: [TaxRegistration] = []
+}
+
+/// A product tax code (`txcd_…`).
+public struct TaxCode: Codable, Equatable {
+  public let id: String
+  public let name: String
+}
+
+public struct TaxCodeList: Codable, Equatable {
+  public var data: [TaxCode] = []
+}
+
+/// One row of the filing report: a jurisdiction, registration, tax type and rate.
+public struct TaxReportRow: Codable, Equatable {
+  public let country: String
+  public let state: String?
+  @CodingKey("registration_id") public let registrationId: String?
+  public let collection: String
+  @CodingKey("rate_percentage") public let ratePercentage: String?
+  public let currency: String
+  public let transactions: Int
+  @CodingKey("taxable_amount") public let taxableAmount: String
+  @CodingKey("tax_amount") public let taxAmount: String
+}
+
+/// The filing report over `[from, to)` (`tax.report`).
+public struct TaxReport: Codable, Equatable {
+  public var rows: [TaxReportRow] = []
+}
+
+/// What approving answers: the settings and the registrations it activated.
+public struct TaxApproval: Codable, Equatable {
+  public let settings: TaxSettings
+  public var registrations: [TaxRegistration] = []
+}
+
+// ── The wire: business compliance (ADR 0020) ───────────────────────────────────
+
+/// The business as the owner describes it (`tax.business_profile`).
+public struct TaxBusinessProfile: Codable, Equatable {
+  @CodingKey("legal_name") public let legalName: String?
+  @CodingKey("entity_type") public let entityType: String
+  @CodingKey("incorporation_country") public let incorporationCountry: String?
+  @CodingKey("incorporation_state") public let incorporationState: String?
+  @CodingKey("fiscal_year_end_month") public let fiscalYearEndMonth: Int?
+  @CodingKey("customer_types") public let customerTypes: String
+  public var missing: [String] = []
+}
+
+/// Where the business actually operates (`taxol_…`).
+public struct TaxOperatingLocation: Codable, Equatable {
+  public let id: String
+  public let kind: String
+  public let country: String
+  public let state: String?
+  public let ended: Int?
+}
+
+public struct TaxOperatingLocationList: Codable, Equatable {
+  public var data: [TaxOperatingLocation] = []
+}
+
+/// Where the business sells, and to whom (`taxdest_…`).
+public struct TaxSalesDestination: Codable, Equatable {
+  public let id: String
+  public let country: String
+  public let state: String?
+  @CodingKey("customer_types") public let customerTypes: String
+}
+
+public struct TaxSalesDestinationList: Codable, Equatable {
+  public var data: [TaxSalesDestination] = []
+}
+
+/// Where the business stands with an authority, in the owner's own words (`taxrd_…`).
+public struct TaxRegistrationDeclaration: Codable, Equatable {
+  public let id: String
+  public let country: String
+  public let state: String?
+  public let scheme: String?
+  public let status: String
+  @CodingKey("effective_from") public let effectiveFrom: Int?
+  @CodingKey("effective_to") public let effectiveTo: Int?
+  @CodingKey("collection_registration") public let collectionRegistration: String?
+}
+
+public struct TaxRegistrationDeclarationList: Codable, Equatable {
+  public var data: [TaxRegistrationDeclaration] = []
+}
+
+/// A document attached to the records (`taxdoc_…`).
+public struct TaxDocument: Codable, Equatable {
+  public let id: String
+  public let file: String
+  @CodingKey("file_status") public let fileStatus: String
+  public let filename: String?
+  public let kind: String
+  public let created: Int
+}
+
+public struct TaxDocumentList: Codable, Equatable {
+  public var data: [TaxDocument] = []
+}
+
+/// One document the records call for.
+public struct TaxDocumentChecklistItem: Codable, Equatable {
+  public let key: String
+  public let kind: String
+  public let country: String?
+  public let state: String?
+  public let status: String
+  public let reason: String
+}
+
+public struct TaxDocumentChecklist: Codable, Equatable {
+  public var items: [TaxDocumentChecklistItem] = []
+}
+
+/// Where a rule comes from.
+public struct TaxRuleSource: Codable, Equatable {
+  public let title: String
+  public let publisher: String
+  public let url: String
+}
+
+/// A limit of what a rule or a result covers.
+public struct TaxCoverageLimit: Codable, Equatable {
+  public let code: String
+  public let message: String
+}
+
+/// One jurisdiction rule of the rule set.
+public struct TaxJurisdictionRule: Codable, Equatable {
+  public let id: String
+  public let name: String
+  public var sources: [TaxRuleSource] = []
+}
+
+/// The rules Peable assesses with (`tax.rule_set`), and what it does not cover.
+public struct TaxRuleSet: Codable, Equatable {
+  public let version: String
+  public var rules: [TaxJurisdictionRule] = []
+  public let unsupported: String
+}
+
+/// One thing Peable Tax can, or cannot, do.
+public struct TaxComplianceCapability: Codable, Equatable {
+  public let id: String
+  public let category: String
+  public let status: String
+  public let reason: String
+}
+
+public struct TaxComplianceCapabilities: Codable, Equatable {
+  public var capabilities: [TaxComplianceCapability] = []
+}
+
+/// One deadline a rule sets (`tax.deadline`): never tracked as filed.
+public struct TaxDeadline: Codable, Equatable {
+  public let kind: String
+  public let rule: String
+  public let country: String?
+  public let state: String?
+  @CodingKey("period_start") public let periodStart: Int?
+  @CodingKey("period_end") public let periodEnd: Int?
+  public let due: Int
+  public let status: String
+  public let description: String
+  public let source: TaxRuleSource
+}
+
+/// A jurisdiction whose deadlines cannot be told, and why.
+public struct TaxDeadlineUnavailable: Codable, Equatable {
+  public let rule: String?
+  public let country: String?
+  public let state: String?
+  public let reason: String
+}
+
+public struct TaxDeadlineList: Codable, Equatable {
+  public var data: [TaxDeadline] = []
+  public var unavailable: [TaxDeadlineUnavailable] = []
+}
+
+/// Why an assessment found what it found.
+public struct TaxAssessmentReason: Codable, Equatable {
+  public let code: String
+  public let message: String
+}
+
+/// The net sales an assessment measured.
+public struct TaxAssessmentMeasured: Codable, Equatable {
+  public let amount: String
+  public let currency: String
+  public let transactions: Int
+  @CodingKey("excluded_currencies") public var excludedCurrencies: [String] = []
+}
+
+/// A threshold, in its own currency.
+public struct TaxThreshold: Codable, Equatable {
+  public let amount: String
+  public let currency: String
+}
+
+/// A registration deadline an assessment found.
+public struct TaxResultDeadline: Codable, Equatable {
+  public let due: Int
+}
+
+/// What an assessment found for one jurisdiction.
+public struct TaxAssessmentResult: Codable, Equatable {
+  public let rule: String?
+  public let country: String?
+  public let state: String?
+  @CodingKey("tax_type") public let taxType: String?
+  public let outcome: String
+  public var reasons: [TaxAssessmentReason] = []
+  public let measured: TaxAssessmentMeasured?
+  public let threshold: TaxThreshold?
+  public let deadline: TaxResultDeadline?
+  @CodingKey("coverage_limits") public var coverageLimits: [TaxCoverageLimit] = []
+}
+
+/// One assessment of the recorded facts (`taxasm_…`).
+public struct TaxAssessment: Codable, Equatable {
+  public let id: String
+  @CodingKey("rule_set_version") public let ruleSetVersion: String
+  public var results: [TaxAssessmentResult] = []
+  public let created: Int
+}
+
+public struct TaxAssessmentList: Codable, Equatable {
+  public var data: [TaxAssessment] = []
+}
+
+/// An assessment run again over its own inputs: whether the rules still answer the same.
+public struct TaxAssessmentReplay: Codable, Equatable {
+  @CodingKey("rule_set_version") public let ruleSetVersion: String
+  public let matches: Bool
+}
+
+/// What the owner decided about a review item.
+public struct TaxReviewDecision: Codable, Equatable {
+  public let decision: String
+  public let note: String?
+  @CodingKey("decided_by") public let decidedBy: String
+  @CodingKey("decided_at") public let decidedAt: Int
+}
+
+/// Something an assessment escalated to a person (`taxrev_…`).
+public struct TaxReviewItem: Codable, Equatable {
+  public let id: String
+  public let code: String
+  public let severity: String
+  public let status: String
+  public let country: String?
+  public let state: String?
+  public let message: String
+  public let decision: TaxReviewDecision?
+}
+
+public struct TaxReviewItemList: Codable, Equatable {
+  public var data: [TaxReviewItem] = []
+}
+
+/// Who recorded a compliance change.
+public struct TaxActor: Codable, Equatable {
+  public let type: String
+  public let id: String?
+}
+
+/// One change to the compliance records (`taxact_…`).
+public struct TaxComplianceAction: Codable, Equatable {
+  public let id: String
+  public let action: String
+  public let actor: TaxActor
+  @CodingKey("object_id") public let objectId: String?
+  public let created: Int
+}
+
+public struct TaxComplianceActionList: Codable, Equatable {
+  public var data: [TaxComplianceAction] = []
+}
+
+/// The widest page the gateway serves: Orbit reads a merchant's compliance records in one go (`COMPLIANCE_PAGE`).
+public let COMPLIANCE_PAGE = 100
+
+// ── The routes ─────────────────────────────────────────────────────────────────
+
+extension DashboardApi {
+  func taxPath(_ scope: DashboardScope, _ rest: String) -> String { dashboardPath(scope, "/tax\(rest)") }
+
+  func taxGet<T>(_ scope: DashboardScope, _ rest: String, _ codec: Codec<T>, query: [String: String] = [:]) async throws -> T {
+    try await transport.get(taxPath(scope, rest), query: scoped(scope, query), as: codec)
+  }
+
+  /// A compliance list, the widest page at once.
+  func taxList<T>(_ scope: DashboardScope, _ rest: String, _ codec: Codec<T>, query: [String: String] = [:]) async throws -> T {
+    try await taxGet(scope, rest, codec, query: query.setting("limit", query["limit"] ?? "\(COMPLIANCE_PAGE)"))
+  }
+
+  func taxSend<T>(_ method: HTTPMethod, _ scope: DashboardScope, _ rest: String, _ body: JSONValue?, _ codec: Codec<T>) async throws -> T {
+    let response = try await transport.client.send(method, taxPath(scope, rest), query: scoped(scope), json: body)
+    return try response.decode(codec)
+  }
+
+  // Collection (ADR 0011).
+
+  public func taxSettings(_ scope: DashboardScope) async throws -> TaxSettings { try await taxGet(scope, "/settings", TaxSettings.self) }
+
+  /// Saving replaces the address: the body names every editable field (`buildCollectionSettingsBody`).
+  public func updateTaxSettings(_ scope: DashboardScope, _ body: JSONValue) async throws -> TaxSettings {
+    try await taxSend(.patch, scope, "/settings", body, TaxSettings.self)
+  }
+
+  public func taxCodes(_ scope: DashboardScope) async throws -> TaxCodeList { try await taxGet(scope, "/codes", TaxCodeList.self) }
+
+  public func taxRegistrations(_ scope: DashboardScope) async throws -> TaxRegistrationList {
+    try await taxGet(scope, "/registrations", TaxRegistrationList.self)
+  }
+
+  public func addTaxRegistration(_ scope: DashboardScope, _ body: JSONValue) async throws -> TaxRegistration {
+    try await taxSend(.post, scope, "/registrations", body, TaxRegistration.self)
+  }
+
+  /// Removes a registration still waiting for approval.
+  public func deleteTaxRegistration(_ scope: DashboardScope, _ registrationId: String) async throws {
+    let _ = try await transport.client.send(.delete, taxPath(scope, "/registrations/\(registrationId)"), query: scoped(scope))
+  }
+
+  /// Ends an active or scheduled registration at `expiresAt` (Unix seconds).
+  public func endTaxRegistration(_ scope: DashboardScope, _ registrationId: String, expiresAt: Int) async throws -> TaxRegistration {
+    try await taxSend(.post, scope, "/registrations/\(registrationId)/end", jsonObject(["expires_at": Int.encode(expiresAt)]), TaxRegistration.self)
+  }
+
+  /// Gives one product its tax code.
+  public func setTaxProductCode(_ scope: DashboardScope, _ productRef: String, _ taxCode: String) async throws {
+    let _ = try await transport.client.send(.put, taxPath(scope, "/products/\(productRef)"), query: scoped(scope), json: jsonObject(["tax_code": String.encode(taxCode)]))
+  }
+
+  /// The owner's approval: the one act that turns collection on.
+  public func approveTax(_ scope: DashboardScope) async throws -> TaxApproval {
+    try await taxSend(.post, scope, "/approve", jsonObject([:]), TaxApproval.self)
+  }
+
+  /// The filing report, `from` inclusive and `to` exclusive (Unix seconds).
+  public func taxReport(_ scope: DashboardScope, from: Int, to: Int) async throws -> TaxReport {
+    try await taxGet(scope, "/reports/summary", TaxReport.self, query: ["from": "\(from)", "to": "\(to)"])
+  }
+
+  // Business compliance (ADR 0020).
+
+  public func taxProfile(_ scope: DashboardScope) async throws -> TaxBusinessProfile {
+    try await taxGet(scope, "/business_profile", TaxBusinessProfile.self)
+  }
+
+  public func updateTaxProfile(_ scope: DashboardScope, _ body: JSONValue) async throws -> TaxBusinessProfile {
+    try await taxSend(.post, scope, "/business_profile", body, TaxBusinessProfile.self)
+  }
+
+  public func taxLocations(_ scope: DashboardScope) async throws -> TaxOperatingLocationList {
+    try await taxList(scope, "/operating_locations", TaxOperatingLocationList.self)
+  }
+
+  public func addTaxLocation(_ scope: DashboardScope, _ body: JSONValue) async throws -> TaxOperatingLocation {
+    try await taxSend(.post, scope, "/operating_locations", body, TaxOperatingLocation.self)
+  }
+
+  public func updateTaxLocation(_ scope: DashboardScope, _ locationId: String, _ body: JSONValue) async throws -> TaxOperatingLocation {
+    try await taxSend(.post, scope, "/operating_locations/\(locationId)", body, TaxOperatingLocation.self)
+  }
+
+  public func taxDestinations(_ scope: DashboardScope) async throws -> TaxSalesDestinationList {
+    try await taxList(scope, "/sales_destinations", TaxSalesDestinationList.self)
+  }
+
+  public func addTaxDestination(_ scope: DashboardScope, _ body: JSONValue) async throws -> TaxSalesDestination {
+    try await taxSend(.post, scope, "/sales_destinations", body, TaxSalesDestination.self)
+  }
+
+  public func taxDeclarations(_ scope: DashboardScope) async throws -> TaxRegistrationDeclarationList {
+    try await taxList(scope, "/registration_declarations", TaxRegistrationDeclarationList.self)
+  }
+
+  public func addTaxDeclaration(_ scope: DashboardScope, _ body: JSONValue) async throws -> TaxRegistrationDeclaration {
+    try await taxSend(.post, scope, "/registration_declarations", body, TaxRegistrationDeclaration.self)
+  }
+
+  public func updateTaxDeclaration(_ scope: DashboardScope, _ declarationId: String, _ body: JSONValue) async throws -> TaxRegistrationDeclaration {
+    try await taxSend(.post, scope, "/registration_declarations/\(declarationId)", body, TaxRegistrationDeclaration.self)
+  }
+
+  public func taxDocuments(_ scope: DashboardScope) async throws -> TaxDocumentList { try await taxList(scope, "/documents", TaxDocumentList.self) }
+
+  public func attachTaxDocument(_ scope: DashboardScope, file: String, kind: String) async throws -> TaxDocument {
+    try await taxSend(.post, scope, "/documents", jsonObject(["file": String.encode(file), "kind": String.encode(kind)]), TaxDocument.self)
+  }
+
+  public func taxChecklist(_ scope: DashboardScope) async throws -> TaxDocumentChecklist {
+    try await taxGet(scope, "/document_checklist", TaxDocumentChecklist.self)
+  }
+
+  public func taxRuleSet(_ scope: DashboardScope) async throws -> TaxRuleSet { try await taxGet(scope, "/rule_set", TaxRuleSet.self) }
+
+  public func taxCapabilities(_ scope: DashboardScope) async throws -> TaxComplianceCapabilities {
+    try await taxGet(scope, "/capabilities", TaxComplianceCapabilities.self)
+  }
+
+  public func taxDeadlines(_ scope: DashboardScope) async throws -> TaxDeadlineList { try await taxGet(scope, "/deadlines", TaxDeadlineList.self) }
+
+  /// The latest assessment, if any (`limit: 1`).
+  public func taxAssessments(_ scope: DashboardScope) async throws -> TaxAssessmentList {
+    try await taxList(scope, "/assessments", TaxAssessmentList.self, query: ["limit": "1"])
+  }
+
+  /// Assesses the recorded facts now.
+  public func assessTax(_ scope: DashboardScope) async throws -> TaxAssessment {
+    try await taxSend(.post, scope, "/assessments", jsonObject([:]), TaxAssessment.self)
+  }
+
+  public func replayTaxAssessment(_ scope: DashboardScope, _ assessmentId: String) async throws -> TaxAssessmentReplay {
+    try await taxGet(scope, "/assessments/\(assessmentId)/replay", TaxAssessmentReplay.self)
+  }
+
+  public func taxReviewItems(_ scope: DashboardScope, status: String? = none) async throws -> TaxReviewItemList {
+    var query: [String: String] = [:]
+    if let status = status { query = query.setting("status", status) }
+    return try await taxList(scope, "/review_items", TaxReviewItemList.self, query: query)
+  }
+
+  public func resolveTaxReviewItem(_ scope: DashboardScope, _ itemId: String, decision: String, note: String?) async throws -> TaxReviewItem {
+    let body = jsonObject(["decision": String.encode(decision), "note": note.map { String.encode($0) } ?? JSONValue.null])
+    return try await taxSend(.post, scope, "/review_items/\(itemId)/resolve", body, TaxReviewItem.self)
+  }
+
+  public func taxActions(_ scope: DashboardScope) async throws -> TaxComplianceActionList {
+    try await taxList(scope, "/compliance_actions", TaxComplianceActionList.self)
+  }
+}

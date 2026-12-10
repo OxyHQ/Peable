@@ -1,0 +1,135 @@
+// The review queue (`ReviewSection`): what an assessment escalated to a person, each open item decided with a reason, then the decided ones.
+// None of the decisions activates collection.
+
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+import ScopeKit
+import TaxKit
+
+/// One item, and its decision while it is open (`ReviewRow`).
+struct ReviewRow: View {
+  let scope: DashboardScope
+  let item: TaxReviewItem
+  let onDecided: () -> Void
+  @State private var decision = "will_register"
+  @State private var note = ""
+  @State private var deciding = false
+  @Environment(\.locale) private var locale
+
+  func decide() {
+    deciding = true
+    let trimmed = note.trimmed()
+    Task {
+      do {
+        let _ = try await OrbitSession.shared.dashboard().resolveTaxReviewItem(scope, item.id, decision: decision, note: trimmed.isEmpty ? none : trimmed)
+        reportWrite(none)
+        onDecided()
+      } catch {
+        reportWrite(error)
+      }
+      deciding = false
+    }
+  }
+
+  func decidedLine(_ decided: TaxReviewDecision) -> String {
+    let by = String(localized: "compliance.review.by", args: [
+      "decision": String(localized: "compliance.decision.\(decided.decision)"),
+      "user": decided.decidedBy,
+      "at": formatInstant(decided.decidedAt, locale: locale.identifier),
+    ])
+    guard let reason = decided.note else { return by }
+    return "\(by) — \(reason)"
+  }
+
+  var body: some View {
+    let manage = canPerform(.money)
+    VStack(alignment: .leading, spacing: .sm) {
+      HStack(alignment: .center, spacing: .sm) {
+        TaxTag(tone: reviewTone(status: item.status, severity: item.severity), label: String(localized: "compliance.review.severity.\(item.severity)"))
+        Headline(text: placeLabel(item.country, item.state))
+        Muted(text: item.code)
+      }
+      .wrap()
+      BodyLine(text: item.message)
+      if let decided = item.decision {
+        Muted(text: decidedLine(decided))
+      } else {
+        VStack(alignment: .leading, spacing: .sm) {
+          Fields(content: HStack(alignment: .top, spacing: .lg) {
+            Cell(wide: true, content: Choice(
+              label: String(localized: "compliance.review.decision"),
+              value: decision,
+              options: choiceOptions(TAX_REVIEW_DECISIONS, "compliance.decision"),
+              onChange: { value in decision = value },
+              disabled: deciding || !manage,
+            ))
+            Cell(wide: true, content: FormField(
+              label: String(localized: "compliance.review.note"),
+              value: $note,
+              disabled: deciding || !manage,
+            ))
+          })
+          ActionRow(content: Button(String(localized: "compliance.review.record")).style(.outline).size(.sm).loading(deciding).disabled(!manage).onPress { decide() })
+        }
+      }
+    }
+    .padding(.vertical, .md)
+    .border(.border, .hairline, .bottom)
+    .frame(width: .full)
+  }
+}
+
+struct ReviewSection: View {
+  let scope: DashboardScope
+  @State private var items: TaxReviewItemList? = none
+  @State private var failure: ErrorState? = none
+  @State private var generation = 0
+
+  func load() async {
+    failure = none
+    do {
+      items = try await OrbitSession.shared.dashboard().taxReviewItems(scope)
+    } catch {
+      failure = errorState(error)
+    }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      if let state = failure {
+        StateView(state: state, onRetry: { generation += 1 })
+      } else if let list = items {
+        let open = list.data.filter { $0.status == "open" }
+        let decided = list.data.filter { $0.status != "open" }
+        PageSection(
+          title: "\(String(localized: "compliance.review.title")) · \(String(localized: "compliance.review.open"))",
+          description: String(localized: "compliance.review.help"),
+          content: VStack(alignment: .leading, spacing: .none) {
+            if open.isEmpty {
+              EmptyState(String(localized: "compliance.review.empty")).style(.compact)
+            }
+            for item in open {
+              ReviewRow(scope: scope, item: item, onDecided: { generation += 1 }).id(item.id)
+            }
+          },
+        )
+        if !decided.isEmpty {
+          PageSection(
+            title: String(localized: "compliance.review.decided"),
+            content: VStack(alignment: .leading, spacing: .none) {
+              for item in decided {
+                ReviewRow(scope: scope, item: item, onDecided: { generation += 1 }).id(item.id)
+              }
+            },
+          )
+        }
+      } else {
+        PageSkeleton(kind: .table, label: String(localized: "compliance.section.review"))
+      }
+    }
+    .frame(width: .full)
+    .task(id: "\(generation)") { await load() }
+  }
+}

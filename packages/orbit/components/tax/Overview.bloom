@@ -1,0 +1,205 @@
+// The Tax workspace's overview (`OverviewSection`): the latest assessment and its jurisdictions, the rules Peable assesses with and their
+// sources, and what Peable Tax can and cannot do. Running an assessment is a Peable Tax decision (`money`); replaying one is a read.
+
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+import ScopeKit
+import TaxKit
+
+/// One jurisdiction of the latest assessment.
+struct JurisdictionResult: View {
+  let result: TaxAssessmentResult
+  @Environment(\.locale) private var locale
+
+  func place() -> String {
+    let base = placeLabel(result.country, result.state)
+    guard let type = result.taxType else { return base }
+    return "\(base) · \(type == "vat" ? "VAT" : "sales tax")"
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .xs) {
+      HStack(alignment: .center, spacing: .sm) {
+        TaxTag(tone: outcomeTone(result.outcome), label: outcomeLabel(result.outcome))
+        Headline(text: place())
+      }
+      .wrap()
+      if let measured = result.measured {
+        if let threshold = result.threshold {
+          Muted(text: String(localized: "compliance.overview.measured", args: [
+            "amount": formatSignedAmount(measured.amount, measured.currency),
+            "threshold": formatSignedAmount(threshold.amount, threshold.currency),
+            "transactions": "\(measured.transactions)",
+          ]))
+        } else {
+          Muted(text: String(localized: "compliance.overview.measuredNoThreshold", args: [
+            "amount": formatSignedAmount(measured.amount, measured.currency),
+            "transactions": "\(measured.transactions)",
+          ]))
+        }
+        if !measured.excludedCurrencies.isEmpty {
+          Muted(text: String(localized: "compliance.overview.excluded", args: ["currencies": measured.excludedCurrencies.joined(separator: ", ")]))
+        }
+      }
+      if let deadline = result.deadline {
+        Muted(text: String(localized: "compliance.overview.deadline", args: ["due": formatDay(deadline.due)]))
+      }
+      for reason in result.reasons {
+        BodyLine(text: reason.message).id(reason.code)
+      }
+      Muted(text: "\(String(localized: "compliance.overview.coverage")): \(result.coverageLimits.map { $0.message }.joined(separator: " "))")
+    }
+    .padding(.vertical, .md)
+    .border(.border, .hairline, .bottom)
+    .frame(width: .full)
+  }
+}
+
+struct OverviewSection: View {
+  let scope: DashboardScope
+  @State private var assessments: TaxAssessmentList? = none
+  @State private var capabilities: TaxComplianceCapabilities? = none
+  @State private var ruleSet: TaxRuleSet? = none
+  @State private var review: TaxReviewItemList? = none
+  @State private var failure: ErrorState? = none
+  @State private var replay: TaxAssessmentReplay? = none
+  @State private var assessing = false
+  @State private var checking = false
+  @State private var generation = 0
+  @Environment(\.locale) private var locale
+
+  func api() -> DashboardApi { OrbitSession.shared.dashboard() }
+
+  func load() async {
+    failure = none
+    do {
+      async let latest = api().taxAssessments(scope)
+      async let can = api().taxCapabilities(scope)
+      async let rules = api().taxRuleSet(scope)
+      assessments = try await latest
+      capabilities = try await can
+      ruleSet = try await rules
+    } catch {
+      failure = errorState(error)
+    }
+    // The open items are a count beside the assessment; a failure to read them leaves it at none.
+    review = try? await api().taxReviewItems(scope)
+  }
+
+  func assess() {
+    assessing = true
+    Task {
+      do {
+        let _ = try await api().assessTax(scope)
+        reportWrite(none)
+        generation += 1
+      } catch {
+        reportWrite(error)
+      }
+      assessing = false
+    }
+  }
+
+  func check(_ assessmentId: String) {
+    checking = true
+    Task {
+      do {
+        replay = try await api().replayTaxAssessment(scope, assessmentId)
+        reportWrite(none)
+        generation += 1
+      } catch {
+        reportWrite(error)
+      }
+      checking = false
+    }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      if let state = failure {
+        StateView(state: state, onRetry: { generation += 1 })
+      } else if let list = assessments, let can = capabilities, let rules = ruleSet {
+        let latest = list.data.first
+        let open = (review?.data ?? []).filter { $0.status == "open" }.count
+        Admonition(Text(String(localized: "compliance.unreviewedRules"))).style(.warning).frame(width: .full)
+        PageSection(
+          title: String(localized: "compliance.overview.assessment"),
+          actions: HStack(alignment: .center, spacing: .sm) {
+            if let current = latest {
+              Button(String(localized: "compliance.overview.replay")).style(.outline).size(.sm).loading(checking).onPress { check(current.id) }
+            }
+            Button(String(localized: "compliance.overview.run")).style(.solid).tint(.accent).size(.sm).loading(assessing).disabled(!canPerform(.money)).onPress { assess() }
+          },
+          content: VStack(alignment: .leading, spacing: .md) {
+            if let current = latest {
+              Muted(text: String(localized: "compliance.overview.ran", args: ["at": formatInstant(current.created, locale: locale.identifier), "version": current.ruleSetVersion]))
+            } else {
+              Muted(text: String(localized: "compliance.overview.none"))
+            }
+            if let replayed = replay {
+              Admonition(
+                Text(
+                  replayed.matches
+                    ? String(localized: "compliance.overview.replayMatches", args: ["version": replayed.ruleSetVersion])
+                    : String(localized: "compliance.overview.replayDiffers"),
+                ),
+              )
+              .style(replayed.matches ? .info : .error)
+              .frame(width: .full)
+            }
+            Muted(text: String(localized: "compliance.overview.openItems", args: ["count": "\(open)"]))
+          },
+        )
+        if let current = latest {
+          PageSection(
+            title: String(localized: "compliance.overview.jurisdictions"),
+            content: VStack(alignment: .leading, spacing: .none) {
+              for result in current.results {
+                JurisdictionResult(result: result).id("\(result.rule ?? "")-\(result.country ?? "")-\(result.state ?? "")")
+              }
+            },
+          )
+        }
+        PageSection(
+          title: String(localized: "compliance.overview.supported"),
+          content: VStack(alignment: .leading, spacing: .md) {
+            VStack(alignment: .leading, spacing: .none) {
+              for rule in rules.rules {
+                VStack(alignment: .leading, spacing: .xs) {
+                  Headline(text: rule.name)
+                  Muted(text: "\(String(localized: "compliance.overview.sources")): \(rule.sources.map { "\($0.publisher) — \($0.url)" }.joined(separator: " · "))")
+                }
+                .padding(.vertical, .sm)
+                .border(.border, .hairline, .bottom)
+                .frame(width: .full)
+                .id(rule.id)
+              }
+            }
+            Muted(text: rules.unsupported)
+          },
+        )
+        PageSection(
+          title: String(localized: "compliance.overview.capabilities"),
+          content: VStack(alignment: .leading, spacing: .none) {
+            for capability in can.capabilities {
+              TaxRow(content: HStack(alignment: .center, spacing: .sm) {
+                RowLines(content: VStack(alignment: .leading, spacing: "2xs") {
+                  Headline(text: capabilityName(capability.id))
+                  Muted(text: "\(String(localized: "compliance.category.\(capability.category)")) · \(capability.reason)")
+                })
+                TaxTag(tone: capabilityTone(capability.status), label: String(localized: "compliance.capability.\(capability.status)"))
+              })
+              .id(capability.id)
+            }
+          },
+        )
+      } else {
+        PageSkeleton(kind: .table, label: String(localized: "compliance.section.overview"))
+      }
+    }
+    .frame(width: .full)
+    .task(id: "\(generation)") { await load() }
+  }
+}

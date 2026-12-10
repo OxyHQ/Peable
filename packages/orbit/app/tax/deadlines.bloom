@@ -1,0 +1,6 @@
+import Tax
+
+/// The Tax workspace's page: deadlines (`/tax/deadlines`).
+struct TaxDeadlinesScreen: View {
+  var body: some View { TaxPage(page: .deadlines) }
+}
