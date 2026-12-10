@@ -19,12 +19,13 @@ public struct PaymentsTable: View {
   public var body: some View {
     // The columns (`COLUMNS`), the header's and so every row's: amount 2 shares from 120 at the end, the currency 64, status 2 from 130,
     // method 1 from 90, description 3 from 200, created 2 from 140; 720 wide at least, the frame scrolling it sideways below that. The
-    // space scale has no 130 or 90: status keeps 128 and method 96, its nearest rungs.
+    // space scale has no 90: method keeps 96, its nearest rung. Status hugs its widest badge (`fit`), so a long one ("Awaiting payment
+    // method") is never clipped, as the original's badge was never cut.
     Table(
       TableHeader(
         TableColumn(String(localized: "payments.column.amount")).share(2).minWidth("120").align(.end),
         TableColumn("").width("64"),
-        TableColumn(String(localized: "payments.column.status")).share(2).minWidth("128"),
+        TableColumn(String(localized: "payments.column.status")).width(.fit),
         TableColumn(String(localized: "payments.column.rail")).share(1).minWidth("96"),
         TableColumn(String(localized: "payments.column.description")).share(3).minWidth("200"),
         TableColumn(String(localized: "payments.column.created")).share(2).minWidth("140"),
