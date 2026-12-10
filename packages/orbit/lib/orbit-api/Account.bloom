@@ -1,0 +1,82 @@
+// The merchant's own fiat account at the provider (ADR 0015 §1), mirrored by the gateway (`src/api/dashboard.ts`'s `account`): what the
+// Account page and Settings › Business details read and write. `account` answers `none` for `account_missing`; any other refusal throws.
+
+/// What the provider still waits on, by identifier (`individual.verification.document`), never the values.
+public struct AccountRequirements: Codable, Equatable {
+  @CodingKey("currently_due") public var currentlyDue: [String] = []
+  @CodingKey("eventually_due") public var eventuallyDue: [String] = []
+  @CodingKey("past_due") public var pastDue: [String] = []
+  @CodingKey("pending_verification") public var pendingVerification: [String] = []
+  @CodingKey("disabled_reason") public var disabledReason: String? = none
+}
+
+public struct AccountBusinessProfile: Codable, Equatable {
+  public let name: String?
+  public let url: String?
+  @CodingKey("support_email") public let supportEmail: String?
+  @CodingKey("support_url") public let supportUrl: String?
+  @CodingKey("product_description") public let productDescription: String?
+  public let mcc: String?
+}
+
+public struct AccountCapabilities: Codable, Equatable {
+  @CodingKey("card_payments") public let cardPayments: String?
+  public let transfers: String?
+}
+
+public struct AccountDescriptor: Codable, Equatable {
+  @CodingKey("statement_descriptor") public let statementDescriptor: String?
+}
+
+/// The payouts' settings: their statement descriptor and the provider's schedule (`AccountPayoutSchedule`).
+public struct AccountPayoutSettings: Codable, Equatable {
+  @CodingKey("statement_descriptor") public let statementDescriptor: String?
+  public let schedule: PayoutSchedule?
+}
+
+public struct AccountSettings: Codable, Equatable {
+  public let payments: AccountDescriptor
+  public let payouts: AccountPayoutSettings
+}
+
+/// The merchant's account (`ca_…`).
+public struct Account: Codable, Equatable {
+  public let id: String
+  public let country: String
+  @CodingKey("default_currency") public let defaultCurrency: String?
+  @CodingKey("business_profile") public let businessProfile: AccountBusinessProfile
+  public let capabilities: AccountCapabilities
+  public let requirements: AccountRequirements
+  @CodingKey("charges_enabled") public var chargesEnabled: Bool = false
+  @CodingKey("payouts_enabled") public var payoutsEnabled: Bool = false
+  public let settings: AccountSettings
+  @CodingKey("last_synced_at") public let lastSyncedAt: Int?
+  public let created: Int
+}
+
+/// A single-use hosted onboarding link: opened at once, never stored.
+public struct AccountLink: Codable, Equatable {
+  public let url: String
+}
+
+extension DashboardApi {
+  /// The account; `none` for `account_missing` (no account is not an empty one).
+  public func account(_ scope: DashboardScope) async throws -> Account? {
+    do {
+      return try await transport.get(dashboardPath(scope, "/account"), query: scoped(scope), as: Account.self)
+    } catch {
+      if isAccountMissing(error) { return none }
+      throw error
+    }
+  }
+
+  /// Opens the account the first time (country and business type); updates it afterwards.
+  public func updateAccount(_ scope: DashboardScope, _ body: JSONValue) async throws -> Account {
+    try await write(.post, scope, "/account", body: body, as: Account.self)
+  }
+
+  /// A single-use hosted onboarding link.
+  public func createAccountLink(_ scope: DashboardScope, _ body: JSONValue) async throws -> AccountLink {
+    try await write(.post, scope, "/account_links", body: body, as: AccountLink.self)
+  }
+}

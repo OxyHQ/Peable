@@ -1,0 +1,213 @@
+// An event's page (`app/(orbit)/developers/events/[id].tsx`): its type, details, the object as it was, what the change moved, and where
+// it was sent; and a request's page (`developers/logs/[id].tsx`): the merchant's own API request as the gateway logged it.
+
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+import ScopeKit
+import SettingsKit
+
+/// A JSON value as an indented block, for reading, never for editing (`JsonBlock`).
+struct JsonBlock: View {
+  let value: JSONValue
+
+  var body: some View {
+    Text(prettyJSON(value))
+      .font("caption-1")
+      .font("mono")
+      .selectable()
+      .padding(.md)
+      .background(.mutedFill)
+      .border(.border, .hairline)
+      .corner(.xl)
+      .frame(width: .full)
+  }
+}
+
+/// Where an event was sent: one delivery per endpoint that listens for it.
+struct EventDeliveries: View {
+  let scope: DashboardScope
+  let event: WebhookEventDetail
+  @State private var rows: [WebhookDelivery] = []
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      rows = try await OrbitSession.shared.dashboard().webhookDeliveries(scope, limit: 100, event: event.id).data
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .none) {
+      if loading {
+        PageSkeleton(kind: .table, rows: 3, label: String(localized: "developers.webhooks"))
+      } else if let state = failure {
+        StateView(state: state, onRetry: { Task { await load() } })
+      } else if rows.isEmpty {
+        Text(String(localized: "developers.eventDetail.noDeliveries")).font("body-2").foreground(.muted)
+      } else {
+        for delivery in rows {
+          HStack(alignment: .center, spacing: .md) {
+            DeliveryStatusBadge(status: delivery.lastStatus)
+            Text(delivery.url).font("body-2").font("mono").selectable().grow().frame(minWidth: "192")
+            Text(String(localized: "developers.attempts", args: ["count": "\(delivery.attempts)"])).font("caption-1").foreground(.muted)
+          }
+          .wrap()
+          .padding(.vertical, .xs)
+          .border(.border, .hairline, .bottom)
+          .frame(width: .full)
+          .id(delivery.id)
+        }
+      }
+    }
+    .frame(width: .full)
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(event.id)") { await load() }
+  }
+}
+
+func isNotFound(_ state: ErrorState) -> Bool {
+  if case .notFound(_, _) = state { return true }
+  return false
+}
+
+/// One event (`EventDetail` behind `EventLoader`).
+public struct EventDetailPage: View {
+  public let scope: DashboardScope
+  public let id: String
+  @State private var event: WebhookEventDetail? = none
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+  @Environment(\.locale) private var locale
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      event = try await OrbitSession.shared.dashboard().event(scope, id)
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      if loading {
+        PageSkeleton(kind: .detail, label: String(localized: "developers.event"))
+      } else if let state = failure {
+        // A 404 for this object (a first run is the page gate's): it does not exist in this mode.
+        if isNotFound(state) {
+          NotFoundState(title: String(localized: "developers.eventDetail.notFound"))
+        } else {
+          StateView(state: state, onRetry: { Task { await load() } })
+        }
+      } else if let found = event {
+        Text(found.type).font("title-2").weight(.semibold).font("mono").selectable()
+        PageSection(
+          title: String(localized: "developers.eventDetail.details"),
+          content: VStack(alignment: .leading, spacing: .none) {
+            Field(label: String(localized: "developers.eventDetail.id"), value: found.id, mono: true)
+            Field(label: String(localized: "developers.eventDetail.created"), value: formatInstant(found.created, locale: locale.identifier))
+            Field(label: String(localized: "developers.eventDetail.apiVersion"), value: found.apiVersion, mono: true)
+            if let account = found.account { Field(label: String(localized: "developers.eventDetail.account"), value: account, mono: true) }
+            if let requestId = found.request.id {
+              FieldView(
+                label: String(localized: "developers.eventDetail.request"),
+                content: Button(requestId)
+                  .style(.plain)
+                  .size(.sm)
+                  .link(requestLogPath(requestId))
+                  .label(String(localized: "developers.event.request", args: ["id": requestId]))
+                  .onPress { push(href: requestLogPath(requestId)) },
+              )
+            } else {
+              Field(label: String(localized: "developers.eventDetail.request"), value: String(localized: "developers.eventDetail.noRequest"))
+            }
+            if let key = found.request.idempotencyKey {
+              Field(label: String(localized: "developers.logDetail.idempotencyKey"), value: key, mono: true)
+            }
+          },
+        )
+        PageSection(title: String(localized: "developers.eventDetail.object"), content: JsonBlock(value: found.data.object))
+        if let previous = found.data.previousAttributes {
+          PageSection(
+            title: String(localized: "developers.eventDetail.previous"),
+            description: String(localized: "developers.eventDetail.previousHelp"),
+            content: JsonBlock(value: previous),
+          )
+        }
+        PageSection(title: String(localized: "developers.webhooks"), content: EventDeliveries(scope: scope, event: found))
+      }
+    }
+    .frame(width: .full)
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(id)") { await load() }
+  }
+}
+
+/// One API request (`LogDetail` behind `LogLoader`).
+public struct RequestLogPage: View {
+  public let scope: DashboardScope
+  public let id: String
+  @State private var log: RequestLog? = none
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+  @Environment(\.locale) private var locale
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      log = try await OrbitSession.shared.dashboard().requestLog(scope, id)
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      if loading {
+        PageSkeleton(kind: .detail, label: String(localized: "developers.logs.request"))
+      } else if let state = failure {
+        if isNotFound(state) {
+          NotFoundState(title: String(localized: "developers.logDetail.notFound"))
+        } else {
+          StateView(state: state, onRetry: { Task { await load() } })
+        }
+      } else if let found = log {
+        HStack(alignment: .center, spacing: .md) {
+          ToneBadge(tone: requestStatusTone(found.status), label: "\(found.status)")
+          Text("\(found.method) \(found.path)").font("title-2").weight(.semibold).font("mono").selectable()
+        }
+        .wrap()
+        PageSection(
+          title: String(localized: "developers.logDetail.details"),
+          description: String(localized: "developers.logDetail.intro"),
+          content: VStack(alignment: .leading, spacing: .none) {
+            Field(label: String(localized: "developers.logDetail.id"), value: found.id, mono: true)
+            Field(label: String(localized: "developers.logs.method"), value: found.method, mono: true)
+            Field(label: String(localized: "developers.logDetail.path"), value: found.path, mono: true)
+            Field(label: String(localized: "developers.logs.status"), value: "\(found.status)", mono: true)
+            Field(label: String(localized: "developers.logDetail.duration"), value: formatDuration(found.durationMs))
+            Field(
+              label: String(localized: "developers.logDetail.idempotencyKey"),
+              value: found.idempotencyKey ?? String(localized: "developers.logDetail.none"),
+              mono: found.idempotencyKey != none,
+            )
+            Field(label: String(localized: "payment.field.mode"), value: found.livemode ? String(localized: "scope.live") : String(localized: "scope.test"))
+            Field(label: String(localized: "developers.logDetail.created"), value: formatInstant(found.created, locale: locale.identifier))
+          },
+        )
+      }
+    }
+    .frame(width: .full)
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(id)") { await load() }
+  }
+}

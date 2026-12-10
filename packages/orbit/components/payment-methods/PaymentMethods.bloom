@@ -1,0 +1,367 @@
+// Settings › Payment methods (`src/paymentMethods/PaymentMethodsSettings.tsx`): which methods payers are offered (a switch per method,
+// locked and unavailable ones shown with why, never hidden) and the web domains wallets run on; and the owner's FairCoin wallet setup task
+// (`FaircoinWalletSetup.tsx`), drawn on Home while FairCoin cannot be received.
+
+import OrbitApi
+import OrbitPage
+import OrbitSession
+import ScopeKit
+import SettingsKit
+
+func failToast(_ error: Error) {
+  toast.error(describeError(error, fallback: String(localized: "error.generic")))
+}
+
+func noMerchant(_ state: ErrorState) -> Bool {
+  if case .merchantMissing = state { return true }
+  return false
+}
+
+/// One method of the configuration, with its switch (`MethodRow`).
+struct MethodRow: View {
+  let scope: DashboardScope
+  let configuration: PaymentMethodConfiguration
+  let type: String
+  let onChanged: () -> Void
+  @State private var saving = false
+
+  func toggle(_ on: Bool) {
+    if saving { return }
+    saving = true
+    Task {
+      do {
+        _ = try await OrbitSession.shared.dashboard().updatePaymentMethodConfiguration(scope, configuration.id, preferenceUpdate(type, on))
+        onChanged()
+      } catch {
+        failToast(error)
+      }
+      saving = false
+    }
+  }
+
+  var body: some View {
+    let label = paymentMethodLabel(type)
+    if let entry = entryOf(configuration, type) {
+      HStack(alignment: .center, spacing: .md) {
+        VStack(alignment: .leading, spacing: "2xs") {
+          HStack(alignment: .center, spacing: .xs) {
+            Text(label).font("body-2").weight(.semibold)
+            Badge(entry.available ? String(localized: "methods.available") : String(localized: "methods.unavailable"))
+              .style(.subtle)
+              .tint(entry.available ? .success : .neutral)
+              .size(.labelSmall)
+          }
+          .wrap()
+          Text("\(currenciesText(entry.currencies)) · \(preferenceText(entry))").font("caption-1").foreground(.muted)
+          if let reason = entry.unavailableReason {
+            Text(unavailableReasonText(reason)).font("caption-1").foreground(.muted)
+          }
+          for note in methodNotes(entry) {
+            Text(note).font("caption-1").foreground(.muted).id(note)
+          }
+        }
+        .grow()
+        .frame(minWidth: "224")
+        Toggle(Binding(get: entry.displayPreference.value == "on", set: { on in toggle(on) }))
+          .disabled(!canToggle(entry) || !canPerform(.configure) || saving)
+          .label(String(localized: "methods.toggle", args: ["method": label]))
+      }
+      .wrap()
+      .padding(.vertical, .md)
+      .border(.border, .hairline, .bottom)
+      .frame(width: .full)
+    }
+  }
+}
+
+/// Which methods payers are offered (`ConfigurationSection`).
+struct ConfigurationSection: View {
+  let scope: DashboardScope
+  @State private var configurations: [PaymentMethodConfiguration] = []
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+  @State private var selected: String? = none
+  @State private var generation = 0
+
+  func load() async {
+    if configurations.isEmpty { loading = true }
+    failure = none
+    do {
+      configurations = try await OrbitSession.shared.dashboard().paymentMethodConfigurations(scope, limit: 100).data
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func current() -> PaymentMethodConfiguration? {
+    configurations.first(where: { $0.id == selected }) ?? defaultConfiguration(configurations)
+  }
+
+  func content() -> View {
+    if loading {
+      PageSkeleton(kind: .table, rows: 3, label: String(localized: "methods.title"))
+    } else if let state = failure {
+      if noMerchant(state) {
+        Text(String(localized: "methods.noMerchant")).font("body-2").foreground(.muted)
+      } else {
+        StateView(state: state, onRetry: { Task { await load() } })
+      }
+    } else if let shown = current() {
+      VStack(alignment: .leading, spacing: .none) {
+        if configurations.count > 1 {
+          VStack(alignment: .leading, spacing: .none) {
+            Choice(
+              label: String(localized: "methods.configuration"),
+              value: shown.id,
+              options: configurations.map { configuration in
+                ChoiceOption(
+                  value: configuration.id,
+                  label: configuration.isDefault ? String(localized: "methods.defaultName", args: ["name": configuration.name]) : configuration.name,
+                )
+              },
+              onChange: { id in selected = id },
+              small: true,
+            )
+          }
+          .frame(width: "288")
+          .padding(.bottom, .sm)
+        }
+        if !shown.active {
+          Text(String(localized: "methods.inactive")).font("caption-1").foreground(.muted).padding(.bottom, .sm)
+        }
+        for type in ORBIT_PAYMENT_METHOD_TYPES {
+          MethodRow(scope: scope, configuration: shown, type: type, onChanged: { generation += 1 }).id("\(shown.id)-\(type)")
+        }
+      }
+    } else {
+      EmptyState(String(localized: "methods.none")).style(.compact)
+    }
+  }
+
+  var body: some View {
+    PageSection(title: String(localized: "methods.title"), description: String(localized: "methods.intro"), content: content())
+      .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(generation)") { await load() }
+  }
+}
+
+/// One wallet domain with its actions (`DomainRow`).
+struct DomainRow: View {
+  let scope: DashboardScope
+  let domain: PaymentMethodDomain
+  let onChanged: () -> Void
+  @State private var busy = false
+
+  func run(_ work: () async throws -> Void) {
+    if busy { return }
+    busy = true
+    Task {
+      do {
+        try await work()
+      } catch {
+        failToast(error)
+      }
+      busy = false
+    }
+  }
+
+  var body: some View {
+    let allowed = canPerform(.configure)
+    VStack(alignment: .leading, spacing: "2xs") {
+      HStack(alignment: .center, spacing: .xs) {
+        Badge(domain.enabled ? String(localized: "domains.enabled") : String(localized: "domains.disabled"))
+          .style(.subtle)
+          .tint(domain.enabled ? .success : .neutral)
+          .size(.labelSmall)
+        Text(domain.domainName).font("body-2").weight(.semibold).font("mono").selectable().grow().frame(minWidth: "224")
+      }
+      .wrap()
+      Text("Apple Pay: \(walletStatusText(domain.applePay))").font("caption-1").foreground(.muted)
+      Text("Google Pay: \(walletStatusText(domain.googlePay))").font("caption-1").foreground(.muted)
+      HStack(spacing: .xs) {
+        Button(String(localized: "domains.validate"))
+          .style(.outline)
+          .size(.sm)
+          .disabled(!allowed || busy)
+          .onPress {
+            run {
+              _ = try await OrbitSession.shared.dashboard().validatePaymentMethodDomain(scope, domain.id)
+              toast.success(String(localized: "domains.validated"))
+              onChanged()
+            }
+          }
+        Button(domain.enabled ? String(localized: "domains.disable") : String(localized: "domains.enable"))
+          .style(.outline)
+          .size(.sm)
+          .disabled(!allowed || busy)
+          .onPress {
+            run {
+              _ = try await OrbitSession.shared.dashboard().updatePaymentMethodDomain(scope, domain.id, enabled: !domain.enabled)
+              onChanged()
+            }
+          }
+      }
+      .wrap()
+      .padding(.top, .xs)
+    }
+    .padding(.vertical, .md)
+    .border(.border, .hairline, .bottom)
+    .frame(width: .full)
+  }
+}
+
+/// Adding a domain (`AddDomain`).
+struct AddDomain: View {
+  let scope: DashboardScope
+  let onChanged: () -> Void
+  @State private var input = ""
+  @State private var problem: String? = none
+  @State private var saving = false
+
+  func submit() {
+    switch parseDomainInput(input) {
+    case let .invalid(message):
+      problem = message
+    case let .ok(domain):
+      problem = none
+      saving = true
+      Task {
+        do {
+          _ = try await OrbitSession.shared.dashboard().createPaymentMethodDomain(scope, domainName: domain)
+          input = ""
+          toast.success(String(localized: "domains.added"))
+          onChanged()
+        } catch {
+          failToast(error)
+        }
+        saving = false
+      }
+    }
+  }
+
+  var body: some View {
+    let allowed = canPerform(.configure)
+    HStack(alignment: .bottom, spacing: .md) {
+      VStack(alignment: .leading, spacing: .none) {
+        FormField(
+          label: String(localized: "domains.add"),
+          value: $input,
+          hint: problem ?? String(localized: "domains.addHelp"),
+          placeholder: "shop.example.com",
+          disabled: saving || !allowed,
+          invalid: problem != none,
+        )
+      }
+      .grow()
+      .frame(minWidth: "256")
+      Button(String(localized: "domains.addAction")).style(.solid).disabled(!allowed || saving).onPress { submit() }
+    }
+    .wrap()
+    .padding(.top, .sm)
+    .frame(width: .full)
+  }
+}
+
+/// Where wallets may run (`DomainsSection`).
+struct DomainsSection: View {
+  let scope: DashboardScope
+  @State private var domains: [PaymentMethodDomain] = []
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+  @State private var generation = 0
+
+  func load() async {
+    if domains.isEmpty { loading = true }
+    failure = none
+    do {
+      domains = try await OrbitSession.shared.dashboard().paymentMethodDomains(scope, limit: 100).data
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func content() -> View {
+    if loading {
+      PageSkeleton(kind: .table, rows: 3, label: String(localized: "domains.title"))
+    } else if let state = failure {
+      if noMerchant(state) {
+        Text(String(localized: "methods.noMerchant")).font("body-2").foreground(.muted)
+      } else {
+        StateView(state: state, onRetry: { Task { await load() } })
+      }
+    } else {
+      VStack(alignment: .leading, spacing: .none) {
+        if domains.isEmpty {
+          Text(String(localized: "domains.none")).font("body-2").foreground(.muted)
+        } else {
+          for domain in domains {
+            DomainRow(scope: scope, domain: domain, onChanged: { generation += 1 }).id(domain.id)
+          }
+        }
+        AddDomain(scope: scope, onChanged: { generation += 1 })
+      }
+    }
+  }
+
+  var body: some View {
+    PageSection(title: String(localized: "domains.title"), description: String(localized: "domains.intro"), content: content())
+      .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(generation)") { await load() }
+  }
+}
+
+/// Settings › Payment methods: which methods payers are offered, and where wallets run (`PaymentMethodsSettings`).
+public struct PaymentMethodsSettings: View {
+  public let scope: DashboardScope
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      PermissionNotice(action: .configure)
+      ConfigurationSection(scope: scope)
+      DomainsSection(scope: scope)
+    }
+    .frame(width: .full)
+  }
+}
+
+/// Whether the application's FairCoin can be received in this mode: the default configuration's `faircoin.unavailable_reason`, read
+/// once per scope (the same answer Settings › Payment methods reads). A failure says nothing: the card is a setup task, never an error.
+@Observable
+@MainActor
+public final class FaircoinWalletStatus {
+  public static let shared = FaircoinWalletStatus()
+
+  public var reason: String? = none
+  public var scopeKey: String = ""
+
+  public init() {}
+
+  public func load(_ scope: DashboardScope) async {
+    let key = "\(scope.applicationId)|\(scope.environment.rawValue)"
+    if key != scopeKey { reason = none }
+    scopeKey = key
+    if let list = try? await OrbitSession.shared.dashboard().paymentMethodConfigurations(scope, limit: 100), scopeKey == key {
+      reason = defaultConfiguration(list.data)?.faircoin?.unavailableReason
+    }
+  }
+}
+
+/// The owner's setup task while FairCoin cannot be received (ADR 0021 D5): FairCoin is paid into the Peable wallet of the Oxy account that
+/// owns the application, and only that account's holder can create it, in Peable. Once the wallet can receive, it draws nothing
+/// (`FaircoinWalletSetup`); its answer is `FaircoinWalletStatus`, which the page that shows it loads.
+public struct FaircoinWalletSetup: View {
+  public let scope: DashboardScope
+  private let status = FaircoinWalletStatus.shared
+
+  public var body: some View {
+    let current = status.scopeKey == "\(scope.applicationId)|\(scope.environment.rawValue)" ? status.reason : none
+    if current == "faircoin_wallet_missing" {
+      EmptyState(String(localized: "faircoinWallet.setupTitle"))
+        .style(.compact)
+        .description(String(localized: "faircoinWallet.setupBody"))
+        .action(Button(String(localized: "faircoinWallet.openPeable")).onPress { openExternal(PEABLE_WALLET_URL) })
+    } else if current == "faircoin_network_closed" {
+      EmptyState(String(localized: "faircoinWallet.networkClosedTitle")).style(.compact).description(String(localized: "faircoinWallet.networkClosedBody"))
+    }
+  }
+}

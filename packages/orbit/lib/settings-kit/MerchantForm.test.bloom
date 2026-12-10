@@ -1,0 +1,99 @@
+import OrbitApi
+import SettingsKit
+
+let merchant = MerchantProfile(
+  id: "merch_1",
+  environment: "development",
+  network: "testnet",
+  ownerAccount: "acct_owner",
+  requiredConfirmations: 6,
+  displayName: "Shop",
+  description: none,
+  created: 1,
+)
+
+test("sends nothing for an empty form: gateway defaults, and never a key (ADR 0021 D5)") {
+  #expect(buildRegisterBody(EMPTY_MERCHANT_FORM) == MerchantFormResult.ok(jsonObject([:])))
+}
+
+test("sends what was typed, trimmed") {
+  let result = buildRegisterBody(MerchantForm(displayName: " Shop ", requiredConfirmations: "3"))
+  #expect(result == MerchantFormResult.ok(jsonObject(["display_name": String.encode("Shop"), "required_confirmations": Int.encode(3)])))
+}
+
+test("refuses confirmations that are not a whole number of 1 or more") {
+  for value in ["0", "-1", "1.5", "abc", "01"] {
+    #expect(buildRegisterBody(MerchantForm(requiredConfirmations: value)) == MerchantFormResult.invalidConfirmations)
+  }
+}
+
+test("sends nothing when nothing changed") {
+  #expect(buildMerchantPatch(merchant, formFromMerchant(merchant)) == MerchantFormResult.ok(jsonObject([:])))
+}
+
+test("sends only the changed fields, a cleared field as null") {
+  var form = formFromMerchant(merchant)
+  form.displayName = ""
+  form.description = "Fresh bread"
+  form.requiredConfirmations = "2"
+  let expected = jsonObject(["display_name": JSONValue.null, "description": String.encode("Fresh bread"), "required_confirmations": Int.encode(2)])
+  #expect(buildMerchantPatch(merchant, form) == MerchantFormResult.ok(expected))
+}
+
+test("carries no webhook field in either body") {
+  var form = formFromMerchant(merchant)
+  form.displayName = "New"
+  if case let .ok(patch) = buildMerchantPatch(merchant, form) { #expect(!JSON.encode(JSONValue.self, patch).contains("webhook")) }
+  if case let .ok(register) = buildRegisterBody(form) { #expect(!JSON.encode(JSONValue.self, register).contains("webhook")) }
+}
+
+let businessAccount = Account(
+  id: "ca_1",
+  country: "ES",
+  defaultCurrency: "eur",
+  businessProfile: AccountBusinessProfile(name: "Shop", url: "https://shop.example", supportEmail: none, supportUrl: none, productDescription: none, mcc: "5734"),
+  capabilities: AccountCapabilities(cardPayments: none, transfers: none),
+  requirements: AccountRequirements(disabledReason: none),
+  settings: AccountSettings(payments: AccountDescriptor(statementDescriptor: "SHOP"), payouts: AccountPayoutSettings(statementDescriptor: none, schedule: none)),
+  lastSyncedAt: none,
+  created: 1,
+)
+
+test("reads the profile and the descriptors, unset as empty") {
+  #expect(
+    businessFormOf(businessAccount)
+      == BusinessForm(name: "Shop", url: "https://shop.example", supportEmail: "", supportUrl: "", productDescription: "", mcc: "5734", statementDescriptor: "SHOP", payoutDescriptor: ""),
+  )
+}
+
+test("sends only what changed, profile and settings apart") {
+  let current = businessFormOf(businessAccount)
+  var form = current
+  form.supportEmail = " help@shop.example "
+  form.statementDescriptor = "SHOP ONLINE"
+  #expect(
+    buildBusinessBody(form, current)
+      == BusinessFormResult.ok(jsonObject([
+        "business_profile": jsonObject(["support_email": String.encode("help@shop.example")]),
+        "settings": jsonObject(["payments": jsonObject(["statement_descriptor": String.encode("SHOP ONLINE")])]),
+      ])),
+  )
+  var payout = current
+  payout.payoutDescriptor = "SHOP PAYOUT"
+  #expect(buildBusinessBody(payout, current) == BusinessFormResult.ok(jsonObject(["settings": jsonObject(["payouts": jsonObject(["statement_descriptor": String.encode("SHOP PAYOUT")])])])))
+}
+
+test("answers no body when nothing changed") {
+  let current = businessFormOf(businessAccount)
+  var form = current
+  form.name = " Shop "
+  #expect(buildBusinessBody(form, current) == BusinessFormResult.ok(none))
+}
+
+test("refuses what the gateway would, and emptying a field that has a value") {
+  let current = businessFormOf(businessAccount)
+  #expect(buildBusinessBody(settingBusiness(current, "url", "shop"), current) == BusinessFormResult.invalid(field: "url", reason: "invalid"))
+  #expect(buildBusinessBody(settingBusiness(current, "mcc", "57"), current) == BusinessFormResult.invalid(field: "mcc", reason: "invalid"))
+  #expect(buildBusinessBody(settingBusiness(current, "statementDescriptor", "A*B*C*D"), current) == BusinessFormResult.invalid(field: "statementDescriptor", reason: "invalid"))
+  #expect(buildBusinessBody(settingBusiness(current, "name", ""), current) == BusinessFormResult.invalid(field: "name", reason: "cannotClear"))
+}

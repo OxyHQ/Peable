@@ -1,0 +1,79 @@
+import OrbitApi
+import SettingsKit
+
+let nothingOwed = AccountRequirements(disabledReason: none)
+
+// `bloom test` reads no catalog (a key is its own text there), so the words are compared with the catalog's own lookup.
+test("words a known requirement identifier by its catalog key") {
+  #expect(catalogKeyCandidates("external_account") == ["requirement.external_account"])
+  #expect(catalogKeyCandidates("individual.verification.document") == [
+    "requirement.individual.verification.document", "requirement.individual.verification", "requirement.individual",
+  ])
+}
+
+test("folds the parts of a date or an address into the whole") {
+  #expect(catalogKeyCandidates("individual.dob.day") == ["requirement.individual.dob", "requirement.individual"])
+  #expect(catalogKeyCandidates("company.address.line1") == ["requirement.company.address", "requirement.company"])
+}
+
+test("reads a provider person id as a person, never showing it") {
+  #expect(catalogKeyCandidates("person_1AbC.first_name") == ["requirement.person.first_name", "requirement.person"])
+  #expect(!humanizeRequirement("person_1AbC.first_name").contains("1AbC"))
+}
+
+test("falls back to the identifier in words when no key words it") {
+  #expect(requirementLabel("settings.payments.thing") == "Settings › payments › thing")
+}
+
+test("says each requirement once") {
+  #expect(requirementLabels(["company.tax_id", "company.tax_id"]).count == 1)
+}
+
+test("capitalizes the first part and spaces the underscores") {
+  #expect(humanizeRequirement("company.tax_id") == "Company › tax id")
+}
+
+test("words the provider's disabled reason, or nothing when nothing is disabled") {
+  #expect(disabledReasonLabel(none) == none)
+  #expect(disabledReasonLabel("requirements.past_due") == String(localized: "disabledReason.requirements.past_due") || disabledReasonLabel("requirements.past_due") == "Requirements › past due")
+  #expect(disabledReasonLabel("something_new") == "Something new")
+}
+
+test("is clear only with nothing owed, nothing being verified and nothing disabled") {
+  #expect(requirementsClear(nothingOwed))
+  #expect(!requirementsClear(AccountRequirements(pendingVerification: ["x"], disabledReason: none)))
+  #expect(!requirementsClear(AccountRequirements(disabledReason: "under_review")))
+}
+
+test("starts a fresh account, resumes one with something owed, and updates a complete one") {
+  let owing = AccountRequirements(currentlyDue: ["external_account"], disabledReason: none)
+  #expect(onboardingAction(chargesEnabled: false, payoutsEnabled: false, requirements: owing) == "start")
+  #expect(onboardingAction(chargesEnabled: true, payoutsEnabled: false, requirements: owing) == "resume")
+  #expect(onboardingAction(chargesEnabled: true, payoutsEnabled: true, requirements: nothingOwed) == "update")
+}
+
+test("upper-cases a two-letter country and sends the business type") {
+  #expect(buildCreateAccountBody(CreateAccountForm(country: " es ", businessType: "individual")) == jsonObject(["country": String.encode("ES"), "business_type": String.encode("individual")]))
+}
+
+test("refuses a country that is not two letters") {
+  for country in ["", "ESP", "E1", "España"] {
+    #expect(buildCreateAccountBody(CreateAccountForm(country: country)) == none)
+  }
+}
+
+test("sends the merchant back to the Account page, and marks a refresh") {
+  #expect(
+    onboardingLinkBody("https://orbit.peable.to/")
+      == jsonObject([
+        "return_url": String.encode("https://orbit.peable.to/account"),
+        "refresh_url": String.encode("https://orbit.peable.to/account?refresh=1"),
+        "type": String.encode("account_onboarding"),
+      ]),
+  )
+}
+
+test("takes the origin of a configured URL") {
+  #expect(originOf("https://orbit.peable.to/callback?x=1") == "https://orbit.peable.to")
+  #expect(originOf("http://localhost:8082") == "http://localhost:8082")
+}

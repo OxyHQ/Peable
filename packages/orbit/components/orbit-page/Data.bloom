@@ -3,28 +3,6 @@
 
 import OrbitFormat
 
-/// How long ago or ahead an instant is (`formatRelative`): `3 min ago`, `in 2 d`, `now`.
-public func formatRelative(_ seconds: Int, _ now: Int) -> String {
-  let delta = seconds - now
-  let magnitude = delta < 0 ? -delta : delta
-  var value = 0
-  var unit = "d"
-  if magnitude < 60 {
-    value = magnitude
-    unit = "s"
-  } else if magnitude < 3600 {
-    value = (magnitude + 30) / 60
-    unit = "min"
-  } else if magnitude < 86400 {
-    value = (magnitude + 1800) / 3600
-    unit = "h"
-  } else {
-    value = (magnitude + 43200) / 86400
-  }
-  if value == 0 { return String(localized: "time.now") }
-  return String(localized: delta >= 0 ? "time.future" : "time.past", args: ["value": "\(value)", "unit": unit])
-}
-
 /// A date as a table shows it, short and in the reader's language, with the full instant and how long ago it was on hover
 /// (`Timestamp`); an em dash with no instant.
 public struct Timestamp: View {
@@ -38,7 +16,7 @@ public struct Timestamp: View {
         .font("body-2")
         .foreground(muted ? .muted : .foreground)
         .lines(1)
-        .help("\(formatInstant(at, locale: locale.identifier)) · \(formatRelative(at, nowSeconds()))")
+        .help("\(formatInstant(at, locale: locale.identifier)) · \(formatRelative(at, now: nowSeconds()))")
     } else {
       Text("—").font("body-2")
     }

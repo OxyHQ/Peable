@@ -1,0 +1,83 @@
+// Settings › Team (`src/team/permissions.ts` and `useTeam.ts`): the members of the account that owns the application, read straight from
+// Oxy as the signed-in person, and what each may do in Orbit, read from the SAME permissions the gateway's checks use, never a role name.
+// Only an active membership counts; changes are made in Oxy Console, never here.
+
+import ScopeKit
+
+/// A member of an Oxy account (`AccountMember`).
+public struct TeamMember: Codable, Equatable {
+  @CodingKey("_id") public let id: String
+  public let accountId: String
+  public let memberUserId: String
+  public let role: String
+  public var permissions: [String] = []
+  public var status: String = "active"
+  public var source: String = "direct"
+}
+
+/// One row of the members table: the member and the name shown for them.
+public struct TeamRow: Equatable {
+  public let member: TeamMember
+  /// The display name, else the handle, else the user id.
+  public let name: String
+  public let handle: String?
+}
+
+/// What a member may do in Orbit (`PeableAccess`).
+public struct PeableAccess: Equatable {
+  /// Every Orbit screen: the application side of the account's `apps:read`.
+  public let orbit: Bool
+  public let taxRead: Bool
+  public let taxManage: Bool
+}
+
+/// What a member may do (`peableAccessOf`): an invitation not yet accepted grants nothing.
+public func peableAccessOf(_ member: TeamMember) -> PeableAccess {
+  if member.status != "active" { return PeableAccess(orbit: false, taxRead: false, taxManage: false) }
+  return PeableAccess(
+    orbit: member.permissions.contains("apps:read"),
+    taxRead: allowsDashboardAction(member.permissions, .taxRead),
+    taxManage: allowsDashboardAction(member.permissions, .money),
+  )
+}
+
+/// The role order Oxy itself lists members in: most powerful first.
+public let ROLE_ORDER: [String] = ["owner", "admin", "editor", "developer", "billing", "viewer"]
+
+func roleRank(_ role: String) -> Int { ROLE_ORDER.firstIndex(of: role) ?? ROLE_ORDER.count }
+
+/// Members by role (owners first), direct rows before inherited ones of the same role, then by name.
+public func sortMembers(_ rows: [TeamRow]) -> [TeamRow] {
+  rows.sorted { a, b in
+    let ra = roleRank(a.member.role)
+    let rb = roleRank(b.member.role)
+    if ra != rb { return ra < rb }
+    let ia = a.member.source == "inherited"
+    let ib = b.member.source == "inherited"
+    if ia != ib { return !ia }
+    return a.name.compare(b.name) < 0
+  }
+}
+
+/// A person as Oxy's `POST /users/by-ids` answers them: only what a name is made of. The id is `id`, else `_id`.
+public struct TeamUser: Codable, Equatable {
+  public let id: String?
+  @CodingKey("_id") public let mongoId: String?
+  public let username: String?
+  public let name: JSONValue?
+}
+
+/// A person's id (`getNormalizedUserId`).
+public func teamUserId(_ user: TeamUser) -> String { user.id ?? user.mongoId ?? "" }
+
+public struct TeamMemberList: Codable, Equatable {
+  public var members: [TeamMember] = []
+}
+
+/// The name shown for a member: the display name, else the handle, else `fallback`.
+public func teamRowOf(_ member: TeamMember, _ user: TeamUser?) -> TeamRow {
+  guard let user = user else { return TeamRow(member: member, name: member.memberUserId, handle: none) }
+  let handle = (user.username ?? "").isEmpty ? none : user.username
+  let display = (user.name?["displayName"]?.string ?? "").trimmed()
+  return TeamRow(member: member, name: display.isEmpty ? (handle ?? member.memberUserId) : display, handle: handle)
+}

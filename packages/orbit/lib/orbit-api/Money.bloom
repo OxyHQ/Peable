@@ -96,42 +96,12 @@ public struct PayoutSchedule: Codable, Equatable {
   @CodingKey("monthly_anchor") public let monthlyAnchor: Int?
 }
 
-public struct MoneyPayoutSettings: Codable, Equatable {
-  public let schedule: PayoutSchedule?
-}
-
-public struct MoneyAccountSettings: Codable, Equatable {
-  public let payouts: MoneyPayoutSettings
-}
-
-/// The part of the merchant's provider account (`Account`, `ca_…`) the payouts screen reads: its payout schedule.
-public struct MoneyAccount: Codable, Equatable {
-  public let id: String
-  public let settings: MoneyAccountSettings
-}
-
 /// The money pages' page size (`MONEY_PAGE_SIZE`) and the gateway's widest page (`MONEY_WIDE_PAGE`): a payout's transactions and the
 /// open mismatches are read in one go.
 public let MONEY_PAGE_SIZE = 25
 public let MONEY_WIDE_PAGE = 100
 
 extension DashboardApi {
-  /// The merchant's provider account; `none` for `account_missing` (no account is shown as such, never as zeros).
-  public func payoutAccount(_ scope: DashboardScope) async throws -> MoneyAccount? {
-    do {
-      return try await transport.get(dashboardPath(scope, "/account"), query: scoped(scope), as: MoneyAccount.self)
-    } catch {
-      if isAccountMissing(error) { return none }
-      throw error
-    }
-  }
-
-  /// `POST …/account` with a settings body (the payout schedule); the account read back.
-  public func updateAccount(_ scope: DashboardScope, body: JSONValue) async throws -> MoneyAccount {
-    let response = try await transport.client.send(.post, dashboardPath(scope, "/account"), query: scoped(scope), json: body)
-    return try response.decode(MoneyAccount.self)
-  }
-
   /// The balance with its informational FairCoin; `none` for `account_missing`.
   public func moneyBalance(_ scope: DashboardScope) async throws -> MoneyBalance? {
     do {

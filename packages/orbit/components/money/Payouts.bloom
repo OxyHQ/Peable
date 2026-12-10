@@ -42,8 +42,8 @@ func scheduleErrorText(_ error: ScheduleFormError) -> String {
 /// The payout schedule (`PayoutSchedule`): what the provider reports, and the form that writes it.
 struct PayoutScheduleSection: View {
   let scope: DashboardScope
-  let account: MoneyAccount
-  let onSaved: (MoneyAccount) -> Void
+  let account: Account
+  let onSaved: (Account) -> Void
   @State private var form: ScheduleForm = formFromSchedule(account.settings.payouts.schedule)
   @State private var invalid: ScheduleFormError? = none
   @State private var saving = false
@@ -55,7 +55,7 @@ struct PayoutScheduleSection: View {
     saving = true
     Task {
       do {
-        let saved = try await OrbitSession.shared.dashboard().updateAccount(scope, body: body)
+        let saved = try await OrbitSession.shared.dashboard().updateAccount(scope, body)
         onSaved(saved)
         toast.success(String(localized: "schedule.saved"))
       } catch {
@@ -357,7 +357,7 @@ struct PayoutListSection: View {
 /// The page (`Payouts`): the account decides what is shown; a manual schedule adds the Pay out form.
 public struct Payouts: View {
   public let scope: DashboardScope
-  @State private var account: MoneyAccount? = none
+  @State private var account: Account? = none
   @State private var loading = true
   @State private var failure: ErrorState? = none
   /// Bumped by a created payout, so the balance and the list are read again (the original's `moneyKeys.all` invalidation).
@@ -367,7 +367,7 @@ public struct Payouts: View {
     loading = true
     failure = none
     do {
-      account = try await OrbitSession.shared.dashboard().payoutAccount(scope)
+      account = try await OrbitSession.shared.dashboard().account(scope)
     } catch {
       failure = errorState(error)
     }

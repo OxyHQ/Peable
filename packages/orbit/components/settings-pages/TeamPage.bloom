@@ -1,0 +1,166 @@
+// Settings › Team (`app/(orbit)/settings/team.tsx`): the members of the Oxy account that owns the application, read straight from Oxy as
+// the signed-in person, with what each may do in Orbit and in Peable Tax. Read-only: members are changed in Oxy Console.
+
+import OrbitApi
+import OrbitPage
+import OrbitSession
+import ScopeKit
+import SettingsKit
+
+/// Where members are changed: Oxy Console's account settings.
+func consoleMembersUrl() -> String {
+  var base = OXY_CONSOLE_URL
+  while base.hasSuffix("/") { base = base.droppingSuffix("/") }
+  return "\(base)/settings/account"
+}
+
+/// A role in words (`labelFor('team.role', role)`).
+func roleLabel(_ role: String) -> String {
+  let key = "team.role.\(role)"
+  let label = String(localized: key)
+  return label == key ? role : label
+}
+
+/// Whether a member may, as a badge (`Allowed`).
+/// Whether a column's access is held (`Allowed`): yes in the success tone, no in the neutral one.
+func allowedBadge(_ allowed: Bool) -> View {
+  ToneBadge(tone: allowed ? .success : .neutral, label: allowed ? String(localized: "team.yes") : String(localized: "team.no"))
+}
+
+/// The members (`MembersTable`).
+struct MembersTable: View {
+  let rows: [TeamRow]
+  let ownerAccountId: String
+  let me: String?
+  private let scope = ScopeStore.shared
+
+  func accountName(_ accountId: String) -> String {
+    if let node = scope.organizations.first(where: { $0.accountId == accountId }) {
+      return String(localized: "team.inherited", args: ["account": organizationLabel(node)])
+    }
+    return String(localized: "team.inheritedParent")
+  }
+
+  var body: some View {
+    // The original's widths on Bloom's space scale: 220 → 224, 90 → 96, 130 → 128; the table's 760 → 768.
+    Table(
+      TableHeader(
+        TableColumn(String(localized: "team.column.member")).share(3).minWidth("224"),
+        TableColumn(String(localized: "team.column.role")).share(2).minWidth("140"),
+        TableColumn(String(localized: "team.column.orbit")).share(1).minWidth("96"),
+        TableColumn(String(localized: "team.column.taxRead")).share(1).minWidth("120"),
+        TableColumn(String(localized: "team.column.taxManage")).share(1).minWidth("128"),
+      ),
+      TableBody {
+        for row in sortMembers(rows) {
+          let access = peableAccessOf(row.member)
+          TableRow(
+            TableCell(
+              VStack(alignment: .leading, spacing: "2xs") {
+                Text(row.member.memberUserId == me ? "\(row.name) (\(String(localized: "team.you")))" : row.name).font("body-2").weight(.semibold)
+                if let handle = row.handle { Text("@\(handle)").font("caption-1").foreground(.muted) }
+                if row.member.source == "inherited" || row.member.accountId != ownerAccountId {
+                  Text(accountName(row.member.accountId)).font("caption-1").foreground(.muted)
+                }
+              },
+            ),
+            TableCell(
+              HStack(alignment: .center, spacing: "2xs") {
+                Text(roleLabel(row.member.role)).font("body-2")
+                if row.member.status == "invited" { ToneBadge(tone: .info, label: String(localized: "team.invited")) }
+              }
+              .wrap(),
+            ),
+            TableCell(allowedBadge(access.orbit)),
+            TableCell(allowedBadge(access.taxRead)),
+            TableCell(allowedBadge(access.taxManage)),
+          )
+          .id(row.member.id)
+        }
+      },
+    )
+    .minWidth("768")
+    .label(String(localized: "team.members"))
+  }
+}
+
+public struct TeamPage: View {
+  @State private var rows: [TeamRow] = []
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+  @State private var forbidden = false
+  private let scope = ScopeStore.shared
+
+  /// The account that owns the application: the applications Orbit lists are the chosen organization's own.
+  func ownerAccountId() -> String? { scope.application != none ? scope.organizationId : none }
+
+  func load() async {
+    guard let owner = ownerAccountId() else { return }
+    loading = true
+    failure = none
+    forbidden = false
+    do {
+      let oxy = OrbitSession.shared.oxy()
+      let members = try await oxy.get("/accounts/\(owner)/members", as: TeamMemberList.self).members
+      var ids: [String] = []
+      for member in members {
+        if !ids.contains(member.memberUserId) { ids.append(member.memberUserId) }
+      }
+      // A name that cannot be read is shown as the id: names are a courtesy, the membership is the fact.
+      var users: [TeamUser] = []
+      if !ids.isEmpty {
+        if let reply = try? await oxy.send(.post, "/users/by-ids", json: jsonObject(["ids": Array.encode(ids, { String.encode($0) })])),
+          let list = (try? reply.json())?.array {
+          users = list.compactMap { item in try? TeamUser.decode(item, "user") }
+        }
+      }
+      rows = members.map { member in teamRowOf(member, users.first(where: { teamUserId($0) == member.memberUserId })) }
+    } catch {
+      if error.httpStatus == 403 {
+        forbidden = true
+      } else {
+        failure = errorState(error)
+      }
+    }
+    loading = false
+  }
+
+  func members() -> View {
+    if let owner = ownerAccountId() {
+      if loading {
+        PageSkeleton(kind: .table, rows: 3, label: String(localized: "team.members"))
+      } else if forbidden {
+        EmptyState(String(localized: "team.forbidden.title")).style(.compact).description(String(localized: "team.forbidden.body"))
+      } else if let state = failure {
+        StateView(state: state, onRetry: { Task { await load() } })
+      } else if rows.isEmpty {
+        Text(String(localized: "team.empty")).font("body-2").foreground(.muted)
+      } else {
+        MembersTable(rows: rows, ownerAccountId: owner, me: OrbitSession.shared.userId)
+      }
+    } else {
+      Text(String(localized: "team.noApplication")).font("body-2").foreground(.muted)
+    }
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      PageSection(
+        title: String(localized: "team.members"),
+        description: String(localized: "team.readOnly"),
+        actions: Button(String(localized: "team.console")).style(.outline).size(.sm).onPress { openExternal(consoleMembersUrl()) },
+        content: members(),
+      )
+      PageSection(
+        title: String(localized: "team.permissions"),
+        content: VStack(alignment: .leading, spacing: .xs) {
+          for permission in ["orbit", "taxRead", "taxManage"] {
+            Text("• \(String(localized: "team.permission.\(permission)"))").font("body-2").foreground(.muted).id(permission)
+          }
+        },
+      )
+    }
+    .frame(width: .full)
+    .task(id: ownerAccountId() ?? "") { await load() }
+  }
+}

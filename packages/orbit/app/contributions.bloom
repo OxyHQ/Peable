@@ -1,0 +1,14 @@
+import OrbitPage
+import SettingsPages
+
+/// Contributions (`/contributions`): the organization's FairCoin contribution links; no merchant needed.
+struct ContributionsScreen: View {
+  var body: some View {
+    OrbitScreen(
+      title: String(localized: "contributions.heading"),
+      description: String(localized: "contributions.intro"),
+      merchant: false,
+      content: { scope in ContributionsPage() },
+    )
+  }
+}

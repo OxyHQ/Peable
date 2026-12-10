@@ -1,0 +1,14 @@
+import OrbitPage
+import SettingsPages
+
+/// Account (`/account`): the merchant's own provider account in this mode.
+struct AccountScreen: View {
+  var body: some View {
+    OrbitScreen(
+      title: String(localized: "account.title"),
+      description: String(localized: "account.description"),
+      // Keyed by scope so a mode switch reads that mode's account, never this one.
+      content: { scope in AccountPage(scope: scope).id("\(scope.applicationId):\(scope.environment.rawValue)") },
+    )
+  }
+}

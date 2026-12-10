@@ -1,0 +1,11 @@
+import Developers
+import OrbitPage
+
+/// One API request (`/developers/logs/<req_…>`).
+struct RequestLogScreen: View {
+  let id: String
+
+  var body: some View {
+    OrbitScreen(title: String(localized: "developers.logs.request"), content: { scope in RequestLogPage(scope: scope, id: id) })
+  }
+}

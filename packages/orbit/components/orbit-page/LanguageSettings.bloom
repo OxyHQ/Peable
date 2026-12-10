@@ -1,0 +1,48 @@
+// The language switcher (`src/ui/LanguageSettings.tsx`). It changes the language of the person's OXY account, the one Oxy hands every app
+// (Oxy ADR 0022): Orbit keeps no language of its own, and the screen follows once Oxy has it.
+
+import OrbitApi
+import OrbitSession
+import OxyHost
+
+/// The languages Orbit's catalogs speak, and the Oxy locale each one is saved as.
+let SUPPORTED_LOCALES: [String] = ["en", "es"]
+let OXY_LOCALE: [String: String] = ["en": "en-US", "es": "es-ES"]
+
+public struct LanguageSettings: View {
+  @State private var saving = false
+  @State private var current: String = Locale.current.languageCode
+  private let session = OrbitSession.shared
+
+  func change(_ language: String) {
+    if language == current || saving { return }
+    saving = true
+    let locale = OXY_LOCALE[language] ?? language
+    Task {
+      do {
+        // `setLanguage`: the account's list becomes this one language.
+        _ = try await session.account.updateProfile(jsonObject(["languages": Array.encode([locale], { String.encode($0) })]))
+        Locale.prefer(Locale(identifier: locale))
+        current = language
+        toast.success(String(localized: "language.saved"))
+      } catch {
+        toast.error(describeError(error, fallback: String(localized: "error.generic")))
+      }
+      saving = false
+    }
+  }
+
+  public var body: some View {
+    PageSection(
+      title: String(localized: "language.title"),
+      description: String(localized: "language.intro"),
+      content: Choice(
+        label: String(localized: "language.label"),
+        value: current,
+        options: SUPPORTED_LOCALES.map { language in ChoiceOption(value: language, label: String(localized: "language.\(language)")) },
+        onChange: { language in change(language) },
+        disabled: saving,
+      ),
+    )
+  }
+}

@@ -1,0 +1,306 @@
+// Contributions (`app/(orbit)/contributions.tsx`): one-time FairCoin contribution links for an organization's application, managed with
+// the person's Oxy session, never a merchant credential.
+//
+// A creation is idempotent across reloads: its key and body are stored BEFORE the request, so a crash or a lost answer is retried with the
+// same key and can never create the link twice; the stored body stays fixed until the result is known.
+
+import OrbitApi
+import OrbitPage
+import OrbitSession
+import ScopeKit
+import SettingsKit
+
+/// A failure in the page's own words, or the gateway's (`message`).
+func contributionMessage(_ error: Error) -> String { describeError(error, fallback: String(localized: "contributions.error")) }
+
+/// One contribution link with its actions.
+struct ContributionRow: View {
+  let link: ContributionLink
+  let busy: Bool
+  let configurable: Bool
+  let onCopy: () -> Void
+  let onToggle: () -> Void
+  let onView: () -> Void
+
+  func summary() -> String {
+    let amount = link.contribution.amountMode == "free" ? String(localized: "contributions.freeAmount") : "\(formatContributionAmount(link.amount)) \(link.currency)"
+    let ends = link.contribution.expiresAt.map { " · \(String(localized: "contributions.ends", args: ["date": utcDay($0)]))" } ?? ""
+    return "\(amount) · \(link.network)\(ends)"
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .xs) {
+      HStack(alignment: .center, spacing: .xs) {
+        Text(link.contribution.purpose).font("body-2").weight(.semibold)
+        Badge(link.active ? String(localized: "contributions.active") : String(localized: "contributions.disabled"))
+          .style(.subtle)
+          .tint(link.active ? .success : .neutral)
+          .size(.labelSmall)
+      }
+      .wrap()
+      Text(summary()).font("caption-1").foreground(.muted)
+      HStack(spacing: .xs) {
+        Button(String(localized: "contributions.copy")).style(.outline).size(.sm).disabled(busy).onPress { onCopy() }
+        Button(link.active ? String(localized: "contributions.disable") : String(localized: "contributions.enable"))
+          .style(.outline)
+          .size(.sm)
+          .disabled(busy || !configurable)
+          .onPress { onToggle() }
+        Button(String(localized: "contributions.view")).style(.plain).size(.sm).disabled(busy).onPress { onView() }
+      }
+      .wrap()
+    }
+    .padding(.vertical, .md)
+    .border(.border, .hairline, .bottom)
+    .frame(width: .full)
+  }
+}
+
+/// The workspace of one scope (`ContributionsWorkspace`).
+struct ContributionsWorkspace: View {
+  let scope: ContributionScope
+  @State private var purpose = ""
+  @State private var amount = "5.00"
+  @State private var amountMode = "fixed"
+  @State private var expiry = ""
+  @State private var links: [ContributionLink] = []
+  @State private var moreLinks = false
+  @State private var selected: String? = none
+  @State private var collections: [ContributionCollection] = []
+  @State private var moreCollections = false
+  @State private var loaded = false
+  @State private var pending: PendingContribution? = none
+  @State private var busy = false
+  @State private var problem = ""
+  private let store = KeyValueStore(name: "orbit")
+
+  func storageKey() -> String { "contribution-create:\(scope.organizationId):\(scope.applicationId):\(scope.environment.rawValue)" }
+
+  func api() -> DashboardApi { OrbitSession.shared.dashboard() }
+
+  func load() async {
+    do {
+      let page = try await api().contributions(scope)
+      links = page.data
+      moreLinks = page.hasMore
+      if let operation = store.value(PendingContribution.self, for: storageKey()), isValidPending(operation) {
+        pending = operation
+        purpose = operation.body.purpose
+        amountMode = operation.body.amountMode
+        amount = formatContributionAmount(operation.body.amount ?? "500000000")
+        expiry = operation.body.expiresAt.map { utcDay($0) } ?? ""
+      } else {
+        store.remove(storageKey())
+      }
+    } catch {
+      problem = contributionMessage(error)
+    }
+    loaded = true
+  }
+
+  func run(_ action: () async throws -> Void) {
+    busy = true
+    problem = ""
+    Task {
+      do {
+        try await action()
+      } catch {
+        problem = contributionMessage(error)
+      }
+      busy = false
+    }
+  }
+
+  func create() {
+    run {
+      var operation = pending
+      if operation == none {
+        var units: String? = none
+        if amountMode == "fixed" {
+          guard let parsed = decimalContributionAmount(amount) else { throw ContributionAmountError() }
+          units = parsed
+        }
+        operation = PendingContribution(
+          key: operationKey(),
+          body: ContributionCreate(purpose: purpose, amountMode: amountMode, amount: units, expiresAt: expiry.isEmpty ? none : endOfUtcDay(expiry)),
+        )
+      }
+      guard let kept = operation else { return }
+      store.setValue(PendingContribution.self, kept, for: storageKey())
+      pending = kept
+      let link = try await api().createContribution(scope, kept.body, idempotencyKey: kept.key)
+      links = [link] + links.filter { $0.id != link.id }
+      store.remove(storageKey())
+      pending = none
+      purpose = ""
+    }
+  }
+
+  func createSection() -> View {
+    let locked = pending != none || busy
+    PageSection(
+      title: String(localized: "contributions.create"),
+      description: scope.environment == .production ? String(localized: "contributions.productionHelp") : String(localized: "contributions.testHelp"),
+      content: VStack(alignment: .leading, spacing: .md) {
+        FormField(label: String(localized: "contributions.purpose"), value: $purpose, disabled: locked, capitalize: .sentences)
+        VStack(alignment: .leading, spacing: "6") {
+          Text(String(localized: "contributions.amountMode")).font("caption-1").weight(.medium).foreground(.muted)
+          Segmented(
+            $amountMode,
+            Option("fixed", String(localized: "contributions.fixed")),
+            Option("free", String(localized: "contributions.free")),
+          )
+          .size(.sm)
+          .disabled(locked)
+          .label(String(localized: "contributions.amountMode"))
+        }
+        if amountMode == "fixed" {
+          FormField(label: String(localized: "contributions.amount"), value: $amount, disabled: locked, keyboard: .decimal)
+        }
+        FormField(label: String(localized: "contributions.expiry"), value: $expiry, placeholder: "2026-12-31", disabled: locked)
+        if pending != none {
+          Text(String(localized: "contributions.retryHelp")).font("body-2").foreground(.muted)
+        }
+        HStack(spacing: .sm) {
+          Button(pending != none ? String(localized: "contributions.retry") : String(localized: "contributions.create"))
+            .style(.solid)
+            .disabled(purpose.trimmed().isEmpty || busy)
+            .onPress { create() }
+        }
+        .justify(.end)
+        .frame(width: .full)
+      },
+    )
+  }
+
+  var body: some View {
+    let configurable = canPerform(.configure)
+    VStack(alignment: .leading, spacing: "2xl") {
+      if !loaded {
+        FormSkeleton(label: String(localized: "contributions.heading"))
+      } else {
+        if !problem.isEmpty {
+          Admonition { Text(problem) }.style(.error).frame(width: .full).role(.alert)
+        }
+        if configurable {
+          createSection()
+        } else {
+          PermissionNotice(action: .configure)
+        }
+        PageSection(
+          title: String(localized: "contributions.links"),
+          content: VStack(alignment: .leading, spacing: .none) {
+            if links.isEmpty {
+              Text(String(localized: "contributions.noLinks")).font("body-2").foreground(.muted)
+            }
+            for link in links {
+              ContributionRow(
+                link: link,
+                busy: busy,
+                configurable: configurable,
+                onCopy: {
+                  run {
+                    await Pasteboard.general.setString(link.url)
+                    toast.success(String(localized: "contributions.copied"))
+                  }
+                },
+                onToggle: {
+                  run {
+                    let updated = try await api().setContributionActive(scope, link.id, active: !link.active)
+                    links = links.map { $0.id == updated.id ? updated : $0 }
+                  }
+                },
+                onView: {
+                  run {
+                    let page = try await api().contributionCollections(scope, link.id)
+                    collections = page.data
+                    moreCollections = page.hasMore
+                    selected = link.id
+                  }
+                },
+              )
+              .id(link.id)
+            }
+            if moreLinks {
+              HStack(spacing: .sm) {
+                Button(String(localized: "contributions.moreLinks"))
+                  .style(.outline)
+                  .disabled(busy)
+                  .onPress {
+                    run {
+                      let page = try await api().contributions(scope, startingAfter: links.last?.id)
+                      links = links + page.data
+                      moreLinks = page.hasMore
+                    }
+                  }
+              }
+              .justify(.center)
+              .padding(.top, .sm)
+              .frame(width: .full)
+            }
+          },
+        )
+        if let link = selected {
+          PageSection(
+            title: String(localized: "contributions.payments"),
+            description: String(localized: "contributions.refundHelp"),
+            content: VStack(alignment: .leading, spacing: .none) {
+              if collections.isEmpty {
+                Text(String(localized: "contributions.empty")).font("body-2").foreground(.muted)
+              }
+              for payment in collections {
+                VStack(alignment: .leading, spacing: "2xs") {
+                  Text("\(payment.id) · \(formatContributionAmount(payment.amount)) \(payment.currency) · \(payment.status)").font("body-2").selectable()
+                  for refund in payment.refunds {
+                    Text(String(localized: "contributions.refund", args: ["amount": "\(formatContributionAmount(refund.amount)) \(payment.currency)", "status": refund.status]))
+                      .font("caption-1")
+                      .foreground(.muted)
+                      .id(refund.id)
+                  }
+                }
+                .padding(.vertical, .md)
+                .border(.border, .hairline, .bottom)
+                .frame(width: .full)
+                .id(payment.id)
+              }
+              if moreCollections {
+                HStack(spacing: .sm) {
+                  Button(String(localized: "contributions.morePayments"))
+                    .style(.outline)
+                    .disabled(busy)
+                    .onPress {
+                      run {
+                        let page = try await api().contributionCollections(scope, link, startingAfter: collections.last?.id)
+                        collections = collections + page.data
+                        moreCollections = page.hasMore
+                      }
+                    }
+                }
+                .justify(.center)
+                .padding(.top, .sm)
+                .frame(width: .full)
+              }
+            },
+          )
+        }
+      }
+    }
+    .frame(width: .full)
+    .task { await load() }
+  }
+}
+
+/// A fixed amount that is not a FAIR amount with at most eight decimals (the contract helper's throw).
+struct ContributionAmountError: Error {}
+
+/// Contributions: the organization's links for the chosen application and mode.
+public struct ContributionsPage: View {
+  private let store = ScopeStore.shared
+
+  public var body: some View {
+    if let organization = store.organizationId, let application = store.applicationId {
+      let scope = ContributionScope(organizationId: organization, applicationId: application, environment: store.environment)
+      ContributionsWorkspace(scope: scope).id("\(organization):\(application):\(store.environment.rawValue)")
+    }
+  }
+}

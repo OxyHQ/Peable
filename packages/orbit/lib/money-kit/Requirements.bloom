@@ -1,14 +1,7 @@
 // Requirement IDENTIFIERS (`individual.verification.document`) in a person's words (`src/money/requirements.ts`). The gateway forwards
 // the provider's identifiers and never their values; this is presentation only and decides nothing.
 
-/// What the provider is waiting on (`AccountRequirements`).
-public struct AccountRequirements: Codable, Equatable {
-  @CodingKey("currently_due") public var currentlyDue: [String] = []
-  @CodingKey("eventually_due") public var eventuallyDue: [String] = []
-  @CodingKey("past_due") public var pastDue: [String] = []
-  @CodingKey("pending_verification") public var pendingVerification: [String] = []
-  @CodingKey("disabled_reason") public var disabledReason: String? = none
-}
+import OrbitApi
 
 /// The groups a screen shows, most urgent first. `disabled_reason` is shown apart.
 public let REQUIREMENT_GROUPS: [String] = ["past_due", "currently_due", "eventually_due", "pending_verification"]

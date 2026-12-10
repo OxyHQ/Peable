@@ -1,0 +1,38 @@
+import SettingsKit
+
+func member(role: String = "viewer", permissions: [String] = [], status: String = "active", source: String = "direct") -> TeamMember {
+  TeamMember(id: "m", accountId: "org", memberUserId: "u", role: role, permissions: permissions, status: status, source: source)
+}
+
+test("reads the permissions the gateway checks, not the role") {
+  #expect(peableAccessOf(member(role: "billing", permissions: ["apps:read", "billing:read", "billing:manage"])) == PeableAccess(orbit: true, taxRead: true, taxManage: true))
+  #expect(peableAccessOf(member(role: "developer", permissions: ["apps:read"])) == PeableAccess(orbit: true, taxRead: false, taxManage: false))
+  // A revoked `apps:read` is no Orbit, whatever the role says.
+  #expect(peableAccessOf(member(role: "admin", permissions: ["billing:read"])) == PeableAccess(orbit: false, taxRead: true, taxManage: false))
+}
+
+test("lets managing tax imply reading it") {
+  #expect(peableAccessOf(member(permissions: ["billing:manage"])).taxRead)
+}
+
+test("grants nothing to an invitation not yet accepted") {
+  #expect(peableAccessOf(member(permissions: ["apps:read", "billing:manage"], status: "invited")) == PeableAccess(orbit: false, taxRead: false, taxManage: false))
+}
+
+test("puts owners first, direct before inherited, then by name") {
+  let rows = [
+    TeamRow(member: member(role: "viewer"), name: "Ana", handle: none),
+    TeamRow(member: member(role: "owner", source: "inherited"), name: "Zoe", handle: none),
+    TeamRow(member: member(role: "owner"), name: "Yan", handle: none),
+    TeamRow(member: member(role: "developer"), name: "Bo", handle: none),
+    TeamRow(member: member(role: "developer"), name: "Al", handle: none),
+  ]
+  #expect(sortMembers(rows).map { $0.name } == ["Yan", "Zoe", "Al", "Bo", "Ana"])
+}
+
+test("names a member by display name, else handle, else id") {
+  let base = member()
+  #expect(teamRowOf(base, none).name == "u")
+  #expect(teamRowOf(base, TeamUser(id: "u", mongoId: none, username: "ana", name: none)).name == "ana")
+  #expect(teamRowOf(base, TeamUser(id: "u", mongoId: none, username: "ana", name: jsonObject(["displayName": String.encode(" Ana López ")]))).name == "Ana López")
+}

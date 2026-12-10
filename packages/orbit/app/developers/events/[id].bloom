@@ -1,0 +1,11 @@
+import Developers
+import OrbitPage
+
+/// One event (`/developers/events/<evt_…>`).
+struct EventScreen: View {
+  let id: String
+
+  var body: some View {
+    OrbitScreen(title: String(localized: "developers.event"), content: { scope in EventDetailPage(scope: scope, id: id) })
+  }
+}

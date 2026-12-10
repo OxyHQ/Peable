@@ -1,0 +1,76 @@
+import OrbitApi
+import OrbitFormat
+import SettingsKit
+
+test("turns a FAIR decimal into exact base units") {
+  #expect(decimalContributionAmount("1.25") == "125000000")
+  #expect(decimalContributionAmount("5.00") == "500000000")
+  #expect(decimalContributionAmount("0.00000001") == "1")
+  #expect(decimalContributionAmount("90071992.54740991") == "9007199254740991")
+}
+
+test("refuses what is not a FAIR amount with at most eight decimals, zero or past the maximum") {
+  for value in ["", "abc", "1.123456789", "01", "-1", "0", "0.0", "90071992.54740992", "123456789"] {
+    #expect(decimalContributionAmount(value) == none)
+  }
+}
+
+test("writes base units as the shortest exact FAIR decimal") {
+  #expect(formatContributionAmount("125000000") == "1.25")
+  #expect(formatContributionAmount("500000000") == "5")
+  #expect(formatContributionAmount("1") == "0.00000001")
+  #expect(formatContributionAmount("0") == "0")
+}
+
+test("names an instant's UTC day and a day's last second") {
+  #expect(utcDay(0) == "1970-01-01")
+  #expect(utcDay(1798761599) == "2026-12-31")
+  #expect(endOfUtcDay("2026-12-31") == 1798761599)
+  #expect(endOfUtcDay("2026-02-30") == none)
+  #expect(endOfUtcDay("31/12/2026") == none)
+}
+
+test("mints a version 4 UUID") {
+  let key = operationKey()
+  #expect(key.count == 36)
+  #expect(key[14..<15] == "4")
+  #expect(isValidPending(PendingContribution(key: key, body: ContributionCreate(purpose: "Roof", amountMode: "free", amount: none, expiresAt: none))))
+}
+
+test("replays a stored operation only while it is still a valid request") {
+  let key = "123e4567-e89b-42d3-a456-426614174000"
+  #expect(isValidPending(PendingContribution(key: key, body: ContributionCreate(purpose: "Roof", amountMode: "fixed", amount: "500000000", expiresAt: none))))
+  #expect(!isValidPending(PendingContribution(key: key, body: ContributionCreate(purpose: "Roof", amountMode: "fixed", amount: none, expiresAt: none))))
+  #expect(!isValidPending(PendingContribution(key: key, body: ContributionCreate(purpose: "Roof", amountMode: "free", amount: "1", expiresAt: none))))
+  #expect(!isValidPending(PendingContribution(key: key, body: ContributionCreate(purpose: " ", amountMode: "free", amount: none, expiresAt: none))))
+  #expect(!isValidPending(PendingContribution(key: "not-a-key", body: ContributionCreate(purpose: "Roof", amountMode: "free", amount: none, expiresAt: none))))
+}
+
+test("sends amount only on a fixed contribution and expires_at always") {
+  #expect(
+    contributionBody(ContributionCreate(purpose: "Roof", amountMode: "free", amount: none, expiresAt: none))
+      == jsonObject(["purpose": String.encode("Roof"), "amount_mode": String.encode("free"), "currency": String.encode("FAIR"), "expires_at": JSONValue.null]),
+  )
+  #expect(
+    contributionBody(ContributionCreate(purpose: "Roof", amountMode: "fixed", amount: "500000000", expiresAt: 1798761599))
+      == jsonObject([
+        "purpose": String.encode("Roof"), "amount_mode": String.encode("fixed"), "currency": String.encode("FAIR"),
+        "expires_at": Int.encode(1798761599), "amount": String.encode("500000000"),
+      ]),
+  )
+}
+
+test("reads the organization's links under its application and environment") {
+  let scope = ContributionScope(organizationId: "org_1", applicationId: "app_1", environment: .development)
+  #expect(contributionsPath(scope) == "/v1/organizations/org_1/applications/app_1/contributions")
+}
+
+test("says how far an instant is from now in its largest unit") {
+  let now = 1700000000
+  #expect(relativeTime(now, now: now).value == 0)
+  #expect(relativeTime(now + 30, now: now) == RelativeTime(value: 30, unit: "s", future: true))
+  #expect(relativeTime(now + 300, now: now) == RelativeTime(value: 5, unit: "min", future: true))
+  #expect(relativeTime(now - 7200, now: now) == RelativeTime(value: 2, unit: "h", future: false))
+  #expect(relativeTime(now - 3 * 86400, now: now) == RelativeTime(value: 3, unit: "d", future: false))
+  #expect(utcDay(1700000000) == "2023-11-14")
+}

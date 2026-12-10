@@ -1,0 +1,218 @@
+// Settings (`app/(orbit)/settings/index.tsx`): the way to Business details and Team, the application's merchant in this mode (registered
+// here the first time, its display name, description and FairCoin confirmations changed afterwards), its payment methods, and the
+// language. The checkout look and customer emails are Branding's.
+
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+import PaymentMethods
+import ScopeKit
+import SettingsKit
+
+func failToast(_ error: Error) {
+  toast.error(describeError(error, fallback: String(localized: "error.generic")))
+}
+
+/// Test or Live, as Settings names it (`modeLabel`).
+func modeLabel(_ scope: DashboardScope) -> String {
+  isLive(scope.environment) ? String(localized: "scope.live") : String(localized: "scope.test")
+}
+
+/// The checkout look and customer emails live on their own screen (`BrandingPointer`).
+struct BrandingPointer: View {
+  var body: some View {
+    HStack(alignment: .center, spacing: .xs) {
+      Text(String(localized: "settings.brandingPointer")).font("caption-1").foreground(.muted)
+      Button(String(localized: "settings.brandingOpen")).style(.plain).size(.sm).link("/branding").onPress { push(href: "/branding") }
+    }
+    .wrap()
+  }
+}
+
+/// The merchant's fields (`MerchantFields`).
+struct MerchantFields: View {
+  @Binding var form: MerchantForm
+  let busy: Bool
+  let invalidConfirmations: Bool
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      VStack(alignment: .leading, spacing: .lg) {
+        Text(String(localized: "settings.branding")).font("body").weight(.semibold)
+        BrandingPointer()
+        FormField(
+          label: String(localized: "settings.displayName"),
+          value: Binding(get: form.displayName, set: { v in var next = form; next.displayName = v; form = next }),
+          disabled: busy,
+          capitalize: .words,
+        )
+        FormField(
+          label: String(localized: "settings.description"),
+          value: Binding(get: form.description, set: { v in var next = form; next.description = v; form = next }),
+          disabled: busy,
+          multiline: true,
+          capitalize: .sentences,
+        )
+      }
+      VStack(alignment: .leading, spacing: .sm) {
+        Text(String(localized: "settings.faircoin")).font("body").weight(.semibold)
+        Text(String(localized: "settings.faircoinWallet")).font("caption-1").weight(.medium).foreground(.muted)
+        FormField(
+          label: String(localized: "settings.confirmations"),
+          value: Binding(get: form.requiredConfirmations, set: { v in var next = form; next.requiredConfirmations = v; form = next }),
+          hint: invalidConfirmations ? String(localized: "settings.invalidConfirmations") : String(localized: "settings.confirmationsHelp"),
+          disabled: busy,
+          invalid: invalidConfirmations,
+          keyboard: .number,
+        )
+      }
+    }
+  }
+}
+
+/// The merchant: its facts, its form, and once it exists its payment methods (`MerchantSettings`).
+struct MerchantSettings: View {
+  let scope: DashboardScope
+  let initial: MerchantProfile?
+  @State private var merchant: MerchantProfile? = initial
+  @State private var form: MerchantForm = initial.map { formFromMerchant($0) } ?? EMPTY_MERCHANT_FORM
+  @State private var invalidConfirmations = false
+  @State private var saving = false
+  @Environment(\.locale) private var locale
+
+  func submit() {
+    let result = merchant.map { buildMerchantPatch($0, form) } ?? buildRegisterBody(form)
+    switch result {
+    case .invalidConfirmations:
+      invalidConfirmations = true
+    case let .ok(sent):
+      invalidConfirmations = false
+      saving = true
+      Task {
+        do {
+          let api = OrbitSession.shared.dashboard()
+          let wasRegistered = merchant != none
+          var saved = merchant
+          if let current = merchant {
+            saved = isEmptyBody(sent) ? current : try await api.updateMerchant(scope, sent)
+          } else {
+            saved = try await api.registerMerchant(scope, sent)
+          }
+          merchant = saved
+          if let fresh = saved { form = formFromMerchant(fresh) }
+          // Every merchant page may have been answering "no merchant".
+          await ScopeStore.shared.probeMerchant(scope, force: true)
+          toast.success(wasRegistered ? String(localized: "settings.saved") : String(localized: "settings.registered"))
+        } catch {
+          failToast(error)
+        }
+        saving = false
+      }
+    }
+  }
+
+  var body: some View {
+    let allowed = canPerform(.money)
+    VStack(alignment: .leading, spacing: "2xl") {
+      if let found = merchant {
+        PageSection(
+          title: String(localized: "settings.merchant"),
+          description: String(localized: "settings.merchantIntro", args: ["mode": modeLabel(scope)]),
+          content: VStack(alignment: .leading, spacing: .none) {
+            Field(label: String(localized: "settings.merchantId"), value: found.id, mono: true)
+            Field(label: String(localized: "settings.environment"), value: found.environment)
+            Field(label: String(localized: "settings.network"), value: found.network)
+            Field(
+              label: String(localized: "settings.faircoinRecipient"),
+              value: found.ownerAccount ?? String(localized: "settings.faircoinRecipientUnknown"),
+              mono: found.ownerAccount != none,
+            )
+            Field(label: String(localized: "settings.created"), value: formatInstant(found.created, locale: locale.identifier))
+          },
+        )
+      }
+      PageSection(
+        title: merchant == none ? String(localized: "settings.register") : none,
+        description: merchant == none ? String(localized: "settings.registerIntro", args: ["mode": modeLabel(scope)]) : none,
+        content: VStack(alignment: .leading, spacing: .md) {
+          PermissionNotice(action: .money)
+          MerchantFields(form: $form, busy: saving || !allowed, invalidConfirmations: invalidConfirmations)
+          HStack(spacing: .sm) {
+            Button(merchant == none ? String(localized: "settings.register") : String(localized: "action.save"))
+              .style(.solid)
+              .disabled(!allowed || saving)
+              .onPress { submit() }
+          }
+          .justify(.end)
+          .padding(.top, .sm)
+          .frame(width: .full)
+        },
+      )
+      if merchant != none { PaymentMethodsSettings(scope: scope) }
+    }
+    .frame(width: .full)
+  }
+}
+
+/// The merchant, read once per scope (`MerchantLoader`).
+struct MerchantLoader: View {
+  let scope: DashboardScope
+  @State private var merchant: MerchantProfile? = none
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      merchant = try await OrbitSession.shared.dashboard().merchantProfile(scope)
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .none) {
+      if loading {
+        FormSkeleton(label: String(localized: "settings.merchant"))
+      } else if let state = failure {
+        StateView(state: state, onRetry: { Task { await load() } })
+      } else {
+        MerchantSettings(scope: scope, initial: merchant)
+      }
+    }
+    .frame(width: .full)
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)") { await load() }
+  }
+}
+
+/// Business details and Team are pages of their own under Settings (`MoreSettings`).
+struct MoreSettings: View {
+  var body: some View {
+    PageSection(
+      title: String(localized: "settings.more"),
+      content: HStack(spacing: .xs) {
+        Button(String(localized: "settings.business.open")).style(.outline).size(.sm).link("/settings/business").onPress { push(href: "/settings/business") }
+        Button(String(localized: "settings.team.open")).style(.outline).size(.sm).link("/settings/team").onPress { push(href: "/settings/team") }
+      }
+      .wrap(),
+    )
+  }
+}
+
+/// Settings.
+public struct SettingsPage: View {
+  public let scope: DashboardScope
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      MoreSettings()
+      // Keyed by scope so a mode or application switch starts from that merchant's values.
+      MerchantLoader(scope: scope).id("\(scope.applicationId):\(scope.environment.rawValue)")
+      LanguageSettings()
+    }
+    .frame(width: .full)
+  }
+}
