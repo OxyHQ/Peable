@@ -1,0 +1,335 @@
+// Reviews (`app/(orbit)/reviews/index.tsx`, `[id].tsx` and `src/radar/ReviewParts.tsx`, ADR 0022 D5): the card payments the merchant's
+// rules held for a person, open or closed, and one review with the decision, the rule that opened it and the payment's risk. A refusal
+// releases an uncaptured authorization or refunds a captured payment in full and cannot be taken back: it is confirmed first.
+
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+import Payments
+import RiskKit
+
+/// The page size of the queue (`REVIEWS_PAGE_SIZE`).
+public let REVIEWS_PAGE_SIZE = 25
+
+/// The queue filter's options, built at render.
+public func reviewQueueOptions() -> [ChoiceOption] {
+  [ChoiceOption(value: "open", label: String(localized: "reviews.filter.open")), ChoiceOption(value: "closed", label: String(localized: "reviews.filter.closed"))]
+}
+
+/// The queue filter (`filters` of `ReviewsScreen`).
+public struct ReviewQueueFilter: View {
+  @Binding public var queue: String
+
+  public var body: some View {
+    Choice(label: String(localized: "reviews.filter"), value: queue, options: reviewQueueOptions(), small: true, onChange: { next in queue = next },).frame(width: "224")
+  }
+}
+
+/// The refusal reasons, then "no reason given".
+func refusalOptions() -> [ChoiceOption] {
+  REVIEW_REFUSAL_REASONS.map { ChoiceOption(value: $0, label: labelFor("review.refusalReason", $0)) }
+    + [ChoiceOption(value: "none", label: String(localized: "review.refusalReason.none"))]
+}
+
+/// Approve, or refuse with a reason behind a one-shot confirmation. Both are `money` (`ReviewActions`).
+public struct ReviewActions: View {
+  public let scope: DashboardScope
+  public let review: Review
+  /// After a decision, or a refusal that says the review moved: the caller reads it again.
+  public let onRefresh: () -> Void
+  @State private var reason = "fraudulent"
+  @State private var approving = false
+  @State private var refusing = false
+
+  func fail(_ error: Error) {
+    if let known = reviewFailure(error) {
+      if let id = orbitApiError(error)?.requestId {
+        toast("\(String(localized: known.key)) \(String(localized: "review.error.request", args: ["id": id]))", type: "error")
+      } else {
+        toast(String(localized: known.key), type: "error")
+      }
+      if known.refresh { onRefresh() }
+      return
+    }
+    toast(describeError(error, fallback: String(localized: "error.generic")), type: "error")
+  }
+
+  func approve() async {
+    approving = true
+    do {
+      let _ = try await OrbitSession.shared.dashboard().approveReview(scope, review.id)
+      toast(String(localized: "review.approved"), type: "success")
+      onRefresh()
+    } catch {
+      fail(error)
+    }
+    approving = false
+  }
+
+  func refuse() async {
+    let chosen = reason
+    let reasonText = chosen == "none" ? String(localized: "review.refusalReason.none") : labelFor("review.refusalReason", chosen)
+    let confirmed = await confirm(
+      title: String(localized: "review.confirmRefuse.title"),
+      message: String(localized: "review.confirmRefuse.body", args: ["reason": reasonText]),
+      confirmLabel: String(localized: "review.confirmRefuse.action"),
+      cancelLabel: String(localized: "action.cancel"),
+      destructive: true,
+    )
+    if !confirmed { return }
+    refusing = true
+    do {
+      let _ = try await OrbitSession.shared.dashboard().refuseReview(scope, review.id, body: refuseBody(chosen))
+      toast(String(localized: "review.refused"), type: "success")
+      onRefresh()
+    } catch {
+      fail(error)
+    }
+    refusing = false
+  }
+
+  public var body: some View {
+    let busy = approving || refusing
+    if !reviewActions(review).isEmpty && canManageMoney() {
+      HStack(alignment: .bottom, spacing: .sm) {
+        Choice(label: String(localized: "review.refusalReason"), value: reason, options: refusalOptions(), disabled: busy, small: true, onChange: { next in reason = next },).frame(width: "240")
+        Button(String(localized: "review.refuse")).style(.outline).tint(.danger).size(.sm).disabled(busy).onPress { Task { await refuse() } }
+        Button(String(localized: "review.approve")).style(.solid).size(.sm).disabled(busy).onPress { Task { await approve() } }
+      }
+      .wrap()
+    }
+  }
+}
+
+/// One review in the queue: the payment it holds, the rule that opened it, why, when, and its actions (`ReviewCard`).
+struct ReviewCard: View {
+  let scope: DashboardScope
+  let review: Review
+  let onRefresh: () -> Void
+  @Environment(\.locale) private var locale
+
+  var body: some View {
+    let payment = reviewPayment(review)
+    let lang = locale.identifier
+    VStack(alignment: .leading, spacing: .sm) {
+      HStack(alignment: .center, spacing: .sm) {
+        ReviewStatusBadge(open: review.open, closedReason: review.closedReason)
+        if let held = payment {
+          Text(formatAmount(held.amount, held.currency)).font("body-2").weight(.semibold).monospacedDigit()
+          PaymentStatusBadge(status: held.status)
+        }
+        PaymentLink(id: reviewPaymentId(review))
+      }
+      .wrap()
+      if let rule = review.rule {
+        VStack(alignment: .leading, spacing: .xs) {
+          HStack(alignment: .center, spacing: .sm) {
+            RuleActionBadge(action: rule.action)
+            RuleLink(id: rule.id, version: rule.version)
+          }
+          .wrap()
+          Predicate(text: rule.predicate, lines: 3)
+        }
+      }
+      Text(
+        review.open
+          ? String(localized: "review.openedAt", args: ["reason": labelFor("review.openedReason", review.openedReason), "at": formatInstant(review.created, locale: lang)])
+          : String(localized: "review.closedAt", args: ["reason": reviewStatusLabel(open: false, closedReason: review.closedReason), "at": formatInstant(review.closedAt, locale: lang)]),
+      )
+      .font("caption-1")
+      .foreground(.muted)
+      HStack(alignment: .center, spacing: .sm) {
+        OrbitLink(text: review.id, href: "/reviews/\(review.id)", label: "\(String(localized: "review.title")) \(review.id)")
+        ReviewActions(scope: scope, review: review, onRefresh: onRefresh)
+      }
+      .wrap()
+      .justify(.between)
+    }
+    .padding(.vertical, .lg)
+    .border(.border, .hairline, .bottom)
+    .frame(width: .full)
+  }
+}
+
+/// The queue, open or closed (`ReviewQueue`).
+public struct ReviewQueue: View {
+  public let scope: DashboardScope
+  public let open: Bool
+  @State private var rows: [Review] = []
+  @State private var hasMore = false
+  @State private var loading = true
+  @State private var loadingMore = false
+  @State private var failure: ErrorState? = none
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      let page = try await OrbitSession.shared.dashboard().reviews(scope, open: open, limit: REVIEWS_PAGE_SIZE)
+      rows = page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func more() async {
+    guard let last = rows.last else { return }
+    loadingMore = true
+    do {
+      let page = try await OrbitSession.shared.dashboard().reviews(scope, open: open, limit: REVIEWS_PAGE_SIZE, startingAfter: last.id)
+      rows = rows + page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loadingMore = false
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: .lg) {
+      if loading {
+        PageSkeleton(kind: .table, label: String(localized: "reviews.title"))
+      } else if let state = failure, rows.isEmpty {
+        StateView(state: state, onRetry: { Task { await load() } })
+      } else if rows.isEmpty {
+        EmptyState(open ? String(localized: "reviews.empty.openTitle") : String(localized: "reviews.empty.closedTitle"))
+          .style(.compact)
+          .description(open ? String(localized: "reviews.empty.openBody") : String(localized: "reviews.empty.closedBody"))
+      } else {
+        VStack(alignment: .leading, spacing: .none) {
+          for review in rows {
+            ReviewCard(scope: scope, review: review, onRefresh: { Task { await load() } }).id(review.id)
+          }
+        }
+        ListFooter(count: rows.count, hasMore: hasMore, loading: loadingMore, onMore: { Task { await more() } })
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(open)") { await load() }
+  }
+}
+
+/// The review's attributes, in the side panel (`ReviewFacts`).
+struct ReviewFacts: View {
+  let review: Review
+  @Environment(\.locale) private var locale
+
+  var body: some View {
+    let payment = reviewPayment(review)
+    let lang = locale.identifier
+    PageSection(
+      title: String(localized: "review.details"),
+      content: VStack(alignment: .leading, spacing: .none) {
+        Field(label: String(localized: "review.field.id"), value: review.id, mono: true, stacked: true)
+        VStack(alignment: .leading, spacing: "2xs") {
+          Text(String(localized: "review.field.payment")).font("caption-1").weight(.medium).foreground(.muted)
+          PaymentLink(id: reviewPaymentId(review))
+        }
+        .padding(.vertical, .sm)
+        .border(.border, .hairline, .bottom)
+        .frame(width: .full)
+        if let held = payment {
+          VStack(alignment: .leading, spacing: "2xs") {
+            Text(String(localized: "review.field.paymentStatus")).font("caption-1").weight(.medium).foreground(.muted)
+            PaymentStatusBadge(status: held.status)
+          }
+          .padding(.vertical, .sm)
+          .border(.border, .hairline, .bottom)
+          .frame(width: .full)
+        }
+        if let charge = referenceId(review.charge) {
+          Field(label: String(localized: "review.field.charge"), value: charge, mono: true, stacked: true)
+        }
+        Field(label: String(localized: "review.field.opened"), value: labelFor("review.openedReason", review.openedReason), stacked: true)
+        Field(label: String(localized: "review.field.created"), value: formatInstant(review.created, locale: lang), stacked: true)
+        if !review.open {
+          Field(label: String(localized: "review.field.closedReason"), value: reviewStatusLabel(open: false, closedReason: review.closedReason), stacked: true)
+          Field(label: String(localized: "review.field.closed"), value: formatInstant(review.closedAt, locale: lang), stacked: true)
+        }
+        Field(label: String(localized: "payment.field.mode"), value: review.livemode ? String(localized: "scope.live") : String(localized: "scope.test"), stacked: true)
+      },
+    )
+  }
+}
+
+/// One review (`ReviewDetail` and its loader).
+public struct ReviewDetail: View {
+  public let scope: DashboardScope
+  public let id: String
+  @State private var review: Review? = none
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      review = try await OrbitSession.shared.dashboard().review(scope, id)
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  /// After a decision: read again without the skeleton.
+  func reread() async {
+    if let fresh = try? await OrbitSession.shared.dashboard().review(scope, id) { review = fresh }
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      if loading {
+        PageSkeleton(kind: .detail, label: String(localized: "review.title"))
+      } else if let state = failure {
+        // A 404 for this object (a first run is the page gate's): it does not exist in this mode.
+        if isNotFoundState(state) {
+          NotFoundState(title: String(localized: "review.notFound"))
+        } else {
+          StateView(state: state, onRetry: { Task { await load() } })
+        }
+      } else if let current = review {
+        let payment = reviewPayment(current)
+        DetailHeader(
+          headline: payment.map { formatAmount($0.amount, $0.currency) } ?? current.id,
+          status: ReviewStatusBadge(open: current.open, closedReason: current.closedReason),
+          id: current.id,
+        )
+        DetailLayout(
+          main: VStack(alignment: .leading, spacing: "2xl") {
+            if current.open {
+              PageSection(
+                title: String(localized: "review.decide"),
+                description: String(localized: "review.decideBody"),
+                content: VStack(alignment: .leading, spacing: .md) {
+                  Admonition { Text(String(localized: "review.refuseWarning")) }.style(.warning).frame(width: .full)
+                  ReviewActions(scope: scope, review: current, onRefresh: { Task { await reread() } })
+                },
+              )
+            }
+            if let rule = current.rule {
+              PageSection(
+                title: String(localized: "review.rule"),
+                description: String(localized: "review.ruleBody"),
+                content: VStack(alignment: .leading, spacing: .sm) {
+                  HStack(alignment: .center, spacing: .sm) {
+                    RuleActionBadge(action: rule.action)
+                    RuleLink(id: rule.id, version: rule.version)
+                  }
+                  .wrap()
+                  Predicate(text: rule.predicate)
+                },
+              )
+            }
+            if let held = payment {
+              PaymentRisk(scope: scope, payment: held)
+            }
+          },
+          aside: ReviewFacts(review: current),
+        )
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(id)") { await load() }
+  }
+}

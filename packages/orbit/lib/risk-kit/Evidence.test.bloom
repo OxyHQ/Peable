@@ -1,0 +1,68 @@
+import OrbitApi
+import RiskKit
+
+// Ported from src/disputes/evidence.test.ts on main. The vocabulary's pin against `@peable.to/shared-types` has no Bloom twin (the
+// contracts are TypeScript); the lists here restate them in the gateway's order. Localized text is the catalog's key in a test.
+
+let NOW = 1800000000
+
+func details(dueBy: Int? = 1800086400, pastDue: Bool = false, submissions: Int = 0) -> DisputeEvidenceDetails {
+  DisputeEvidenceDetails(dueBy: dueBy, hasEvidence: false, pastDue: pastDue, submissionCount: submissions, submittedAt: none)
+}
+
+func dispute(status: String = "needs_response", evidence: JSONValue? = none, evidenceDetails: DisputeEvidenceDetails = details()) -> Dispute {
+  Dispute(
+    id: "dp_1", amount: "5000", currency: "EUR", charge: String.encode("ch_1"), paymentIntent: String.encode("pi_1"), status: status,
+    reason: "fraudulent", isChargeRefundable: true, evidenceDetails: evidenceDetails, evidence: evidence, created: NOW - 100, updatedAt: NOW - 100,
+  )
+}
+
+test("every evidence field is text or a file, once") {
+  #expect(ORBIT_DISPUTE_TEXT_FIELDS.count == 17)
+  #expect(ORBIT_DISPUTE_FILE_FIELDS.count == 9)
+  #expect(ALL_EVIDENCE_FIELDS.count == 26)
+  #expect(ORBIT_DISPUTE_REASONS.count == 15)
+  #expect(same(disputeStatusTone("needs_response"), .warning))
+  #expect(same(disputeStatusTone("lost"), .danger))
+  #expect(isLongTextField("uncategorized_text"))
+  #expect(!isLongTextField("customer_name"))
+}
+
+test("the form starts from the gateway's copy, every unset field empty") {
+  let form = formFromDispute(dispute(evidence: jsonObject(["uncategorized_text": String.encode("Signed for."), "receipt": String.encode("file_1"), "customer_name": JSONValue.null])))
+  #expect(form["uncategorized_text"] == "Signed for.")
+  #expect(form["receipt"] == "file_1")
+  #expect(form["customer_name"] == "")
+}
+
+test("it sends only what changed, and an empty string for a cleared field") {
+  let before = dispute(evidence: jsonObject(["uncategorized_text": String.encode("old"), "receipt": String.encode("file_1")]))
+  var form = formFromDispute(before)
+  form["uncategorized_text"] = ""
+  form["customer_name"] = "  Jane  "
+  form["shipping_documentation"] = "file_2"
+  #expect(evidenceChanges(before, form) == ["uncategorized_text": "", "customer_name": "Jane", "shipping_documentation": "file_2"])
+}
+
+test("it knows an empty response from a real one") {
+  var form = formFromDispute(dispute())
+  #expect(!formHasEvidence(form))
+  form["receipt"] = "file_1"
+  #expect(formHasEvidence(form))
+}
+
+test("the response is open while it needs a response and the deadline is ahead") {
+  #expect(!evidenceLocked(dispute(), NOW))
+  #expect(lockedReason(dispute(), NOW) == none)
+}
+
+test("it locks once submitted, closed, under review or past due") {
+  #expect(lockedReason(dispute(evidenceDetails: details(submissions: 1)), NOW) == "dispute.locked.submitted")
+  #expect(lockedReason(dispute(status: "lost"), NOW) == "dispute.locked.closed")
+  #expect(evidenceLocked(dispute(status: "under_review"), NOW))
+  #expect(lockedReason(dispute(evidenceDetails: details(dueBy: NOW - 1)), NOW) == "dispute.locked.pastDue")
+  #expect(lockedReason(dispute(evidenceDetails: details(pastDue: true)), NOW) == "dispute.locked.pastDue")
+}
+
+/// Equal, the second named by its case alone (a badge tone has no type name a test can write).
+func same<T: Equatable>(_ a: T, _ b: T) -> Bool { a == b }

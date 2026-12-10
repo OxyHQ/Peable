@@ -1,0 +1,14 @@
+import OrbitPage
+import Risk
+
+/// A new rule (`/radar/new`). A person without `money` still sees the editor: checking a condition and testing it against recent
+/// payments are reads; only saving is refused.
+struct NewRiskRuleScreen: View {
+  var body: some View {
+    OrbitScreen(
+      title: String(localized: "radar.new"),
+      description: String(localized: "radar.newIntro"),
+      content: { scope in RuleEditor(scope: scope).id("\(scope.applicationId):\(scope.environment.rawValue)") },
+    )
+  }
+}

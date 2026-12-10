@@ -122,7 +122,7 @@ struct CustomFieldEditor: View {
         .wrap()
       }
       HStack(alignment: .center, spacing: .sm) {
-        ToggleRow(
+        ToggleField(
           label: String(localized: "links.customField.optional"),
           value: Binding(get: field.optional, set: { optional in
             var next = field
@@ -191,7 +191,7 @@ public struct LinkOptionsFields: View {
     VStack(alignment: .leading, spacing: "2xl") {
       VStack(alignment: .leading, spacing: .sm) {
         Text(String(localized: "links.options.collect")).font("body").weight(.semibold)
-        ToggleRow(
+        ToggleField(
           label: String(localized: "links.options.promotionCodes"),
           value: flag({ $0.allowPromotionCodes }, { prior, value in
             var next = prior
@@ -200,7 +200,7 @@ public struct LinkOptionsFields: View {
           }),
           disabled: disabled,
         )
-        ToggleRow(
+        ToggleField(
           label: String(localized: "links.options.billingAddressRequired"),
           value: flag({ $0.billingAddress == "required" }, { prior, value in
             var next = prior
@@ -210,7 +210,7 @@ public struct LinkOptionsFields: View {
           hint: String(localized: "links.options.billingAddressHelp"),
           disabled: disabled,
         )
-        ToggleRow(
+        ToggleField(
           label: String(localized: "links.options.phone"),
           value: flag({ $0.phone }, { prior, value in
             var next = prior
@@ -219,7 +219,7 @@ public struct LinkOptionsFields: View {
           }),
           disabled: disabled,
         )
-        ToggleRow(
+        ToggleField(
           label: String(localized: "links.options.taxId"),
           value: flag({ $0.taxId }, { prior, value in
             var next = prior
@@ -228,7 +228,7 @@ public struct LinkOptionsFields: View {
           }),
           disabled: disabled,
         )
-        ToggleRow(
+        ToggleField(
           label: String(localized: "links.options.terms"),
           value: flag({ $0.termsOfService }, { prior, value in
             var next = prior
@@ -238,7 +238,7 @@ public struct LinkOptionsFields: View {
           hint: String(localized: "links.options.termsHelp"),
           disabled: disabled,
         )
-        ToggleRow(
+        ToggleField(
           label: String(localized: "links.options.automaticTax"),
           value: flag({ $0.automaticTax }, { prior, value in
             var next = prior

@@ -1,0 +1,68 @@
+import OrbitApi
+import RiskKit
+
+// Ported from src/radar/reviews.test.ts on main (the shared-types pin and the catalog checks have no Bloom twin; the catalogs hold
+// every key, checked once when they were ported).
+
+func review(open: Bool = true, closedReason: String? = none, payment: JSONValue = String.encode("pi_1")) -> Review {
+  Review(
+    id: "prv_1", open: open, openedReason: "rule", closedReason: closedReason, paymentIntent: payment, charge: String.encode("ch_1"),
+    rule: RadarRuleReference(id: "rule_1", action: "review", predicate: ":risk_level: = 'elevated'", version: 2), created: 1800000000,
+    closedAt: open ? none : 1800000500,
+  )
+}
+
+func refusal(_ status: Int, _ code: String? = none) -> OrbitApiError {
+  OrbitApiError(status: status, type: "invalid_request_error", message: "refused", code: code, requestId: "req_1")
+}
+
+test("a review is approved or refused only while open") {
+  #expect(reviewActions(review()) == ["approve", "refuse"])
+  #expect(reviewActions(review(open: false, closedReason: "refunded_as_fraud")) == [])
+}
+
+test("it reads as waiting while open, and as how it ended once closed") {
+  #expect(same(reviewTone(open: true, closedReason: none), .warning))
+  #expect(same(reviewTone(open: false, closedReason: "approved"), .success))
+  #expect(same(reviewTone(open: false, closedReason: "refunded_as_fraud"), .danger))
+  #expect(same(reviewTone(open: false, closedReason: "canceled"), .neutral))
+}
+
+test("it names its payment whether or not the read expanded it") {
+  #expect(reviewPaymentId(review()) == "pi_1")
+  #expect(reviewPayment(review()) == none)
+  let expanded = jsonObject([
+    "id": String.encode("pi_9"), "status": String.encode("requires_capture"), "rail": String.encode("card"), "amount": String.encode("1000"),
+    "currency": String.encode("EUR"), "created": Int.encode(1), "updated_at": Int.encode(2),
+  ])
+  #expect(reviewPaymentId(review(payment: expanded)) == "pi_9")
+  #expect(reviewPayment(review(payment: expanded))?.id == "pi_9")
+}
+
+test("it sends a refusal reason only when one was chosen") {
+  #expect(refuseBody("fraudulent") == jsonObject(["reason": String.encode("fraudulent")]))
+  #expect(refuseBody("requested_by_customer") == jsonObject(["reason": String.encode("requested_by_customer")]))
+  #expect(refuseBody("none") == jsonObject([:]))
+}
+
+test("a failed approve or refuse says what happened, and re-reads when it moved") {
+  #expect(reviewFailureOf(refusal(409, "review_not_open")) == ReviewFailure(key: "review.error.notOpen", refresh: true))
+  #expect(reviewFailureOf(refusal(409, "resource_conflict")) == ReviewFailure(key: "review.error.inProgress", refresh: true))
+  #expect(reviewFailureOf(refusal(409, "payment_intent_unexpected_state")) == ReviewFailure(key: "review.error.paymentState", refresh: true))
+  #expect(reviewFailureOf(refusal(502)) == ReviewFailure(key: "review.error.provider", refresh: false))
+  #expect(reviewFailureOf(refusal(503)) == ReviewFailure(key: "review.error.provider", refresh: false))
+  #expect(reviewFailureOf(refusal(400, "parameter_invalid")) == none)
+}
+
+test("an evaluation lists its facts in a stable order, keeping unknown as unknown") {
+  let facts = sortedFacts(["card_country": JSONValue.null, "amount": String.encode("250000"), "currency": String.encode("EUR")])
+  #expect(facts.map { $0.0 } == ["amount", "card_country", "currency"])
+  #expect(facts[0].1 == "250000")
+  #expect(facts[1].1 == none)
+}
+
+test("a block reads as danger, a review as a warning and an allow as success") {
+  #expect(same(decisionTone("block"), .danger))
+  #expect(same(decisionTone("review"), .warning))
+  #expect(same(decisionTone("allow"), .success))
+}

@@ -1,0 +1,117 @@
+import OrbitApi
+import RiskKit
+
+// Ported from src/radar/ruleForm.test.ts on main (the shared-types pin and the catalog checks have no Bloom twin).
+
+let RULE = RadarRule(
+  id: "rule_1", action: "block", predicate: ":amount: > 100000", description: "Large payments", enabled: true, version: 3, created: 1800000000,
+  updated: 1800000100,
+)
+
+func repeated(_ text: String, _ count: Int) -> String {
+  var out = ""
+  for _ in 0..<count { out += text }
+  return out
+}
+
+test("the vocabulary is the gateway's") {
+  #expect(RADAR_RULE_ACTIONS == ["allow", "block", "review"])
+  #expect(RADAR_FACT_NAMES.count == 21)
+  #expect(RADAR_FACT_NAMES.first == "amount")
+  #expect(RADAR_PREDICATE_MAX == 1000)
+  #expect(RADAR_DESCRIPTION_MAX == 500)
+}
+
+test("it creates with the trimmed predicate, the description only when given, and the switch") {
+  #expect(
+    buildCreateRuleBody(RuleForm(action: "review", predicate: "  :card_country: = 'US'  ", description: "  ", enabled: false)) == RuleBuild.ok(RuleBody(action: "review", predicate: ":card_country: = 'US'", enabled: false)),
+  )
+  #expect(
+    buildCreateRuleBody(RuleForm(predicate: ":amount: > 1", description: "x")) == RuleBuild.ok(RuleBody(action: "block", predicate: ":amount: > 1", description: "x", enabled: true)),
+  )
+}
+
+test("it refuses an empty or oversized predicate and an oversized description before asking") {
+  #expect(buildCreateRuleBody(RuleForm()) == RuleBuild.invalid(["predicate": "required"]))
+  #expect(
+    buildCreateRuleBody(RuleForm(predicate: repeated("x", 1001), description: repeated("y", 501))) == RuleBuild.invalid(["predicate": "too_long", "description": "too_long"]),
+  )
+}
+
+test("it updates only what changed, and clears a description with an empty string") {
+  let form = ruleFormOf(RULE)
+  #expect(buildUpdateRuleBody(RULE, form) == RuleBuild.ok(RuleBody()))
+  var cleared = form
+  cleared.enabled = false
+  cleared.description = ""
+  #expect(buildUpdateRuleBody(RULE, cleared) == RuleBuild.ok(RuleBody(description: "", enabled: false)))
+  var moved = form
+  moved.action = "review"
+  moved.predicate = " :amount: > 5 "
+  #expect(buildUpdateRuleBody(RULE, moved) == RuleBuild.ok(RuleBody(action: "review", predicate: ":amount: > 5")))
+}
+
+test("it knows when a save would make a new version, and when there is nothing to save") {
+  var form = ruleFormOf(RULE)
+  #expect(ruleUnchanged(RULE, form))
+  form.predicate = "\(RULE.predicate)  "
+  #expect(ruleUnchanged(RULE, form))
+  var off = ruleFormOf(RULE)
+  off.enabled = false
+  #expect(!changesVersion(RULE, off))
+  var allow = ruleFormOf(RULE)
+  allow.action = "allow"
+  #expect(changesVersion(RULE, allow))
+}
+
+test("it reads the reason and the 0-based position of a predicate that does not parse") {
+  #expect(parsePredicateRefusal("predicate: unknown fact 'card_colour' (at position 1)") == PredicateProblem(message: "unknown fact 'card_colour'", position: 1))
+  #expect(parsePredicateRefusal("predicate: too many comparisons") == PredicateProblem(message: "too many comparisons"))
+}
+
+test("it marks the predicate, names the limit, or leaves the refusal to a toast") {
+  let predicate = OrbitApiError(status: 400, type: "invalid_request_error", message: "predicate: expected a value (at position 10)", code: "parameter_invalid", param: "predicate")
+  #expect(ruleSaveFailureOf(predicate) == RuleSaveFailure.predicate(PredicateProblem(message: "expected a value", position: 10)))
+  #expect(ruleSaveFailureOf(OrbitApiError(status: 409, type: "invalid_request_error", message: "Too many.", code: "rule_limit_reached")) == RuleSaveFailure.limit)
+  #expect(ruleSaveFailureOf(OrbitApiError(status: 400, type: "invalid_request_error", message: "too long", param: "description")) == RuleSaveFailure.field("description"))
+  #expect(ruleSaveFailureOf(OrbitApiError(status: 503, type: "api_error", message: "down")) == RuleSaveFailure.other)
+}
+
+test("it points at the character the gateway stopped at, or past the end") {
+  #expect(splitAtPosition(":amount: >", 9) == PredicateSplit(before: ":amount: ", at: ">", after: ""))
+  #expect(splitAtPosition(":amount: >", 10) == PredicateSplit(before: ":amount: >", at: "", after: ""))
+  #expect(splitAtPosition("abc", 99).before == "abc")
+  #expect(splitAtPosition("abc", -1) == PredicateSplit(before: "", at: "a", after: "bc"))
+}
+
+test("live validation is empty, then checking until the answer is for the text in the field") {
+  let valid = RiskPredicateCheck(valid: true, facts: ["amount", "risk_level"], postAuthorizationOnly: true)
+  #expect(predicateStatus(typed: "  ", checked: "", answer: none, failed: false) == PredicateStatus.empty)
+  #expect(predicateStatus(typed: ":amount: > 2", checked: ":amount: > 1", answer: valid, failed: false) == PredicateStatus.checking)
+  #expect(predicateStatus(typed: ":amount: > 2", checked: ":amount: > 2", answer: none, failed: false) == PredicateStatus.checking)
+  #expect(predicateStatus(typed: "x", checked: "x", answer: valid, failed: false) == PredicateStatus.valid(facts: ["amount", "risk_level"], postAuthorizationOnly: true))
+  let invalid = RiskPredicateCheck(valid: false, message: "expected ':'", position: 7)
+  #expect(predicateStatus(typed: ":amount >", checked: ":amount >", answer: invalid, failed: false) == PredicateStatus.invalid(PredicateProblem(message: "expected ':'", position: 7)))
+  #expect(predicateStatus(typed: "x", checked: "x", answer: none, failed: true) == PredicateStatus.unchecked)
+  let long = repeated("x", 1001)
+  if case PredicateStatus.invalid(_) = predicateStatus(typed: long, checked: long, answer: valid, failed: false) {} else { #expect(false) }
+}
+
+test("a rule acts before authorization, with a saved card, or only after") {
+  #expect(factAvailability("amount") == "before")
+  #expect(factAvailability("payments_per_email_daily") == "before")
+  #expect(factAvailability("card_country") == "card")
+  #expect(factAvailability("risk_level") == "after")
+  #expect(ruleTiming(["amount", "currency"], false) == "before")
+  #expect(ruleTiming(["amount", "card_country"], false) == "card")
+  #expect(ruleTiming(["card_country", "risk_score"], false) == "after")
+  #expect(ruleTiming([], true) == "after")
+}
+
+test("a block after authorization warns that it becomes a review on automatic capture") {
+  #expect(timingNoteKeys("block", "before") == ["radar.timing.before", "radar.consequence.blockBefore"])
+  #expect(timingNoteKeys("block", "card") == ["radar.timing.card", "radar.consequence.blockAfter"])
+  #expect(timingNoteKeys("block", "after") == ["radar.timing.after", "radar.consequence.blockAfter"])
+  #expect(timingNoteKeys("review", "before")[1] == "radar.consequence.review")
+  #expect(timingNoteKeys("allow", "after")[1] == "radar.consequence.allow")
+}

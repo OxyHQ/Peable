@@ -18,6 +18,13 @@ public func dashboardPath(_ scope: DashboardScope, _ rest: String) -> String {
   "/v1/dashboard/applications/\(scope.applicationId)\(rest)"
 }
 
+/// A page of a list: `limit` and, after the first page, `starting_after` (the last row's id).
+func pageQuery(_ limit: Int, _ startingAfter: String?) -> [String: String] {
+  var query: [String: String] = ["limit": "\(limit)"]
+  if let after = startingAfter { query = query.setting("starting_after", after) }
+  return query
+}
+
 func scoped(_ scope: DashboardScope, _ query: [String: String] = [:]) -> [String: String] {
   query.setting("environment", scope.environment.rawValue)
 }

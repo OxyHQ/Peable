@@ -1,0 +1,107 @@
+// The review queue as pure data (`src/radar/reviews.ts`, ADR 0022 D5): what a review allows, its tone, the payment it holds, and what
+// each refusal of an action means.
+
+import OrbitApi
+import Payments
+
+/// Why a review was closed (`REVIEW_CLOSED_REASONS`).
+public let REVIEW_CLOSED_REASONS: [String] = ["approved", "refunded", "refunded_as_fraud", "canceled", "disputed"]
+
+/// Why a payment is refused (`REVIEW_REFUSAL_REASONS`); `none` in the form is "no reason given".
+public let REVIEW_REFUSAL_REASONS: [String] = ["fraudulent", "requested_by_customer"]
+
+/// Only an open review is approved or refused; a closed one is history.
+public func reviewActions(_ review: Review) -> [String] { review.open ? ["approve", "refuse"] : [] }
+
+public func reviewTone(open: Bool, closedReason: String?) -> Tone {
+  if open { return .warning }
+  switch closedReason ?? "" {
+  case "approved":
+    return .success
+  case "refunded_as_fraud":
+    return .danger
+  default:
+    return .neutral
+  }
+}
+
+/// Open, or why it closed.
+public func reviewStatusLabel(open: Bool, closedReason: String?) -> String {
+  if open { return String(localized: "review.status.open") }
+  guard let reason = closedReason else { return String(localized: "review.status.closed") }
+  return labelFor("review.closedReason", reason)
+}
+
+/// The payment's id, whether or not the read expanded it.
+public func reviewPaymentId(_ review: Review) -> String { referenceId(review.paymentIntent) ?? "" }
+
+/// The expanded payment, when the read expanded it.
+public func reviewPayment(_ review: Review) -> PaymentIntent? {
+  if review.paymentIntent.object == none { return none }
+  return try? PaymentIntent.decode(review.paymentIntent, "payment_intent")
+}
+
+/// The refusal's body: `none` is no reason.
+public func refuseBody(_ choice: String) -> JSONValue {
+  choice == "none" ? jsonObject([:]) : jsonObject(["reason": String.encode(choice)])
+}
+
+/// The catalog key of the sentence a failed approve or refuse shows, and whether the review should be read again (it moved); `none`
+/// when the gateway's own words are the best ones.
+public struct ReviewFailure: Equatable {
+  public let key: String
+  public let refresh: Bool
+}
+
+public func reviewFailure(_ error: Error) -> ReviewFailure? {
+  guard let refusal = orbitApiError(error) else { return none }
+  return reviewFailureOf(refusal)
+}
+
+public func reviewFailureOf(_ refusal: OrbitApiError) -> ReviewFailure? {
+  if refusal.code == "review_not_open" { return ReviewFailure(key: "review.error.notOpen", refresh: true) }
+  if refusal.code == "resource_conflict" { return ReviewFailure(key: "review.error.inProgress", refresh: true) }
+  if refusal.code == "payment_intent_unexpected_state" { return ReviewFailure(key: "review.error.paymentState", refresh: true) }
+  if refusal.status == 502 || refusal.status == 503 { return ReviewFailure(key: "review.error.provider", refresh: false) }
+  return none
+}
+
+/// How a decision reads at a glance.
+public func decisionTone(_ decision: String) -> Tone {
+  switch decision {
+  case "block":
+    return .danger
+  case "review":
+    return .warning
+  default:
+    return .success
+  }
+}
+
+/// A rule action's badge tone.
+public func ruleActionTone(_ action: String) -> Tone {
+  switch action {
+  case "allow":
+    return .success
+  case "block":
+    return .danger
+  case "review":
+    return .warning
+  default:
+    return .neutral
+  }
+}
+
+public func ruleActionLabel(_ action: String) -> String { labelFor("radar.action", action) }
+
+/// Whether the signed-in person may perform the money verbs (`useDashboardPermissions().can('money')`, `billing:manage`).
+///
+/// TODO(peable: the scope's `OxyApplication` does not decode `callerMembership.permissions` yet, so `src/scope/permissions.ts` is not
+/// ported): until it is, the controls are offered and the gateway's 403 is what refuses a person without `billing:manage`.
+public func canManageMoney() -> Bool { true }
+
+/// A 404 for the object itself (a first run is the page gate's): it does not exist in this mode.
+public func isNotFoundState(_ state: ErrorState) -> Bool {
+  if case .notFound(_, _) = state { return true }
+  return false
+}

@@ -1,0 +1,393 @@
+// Disputes (`app/(orbit)/disputes/index.tsx` and `[id].tsx`): the application's disputes in this mode, a page at a time, and one dispute
+// with its facts beside the response a merchant writes for it: text evidence, files, a draft saved, then submitted once (one-shot at
+// the card network) or the dispute accepted as lost. Evidence lives in this screen's state only: never logged, toasted or kept.
+
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+import Payments
+import RiskKit
+
+/// The page size of the disputes list (`DISPUTES_PAGE_SIZE`).
+public let DISPUTES_PAGE_SIZE = 25
+
+/// The deadline, and whether it was missed: the one thing a merchant must not overlook (`Deadline`).
+struct Deadline: View {
+  let dispute: Dispute
+  @Environment(\.locale) private var locale
+
+  var body: some View {
+    let details = dispute.evidenceDetails
+    if details.submissionCount >= 1 {
+      Text(String(localized: "disputes.responded")).font("body-2").foreground(.muted)
+    } else if let due = details.dueBy {
+      HStack(alignment: .center, spacing: .sm) {
+        Text(formatInstant(due, locale: locale.identifier)).font("body-2")
+        if details.pastDue {
+          Badge(String(localized: "disputes.pastDue")).style(.subtle).tint(.danger).size(.labelSmall)
+        }
+      }
+      .wrap()
+    } else {
+      Text("—").font("body-2")
+    }
+  }
+}
+
+/// The disputes as a table; a row opens the dispute (`DisputesTable`).
+struct DisputesTable: View {
+  let disputes: [Dispute]
+
+  var body: some View {
+    Table(
+      TableHeader(
+        TableColumn(String(localized: "disputes.column.amount")).share(2).minWidth("128").align(.end),
+        TableColumn(String(localized: "disputes.column.status")).share(2).minWidth("140"),
+        TableColumn(String(localized: "disputes.column.reason")).share(2).minWidth("160"),
+        TableColumn(String(localized: "disputes.column.due")).share(2).minWidth("192"),
+        TableColumn(String(localized: "disputes.column.id")).share(3).minWidth("200"),
+      ),
+      TableBody {
+        for dispute in disputes {
+          TableRow(
+            TableCell(formatAmount(dispute.amount, dispute.currency)).align(.end),
+            TableCell(DisputeStatusBadge(status: dispute.status)),
+            TableCell(disputeReasonLabel(dispute.reason)),
+            TableCell(Deadline(dispute: dispute)),
+            TableCell(Text(dispute.id).font("body-2").font("mono").foreground(.muted).lines(1)),
+          )
+          .onPress { push(href: "/disputes/\(dispute.id)") }
+          .label("\(String(localized: "dispute.title")) \(dispute.id)")
+          .id(dispute.id)
+        }
+      }
+      .emptyState(
+        EmptyState(String(localized: "disputes.empty.title")).style(.compact).description(String(localized: "disputes.empty.body")),
+      ),
+    )
+    .minWidth("768") // TODO(bloom: a table's minWidth is a space token; the original's 820 is the nearest one below)
+    .label(String(localized: "disputes.title"))
+  }
+}
+
+/// The disputes list (`DisputeList`).
+public struct DisputeList: View {
+  public let scope: DashboardScope
+  @State private var rows: [Dispute] = []
+  @State private var hasMore = false
+  @State private var loading = true
+  @State private var loadingMore = false
+  @State private var failure: ErrorState? = none
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      let page = try await OrbitSession.shared.dashboard().disputes(scope, limit: DISPUTES_PAGE_SIZE)
+      rows = page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func more() async {
+    guard let last = rows.last else { return }
+    loadingMore = true
+    do {
+      let page = try await OrbitSession.shared.dashboard().disputes(scope, limit: DISPUTES_PAGE_SIZE, startingAfter: last.id)
+      rows = rows + page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loadingMore = false
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: .lg) {
+      if loading {
+        PageSkeleton(kind: .table, label: String(localized: "disputes.title"))
+      } else if let state = failure, rows.isEmpty {
+        StateView(state: state, onRetry: { Task { await load() } })
+      } else {
+        DisputesTable(disputes: rows)
+        ListFooter(count: rows.count, hasMore: hasMore, loading: loadingMore, onMore: { Task { await more() } })
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)") { await load() }
+  }
+}
+
+/// The dispute's attributes, in the side panel (`DisputeFacts`).
+struct DisputeFacts: View {
+  let dispute: Dispute
+  @Environment(\.locale) private var locale
+
+  var body: some View {
+    let details = dispute.evidenceDetails
+    let lang = locale.identifier
+    let yes = String(localized: "dispute.yes")
+    let no = String(localized: "dispute.no")
+    PageSection(
+      title: String(localized: "dispute.details"),
+      content: VStack(alignment: .leading, spacing: .none) {
+        Field(label: String(localized: "dispute.field.id"), value: dispute.id, mono: true, stacked: true)
+        Field(label: String(localized: "dispute.field.amount"), value: formatAmount(dispute.amount, dispute.currency), stacked: true)
+        Field(label: String(localized: "dispute.field.reason"), value: disputeReasonLabel(dispute.reason), stacked: true)
+        if let intent = referenceId(dispute.paymentIntent) {
+          VStack(alignment: .leading, spacing: "2xs") {
+            Text(String(localized: "dispute.field.payment")).font("caption-1").weight(.medium).foreground(.muted)
+            PaymentLink(id: intent)
+          }
+          .padding(.vertical, .sm)
+          .border(.border, .hairline, .bottom)
+          .frame(width: .full)
+        }
+        if let charge = referenceId(dispute.charge) {
+          Field(label: String(localized: "dispute.field.charge"), value: charge, mono: true, stacked: true)
+        }
+        Field(label: String(localized: "dispute.field.refundable"), value: dispute.isChargeRefundable ? yes : no, stacked: true)
+        VStack(alignment: .leading, spacing: "2xs") {
+          Text(String(localized: "dispute.field.dueBy")).font("caption-1").weight(.medium).foreground(.muted)
+          HStack(alignment: .center, spacing: .sm) {
+            Text(formatInstant(details.dueBy, locale: lang)).font("body-2")
+            if details.pastDue {
+              Badge(String(localized: "disputes.pastDue")).style(.subtle).tint(.danger).size(.labelSmall)
+            }
+          }
+          .wrap()
+        }
+        .padding(.vertical, .sm)
+        .border(.border, .hairline, .bottom)
+        .frame(width: .full)
+        Field(label: String(localized: "dispute.field.hasEvidence"), value: details.hasEvidence ? yes : no, stacked: true)
+        Field(label: String(localized: "dispute.field.submitted"), value: formatInstant(details.submittedAt, locale: lang), stacked: true)
+        Field(label: String(localized: "payment.field.mode"), value: dispute.livemode ? String(localized: "scope.live") : String(localized: "scope.test"), stacked: true)
+        Field(label: String(localized: "dispute.field.created"), value: formatInstant(dispute.created, locale: lang), stacked: true)
+        for key in dispute.metadata.keys.sorted() {
+          Field(label: key, value: dispute.metadata[key] ?? "", mono: true, stacked: true).id("meta-\(key)")
+        }
+      },
+    )
+  }
+}
+
+/// One file field: what is attached, and a way to detach it (`FileFieldRow`).
+struct FileFieldRow: View {
+  let field: String
+  let value: String
+  let locked: Bool
+  let onClear: () -> Void
+
+  var body: some View {
+    HStack(alignment: .center, spacing: .md) {
+      Text(evidenceFieldLabel(field)).font("body-2").weight(.medium).foreground(.muted).frame(width: "224")
+      if value.isEmpty {
+        Text(String(localized: "dispute.evidence.noFile")).font("body-2").foreground(.muted).grow().frame(minWidth: "160")
+      } else {
+        Text(value).font("body-2").font("mono").selectable().grow().frame(minWidth: "160")
+      }
+      if !value.isEmpty && !locked {
+        Button(String(localized: "dispute.evidence.removeFile")).style(.plain).size(.sm).onPress { onClear() }
+      }
+    }
+    .wrap()
+    .padding(.vertical, .sm)
+    .border(.border, .hairline, .bottom)
+    .frame(width: .full)
+  }
+}
+
+/// The response: text evidence, files, a draft, the one submission and accepting the dispute (`EvidenceEditor`). Evidence and acceptance
+/// are money (`billing:manage`): without it the form is read-only.
+struct EvidenceEditor: View {
+  let scope: DashboardScope
+  let dispute: Dispute
+  let onSettled: (Dispute) -> Void
+  @State private var form: [String: String] = formFromDispute(dispute)
+  @State private var attachTo = "receipt"
+  @State private var saving = false
+  @State private var closing = false
+
+  func set(_ field: String, _ value: String) { form = form.setting(field, value) }
+
+  func binding(_ field: String) -> Binding<String> {
+    Binding(get: form[field] ?? "", set: { (next: String) in set(field, next) })
+  }
+
+  /// The gateway's own sentence and request id, never the evidence.
+  func fail(_ error: Error) { toast(describeError(error, fallback: String(localized: "error.generic")), type: "error") }
+
+  func save(submit: Bool) async {
+    saving = true
+    let changes = evidenceChanges(dispute, form)
+    var members: [String: JSONValue] = ["submit": Bool.encode(submit)]
+    if !changes.isEmpty { members["evidence"] = evidenceJSON(changes) }
+    do {
+      let answer = try await OrbitSession.shared.dashboard().updateDispute(scope, dispute.id, body: jsonObject(members))
+      onSettled(answer)
+      toast(submit ? String(localized: "dispute.submitted") : String(localized: "dispute.saved"), type: "success")
+    } catch {
+      fail(error)
+    }
+    saving = false
+  }
+
+  func submit() async {
+    if !formHasEvidence(form) {
+      toast(String(localized: "dispute.emptyResponse"), type: "error")
+      return
+    }
+    let confirmed = await confirm(
+      title: String(localized: "dispute.confirmSubmit.title"),
+      message: String(localized: "dispute.confirmSubmit.body"),
+      confirmLabel: String(localized: "dispute.confirmSubmit.action"),
+      cancelLabel: String(localized: "action.cancel"),
+    )
+    if confirmed { await save(submit: true) }
+  }
+
+  func accept() async {
+    let confirmed = await confirm(
+      title: String(localized: "dispute.confirmAccept.title"),
+      message: String(localized: "dispute.confirmAccept.body"),
+      confirmLabel: String(localized: "dispute.confirmAccept.action"),
+      cancelLabel: String(localized: "action.cancel"),
+      destructive: true,
+    )
+    if !confirmed { return }
+    closing = true
+    do {
+      let answer = try await OrbitSession.shared.dashboard().closeDispute(scope, dispute.id)
+      onSettled(answer)
+      toast(String(localized: "dispute.accepted"), type: "success")
+    } catch {
+      fail(error)
+    }
+    closing = false
+  }
+
+  var body: some View {
+    let now = nowSeconds()
+    let permitted = canManageMoney()
+    let locked = !permitted || evidenceLocked(dispute, now)
+    let busy = saving || closing
+    let changed = !evidenceChanges(dispute, form).isEmpty
+    let canAccept = dispute.status == "needs_response" && !locked
+    VStack(alignment: .leading, spacing: "2xl") {
+      if let why = lockedReason(dispute, now) {
+        Admonition { Text(why) }.style(.info).frame(width: .full)
+      } else {
+        Admonition { Text(String(localized: "dispute.evidence.oneShot")) }.style(.warning).frame(width: .full)
+      }
+      PageSection(
+        title: String(localized: "dispute.evidence.text"),
+        description: String(localized: "dispute.evidence.textNote"),
+        content: VStack(alignment: .leading, spacing: .lg) {
+          for field in ORBIT_DISPUTE_TEXT_FIELDS {
+            FormField(
+              label: evidenceFieldLabel(field),
+              value: binding(field),
+              disabled: locked || busy,
+              multiline: isLongTextField(field),
+              capitalize: .sentences,
+            )
+            .id(field)
+          }
+        },
+      )
+      PageSection(
+        title: String(localized: "dispute.evidence.files"),
+        description: String(localized: "dispute.evidence.filesNote"),
+        content: VStack(alignment: .leading, spacing: .none) {
+          for field in ORBIT_DISPUTE_FILE_FIELDS {
+            FileFieldRow(field: field, value: form[field] ?? "", locked: locked || busy, onClear: { set(field, "") }).id(field)
+          }
+          if !locked {
+            VStack(alignment: .leading, spacing: .md) {
+              Choice(
+                label: String(localized: "dispute.evidence.attachTo"),
+                value: attachTo,
+                options: ORBIT_DISPUTE_FILE_FIELDS.map { ChoiceOption(value: $0, label: evidenceFieldLabel($0)) },
+                disabled: busy,
+                small: true,
+onChange: { next in attachTo = next },
+)
+              .frame(width: .full, maxWidth: "288")
+              FileUploadField(
+                scope: scope,
+                purpose: "dispute_evidence",
+                label: String(localized: "dispute.evidence.upload", args: ["field": evidenceFieldLabel(attachTo)]),
+                disabled: busy,
+                onUploaded: { file in
+                  set(attachTo, file.id)
+                  toast(String(localized: "dispute.evidence.attached", args: ["field": evidenceFieldLabel(attachTo)]), type: "success")
+                },
+              )
+            }
+            .padding(.top, .sm)
+          }
+        },
+      )
+      if !locked {
+        HStack(alignment: .center, spacing: .sm) {
+          if canAccept {
+            Button(String(localized: "dispute.accept")).style(.outline).tint(.danger).disabled(busy).onPress { Task { await accept() } }
+          }
+          Button(String(localized: "dispute.saveDraft")).style(.outline).disabled(busy || !changed).onPress { Task { await save(submit: false) } }
+          Button(String(localized: "dispute.submit")).style(.solid).disabled(busy).onPress { Task { await submit() } }
+        }
+        .wrap()
+        .justify(.end)
+        .frame(width: .full)
+      }
+    }
+    // A fresh read (after a save or a refetch) is what the form edits next.
+    .onChange(of: dispute) { _, fresh in form = formFromDispute(fresh) }
+  }
+}
+
+/// One dispute (`DisputeDetail` and its loader): the header, the response beside the facts.
+public struct DisputeDetail: View {
+  public let scope: DashboardScope
+  public let id: String
+  @State private var dispute: Dispute? = none
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      dispute = try await OrbitSession.shared.dashboard().dispute(scope, id)
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      if loading {
+        PageSkeleton(kind: .detail, label: String(localized: "dispute.title"))
+      } else if let state = failure {
+        // A 404 for this object (a first run is the page gate's): it does not exist in this mode.
+        if isNotFoundState(state) {
+          NotFoundState(title: String(localized: "dispute.notFound"))
+        } else {
+          StateView(state: state, onRetry: { Task { await load() } })
+        }
+      } else if let current = dispute {
+        DetailHeader(headline: formatAmount(current.amount, current.currency), status: DisputeStatusBadge(status: current.status), id: current.id)
+        DetailLayout(
+          main: EvidenceEditor(scope: scope, dispute: current, onSettled: { answer in dispute = answer }),
+          aside: DisputeFacts(dispute: current),
+        )
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(id)") { await load() }
+  }
+}

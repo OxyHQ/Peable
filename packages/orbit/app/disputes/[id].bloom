@@ -1,0 +1,11 @@
+import OrbitPage
+import Risk
+
+/// One dispute (`/disputes/<dp_…>`).
+struct DisputeScreen: View {
+  let id: String
+
+  var body: some View {
+    OrbitScreen(title: String(localized: "dispute.title"), content: { scope in DisputeDetail(scope: scope, id: id) })
+  }
+}

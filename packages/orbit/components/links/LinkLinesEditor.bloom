@@ -177,7 +177,7 @@ struct LineRow: View {
           keyboard: .number,
         )
         .frame(width: "128")
-        ToggleRow(
+        ToggleField(
           label: String(localized: "links.adjustable"),
           value: Binding(get: line.adjustable, set: { value in
             var next = line

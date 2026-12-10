@@ -1,0 +1,271 @@
+// The risk rule editor as pure data (`src/radar/ruleForm.ts`, ADR 0022): the form a screen edits, the exact request bodies, what the
+// gateway's refusals mean for each field, and WHEN a rule can act (before authorization, or only after it). The value sets restate
+// `@peable.to/contracts/vocabulary`'s `radar.ts`, which the gateway judges with.
+
+import OrbitApi
+
+/// What a rule does (`RADAR_RULE_ACTIONS`).
+public let RADAR_RULE_ACTIONS: [String] = ["allow", "block", "review"]
+
+/// The bounds a rule is checked against (`RADAR_LIMITS`).
+public let RADAR_PREDICATE_MAX = 1000
+public let RADAR_DESCRIPTION_MAX = 500
+/// Rules per merchant (one mode), enabled or not.
+public let RADAR_RULES_PER_MERCHANT_MAX = 50
+/// Payments a preview judges, newest first.
+public let RADAR_PREVIEW_PAYMENTS_MAX = 100
+
+/// One fact a predicate may name: its type, and whether it is known before authorization and without a card (`RADAR_FACTS`).
+public struct RadarFactInfo: Equatable {
+  public let name: String
+  public let type: String
+  public let preAuthorization: Bool
+  public let withoutCard: Bool
+}
+
+func fact(_ name: String, _ type: String, _ pre: Bool, _ withoutCard: Bool) -> RadarFactInfo {
+  RadarFactInfo(name: name, type: type, preAuthorization: pre, withoutCard: withoutCard)
+}
+
+public let RADAR_FACTS: [RadarFactInfo] = [
+  fact("amount", "integer", true, true),
+  fact("currency", "string", true, true),
+  fact("card_country", "string", true, false),
+  fact("card_brand", "string", true, false),
+  fact("card_funding", "string", true, false),
+  fact("customer", "string", true, true),
+  fact("email", "string", true, true),
+  fact("payments_per_customer_hourly", "integer", true, true),
+  fact("payments_per_customer_daily", "integer", true, true),
+  fact("payments_per_customer_weekly", "integer", true, true),
+  fact("amount_per_customer_hourly", "integer", true, true),
+  fact("amount_per_customer_daily", "integer", true, true),
+  fact("amount_per_customer_weekly", "integer", true, true),
+  fact("payments_per_email_hourly", "integer", true, true),
+  fact("payments_per_email_daily", "integer", true, true),
+  fact("payments_per_email_weekly", "integer", true, true),
+  fact("amount_per_email_hourly", "integer", true, true),
+  fact("amount_per_email_daily", "integer", true, true),
+  fact("amount_per_email_weekly", "integer", true, true),
+  fact("risk_level", "string", false, false),
+  fact("risk_score", "integer", false, false),
+]
+
+public let RADAR_FACT_NAMES: [String] = RADAR_FACTS.map { $0.name }
+
+func factInfo(_ name: String) -> RadarFactInfo? { RADAR_FACTS.first(where: { $0.name == name }) }
+
+public func isRadarFact(_ name: String) -> Bool { factInfo(name) != none }
+
+/// The form a screen edits.
+public struct RuleForm: Equatable {
+  public var action: String = "block"
+  public var predicate: String = ""
+  public var description: String = ""
+  public var enabled: Bool = true
+}
+
+public func ruleFormOf(_ rule: RadarRule) -> RuleForm {
+  RuleForm(action: rule.action, predicate: rule.predicate, description: rule.description ?? "", enabled: rule.enabled)
+}
+
+/// A create's or an update's body: only the fields it sends.
+public struct RuleBody: Equatable {
+  public var action: String? = none
+  public var predicate: String? = none
+  public var description: String? = none
+  public var enabled: Bool? = none
+
+  public var isEmpty: Bool { self.action == none && self.predicate == none && self.description == none && self.enabled == none }
+
+  public func json() -> JSONValue {
+    var members: [String: JSONValue] = [:]
+    if let value = self.action { members["action"] = String.encode(value) }
+    if let value = self.predicate { members["predicate"] = String.encode(value) }
+    if let value = self.description { members["description"] = String.encode(value) }
+    if let value = self.enabled { members["enabled"] = Bool.encode(value) }
+    return jsonObject(members)
+  }
+}
+
+/// A body, or each field's error code (`required`, `too_long`, `server`).
+public enum RuleBuild: Equatable {
+  case ok(RuleBody)
+  case invalid([String: String])
+}
+
+func check(_ form: RuleForm) -> [String: String] {
+  var errors: [String: String] = [:]
+  let predicate = form.predicate.trimmed()
+  if predicate.isEmpty {
+    errors["predicate"] = "required"
+  } else if predicate.count > RADAR_PREDICATE_MAX {
+    errors["predicate"] = "too_long"
+  }
+  if form.description.trimmed().count > RADAR_DESCRIPTION_MAX { errors["description"] = "too_long" }
+  return errors
+}
+
+public func buildCreateRuleBody(_ form: RuleForm) -> RuleBuild {
+  let errors = check(form)
+  if !errors.isEmpty { return .invalid(errors) }
+  let description = form.description.trimmed()
+  var made = RuleBody(action: form.action, predicate: form.predicate.trimmed(), enabled: form.enabled)
+  if !description.isEmpty { made.description = description }
+  return .ok(made)
+}
+
+/// Only what changed: a new `action` or `predicate` is a new version, so an unchanged one is never sent. An emptied description is
+/// `""`, which clears it.
+public func buildUpdateRuleBody(_ rule: RadarRule, _ form: RuleForm) -> RuleBuild {
+  let errors = check(form)
+  if !errors.isEmpty { return .invalid(errors) }
+  var changed = RuleBody()
+  let predicate = form.predicate.trimmed()
+  let description = form.description.trimmed()
+  if form.action != rule.action { changed.action = form.action }
+  if predicate != rule.predicate { changed.predicate = predicate }
+  if description != (rule.description ?? "") { changed.description = description }
+  if form.enabled != rule.enabled { changed.enabled = form.enabled }
+  return .ok(changed)
+}
+
+/// Whether the form says exactly what the rule already says: nothing to save.
+public func ruleUnchanged(_ rule: RadarRule, _ form: RuleForm) -> Bool {
+  if case let .ok(body) = buildUpdateRuleBody(rule, form) { return body.isEmpty }
+  return false
+}
+
+/// Whether saving would change the version (the action or the predicate moves).
+public func changesVersion(_ rule: RadarRule, _ form: RuleForm) -> Bool {
+  form.action != rule.action || form.predicate.trimmed() != rule.predicate
+}
+
+// The gateway's refusals.
+
+/// Where a predicate stopped parsing: the gateway's reason and its 0-based position.
+public struct PredicateProblem: Equatable {
+  public let message: String
+  public var position: Int? = none
+}
+
+/// `predicate: <reason> (at position N)` → the reason and N.
+public func parsePredicateRefusal(_ message: String) -> PredicateProblem {
+  var text = message.trimmed()
+  if text.hasPrefix("predicate:") { text = text.droppingPrefix("predicate:").trimmed() }
+  var position: Int? = none
+  let marker = "(at position "
+  let parts = text.components(separatedBy: marker)
+  if text.hasSuffix(")") && parts.count >= 2 {
+    let tail = parts[parts.count - 1]
+    let digits = String(tail.dropLast())
+    if let number = Int(digits), !digits.isEmpty, !digits.hasPrefix("-"), !digits.hasPrefix("+") {
+      position = number
+      text = parts[0..<(parts.count - 1)].joined(separator: marker).trimmed()
+    }
+  }
+  let reason = text.isEmpty ? message : text
+  guard let at = position else { return PredicateProblem(message: reason) }
+  return PredicateProblem(message: reason, position: at)
+}
+
+/// What a failed save means for the form: a predicate the gateway could not parse marks the predicate with the gateway's words and
+/// position; the 51st rule is the limit; anything else is not a field's (the caller toasts it).
+public enum RuleSaveFailure: Equatable {
+  case predicate(PredicateProblem)
+  case field(String)
+  case limit
+  case other
+}
+
+public func ruleSaveFailure(_ error: Error) -> RuleSaveFailure {
+  guard let refusal = orbitApiError(error) else { return .other }
+  return ruleSaveFailureOf(refusal)
+}
+
+public func ruleSaveFailureOf(_ refusal: OrbitApiError) -> RuleSaveFailure {
+  if refusal.code == "rule_limit_reached" { return .limit }
+  if refusal.status == 400 && refusal.param == "predicate" { return .predicate(parsePredicateRefusal(refusal.message)) }
+  if refusal.status == 400 && refusal.param == "description" { return .field("description") }
+  return .other
+}
+
+/// The predicate split around the position the gateway named, to point at it.
+public struct PredicateSplit: Equatable {
+  public let before: String
+  public let at: String
+  public let after: String
+}
+
+public func splitAtPosition(_ predicate: String, _ position: Int) -> PredicateSplit {
+  let at = max(0, min(position, predicate.count))
+  let end = min(at + 1, predicate.count)
+  return PredicateSplit(before: predicate[0..<at], at: predicate[at..<end], after: predicate[end..<predicate.count])
+}
+
+// Live validation.
+
+/// What the editor says under the predicate while it is typed.
+public enum PredicateStatus: Equatable {
+  case empty
+  case checking
+  case valid(facts: [String], postAuthorizationOnly: Bool)
+  case invalid(PredicateProblem)
+  case unchecked
+}
+
+/// The status from the typed text, the debounced text that was sent, and the gateway's answer for it. An answer for older text is never
+/// shown as the answer for what is in the field now.
+public func predicateStatus(typed raw: String, checked: String, answer: RiskPredicateCheck?, failed: Bool) -> PredicateStatus {
+  let typed = raw.trimmed()
+  if typed.isEmpty { return .empty }
+  if typed.count > RADAR_PREDICATE_MAX {
+    return .invalid(PredicateProblem(message: "longer than \(RADAR_PREDICATE_MAX) characters"))
+  }
+  if checked.trimmed() != typed { return .checking }
+  if failed { return .unchecked }
+  guard let answer = answer else { return .checking }
+  if !answer.valid {
+    guard let at = answer.position else { return .invalid(PredicateProblem(message: answer.message)) }
+    return .invalid(PredicateProblem(message: answer.message, position: at))
+  }
+  return .valid(facts: answer.facts.filter { isRadarFact($0) }, postAuthorizationOnly: answer.postAuthorizationOnly)
+}
+
+// When a rule can act.
+
+/// When a fact is known (ADR 0022 D2): `before` authorization, only with a saved `card`, or only `after` authorization.
+public func factAvailability(_ name: String) -> String {
+  guard let info = factInfo(name) else { return "after" }
+  if !info.preAuthorization { return "after" }
+  if !info.withoutCard { return "card" }
+  return "before"
+}
+
+public func factType(_ name: String) -> String { factInfo(name)?.type ?? "string" }
+
+/// When a rule over these facts can act: `before`, `card` or `after` (`post_authorization_only` is the gateway's word for the last).
+public func ruleTiming(_ facts: [String], _ postAuthorizationOnly: Bool) -> String {
+  if postAuthorizationOnly || facts.contains(where: { factAvailability($0) == "after" }) { return "after" }
+  if facts.contains(where: { factAvailability($0) == "card" }) { return "card" }
+  return "before"
+}
+
+/// The notes the editor shows for an action at a timing (the catalog keys, in order). The one a merchant must not miss: a `block` that
+/// can only act after authorization cannot stop an automatically captured payment; it opens a review instead.
+public func timingNoteKeys(_ action: String, _ timing: String) -> [String] {
+  var keys = ["radar.timing.\(timing)"]
+  if action == "block" {
+    keys.append(timing == "before" ? "radar.consequence.blockBefore" : "radar.consequence.blockAfter")
+  } else if action == "review" {
+    keys.append("radar.consequence.review")
+  } else {
+    keys.append("radar.consequence.allow")
+  }
+  return keys
+}
+
+/// An evaluation's (or a preview match's) facts in a stable order, `none` (unknown) kept as such.
+public func sortedFacts(_ facts: [String: JSONValue]) -> [(String, String?)] {
+  facts.keys.sorted().map { name in (name, facts[name]?.string) }
+}

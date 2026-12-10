@@ -1,0 +1,155 @@
+// A dispute's vocabulary and its evidence form as pure data (`src/disputes/evidence.ts`): the fields a response can carry, how each
+// is worded, what changed since the gateway's own copy, and when the response can no longer be edited.
+
+import OrbitApi
+import Payments
+
+/// The dispute's text evidence fields, as the gateway names them (`DISPUTE_TEXT_EVIDENCE_FIELDS`).
+public let ORBIT_DISPUTE_TEXT_FIELDS: [String] = [
+  "product_description",
+  "customer_name",
+  "customer_email_address",
+  "customer_purchase_ip",
+  "billing_address",
+  "shipping_address",
+  "shipping_carrier",
+  "shipping_date",
+  "shipping_tracking_number",
+  "service_date",
+  "access_activity_log",
+  "cancellation_policy_disclosure",
+  "cancellation_rebuttal",
+  "duplicate_charge_explanation",
+  "refund_policy_disclosure",
+  "refund_refusal_explanation",
+  "uncategorized_text",
+]
+
+/// The dispute's file evidence fields (`DISPUTE_FILE_EVIDENCE_FIELDS`): each holds a `file_…`.
+public let ORBIT_DISPUTE_FILE_FIELDS: [String] = [
+  "receipt",
+  "customer_communication",
+  "customer_signature",
+  "shipping_documentation",
+  "service_documentation",
+  "refund_policy",
+  "cancellation_policy",
+  "duplicate_charge_documentation",
+  "uncategorized_file",
+]
+
+/// Which text fields deserve a multi-line input.
+let LONG_TEXT_FIELDS: [String] = [
+  "product_description",
+  "billing_address",
+  "shipping_address",
+  "access_activity_log",
+  "cancellation_policy_disclosure",
+  "cancellation_rebuttal",
+  "duplicate_charge_explanation",
+  "refund_policy_disclosure",
+  "refund_refusal_explanation",
+  "uncategorized_text",
+]
+
+public func isLongTextField(_ field: String) -> Bool { LONG_TEXT_FIELDS.contains(field) }
+
+public func evidenceFieldLabel(_ field: String) -> String { labelFor("evidence.field", field) }
+
+public let ORBIT_DISPUTE_STATUSES: [String] = ["needs_response", "under_review", "won", "lost"]
+
+public func disputeStatusLabel(_ status: String) -> String { labelFor("dispute.status", status) }
+
+public func disputeStatusTone(_ status: String) -> Tone {
+  switch status {
+  case "needs_response":
+    return .warning
+  case "under_review":
+    return .info
+  case "won":
+    return .success
+  case "lost":
+    return .danger
+  default:
+    return .neutral
+  }
+}
+
+/// Every reason Orbit can word (`dispute.reason.*`), as `DISPUTE_REASONS`.
+public let ORBIT_DISPUTE_REASONS: [String] = [
+  "bank_cannot_process",
+  "check_returned",
+  "credit_not_processed",
+  "customer_initiated",
+  "debit_not_authorized",
+  "duplicate",
+  "fraudulent",
+  "general",
+  "incorrect_account_details",
+  "insufficient_funds",
+  "noncompliant",
+  "product_not_received",
+  "product_unacceptable",
+  "subscription_canceled",
+  "unrecognized",
+]
+
+public func disputeReasonLabel(_ reason: String) -> String { labelFor("dispute.reason", reason) }
+
+/// Every evidence field, text first.
+public let ALL_EVIDENCE_FIELDS: [String] = ORBIT_DISPUTE_TEXT_FIELDS + ORBIT_DISPUTE_FILE_FIELDS
+
+/// The gateway's copy of one field, `""` when unset.
+public func evidenceValue(_ dispute: Dispute, _ field: String) -> String {
+  dispute.evidence?[field]?.string ?? ""
+}
+
+/// The evidence as the form edits it: every field a string, `""` when unset.
+public func formFromDispute(_ dispute: Dispute) -> [String: String] {
+  var form: [String: String] = [:]
+  for field in ALL_EVIDENCE_FIELDS { form = form.setting(field, evidenceValue(dispute, field)) }
+  return form
+}
+
+/// Only what changed since the gateway's own copy: a field the merchant edited, and `""` for one they cleared (which UNSETS it). Text
+/// is trimmed so trailing whitespace is never a change.
+public func evidenceChanges(_ dispute: Dispute, _ form: [String: String]) -> [String: String] {
+  var changes: [String: String] = [:]
+  for field in ALL_EVIDENCE_FIELDS {
+    let after = (form[field] ?? "").trimmed()
+    if after != evidenceValue(dispute, field) { changes = changes.setting(field, after) }
+  }
+  return changes
+}
+
+/// The changes as the request's `evidence` object.
+public func evidenceJSON(_ changes: [String: String]) -> JSONValue {
+  var members: [String: JSONValue] = [:]
+  for (field, value) in changes { members[field] = String.encode(value) }
+  return jsonObject(members)
+}
+
+/// Whether the response would carry anything at all: an empty submission is refused.
+public func formHasEvidence(_ form: [String: String]) -> Bool {
+  ALL_EVIDENCE_FIELDS.contains(where: { field in !(form[field] ?? "").trimmed().isEmpty })
+}
+
+/// Whether the response can still be edited. A response is one-shot at the card network: once submitted, once the dispute left
+/// `needs_response`, or once the deadline passed, the form is read-only.
+public func evidenceLocked(_ dispute: Dispute, _ now: Int) -> Bool {
+  let details = dispute.evidenceDetails
+  if details.submissionCount >= 1 { return true }
+  if dispute.status != "needs_response" { return true }
+  if details.pastDue { return true }
+  if let due = details.dueBy { return due <= now }
+  return false
+}
+
+/// Why the form is read-only, in the merchant's words.
+public func lockedReason(_ dispute: Dispute, _ now: Int) -> String? {
+  if !evidenceLocked(dispute, now) { return none }
+  if dispute.evidenceDetails.submissionCount >= 1 { return String(localized: "dispute.locked.submitted") }
+  if dispute.status == "won" || dispute.status == "lost" { return String(localized: "dispute.locked.closed") }
+  if dispute.status == "under_review" { return String(localized: "dispute.locked.review") }
+  return String(localized: "dispute.locked.pastDue")
+}

@@ -1,0 +1,207 @@
+// The pieces the risk screens share (`src/radar/RadarParts.tsx` and the dispute badge of `src/ui/StatusBadge.tsx`): badges for a
+// dispute, a rule's action and a review, a predicate as written, links to a payment and a rule, the facts a predicate may name, and a
+// card payment's risk (every evaluation in which a rule matched it).
+
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+import Payments
+import RiskKit
+
+/// A dispute's status (`DisputeStatusBadge`).
+public struct DisputeStatusBadge: View {
+  public let status: String
+
+  public var body: some View {
+    ToneBadge(tone: disputeStatusTone(status), label: disputeStatusLabel(status))
+  }
+}
+
+/// What a rule does, in its tone (`RuleActionBadge`).
+public struct RuleActionBadge: View {
+  public let action: String
+
+  public var body: some View {
+    ToneBadge(tone: ruleActionTone(action), label: ruleActionLabel(action))
+  }
+}
+
+/// Open, or why it closed (`ReviewStatusBadge`).
+public struct ReviewStatusBadge: View {
+  public let open: Bool
+  public let closedReason: String?
+
+  public var body: some View {
+    ToneBadge(tone: reviewTone(open: open, closedReason: closedReason), label: reviewStatusLabel(open: open, closedReason: closedReason))
+  }
+}
+
+/// A predicate as written: monospace, selectable, never reflowed into prose (`Predicate`).
+public struct Predicate: View {
+  public let text: String
+  public var lines: Int? = none
+
+  public var body: some View {
+    let base = Text(text).font("mono").selectable()
+    if let count = lines { base.lines(count) } else { base }
+  }
+}
+
+/// A link to Orbit's own page (`LinkButton size="sm"` with `router.push`).
+public struct OrbitLink: View {
+  public let text: String
+  public let href: String
+  public var label: String? = none
+
+  public var body: some View {
+    Button(text).style(.plain).size(.sm).link(href).label(label ?? text).onPress { push(href: href) }
+  }
+}
+
+/// A link to the payment's detail page (`PaymentLink`).
+public struct PaymentLink: View {
+  public let id: String
+
+  public var body: some View {
+    OrbitLink(text: id, href: "/payments/\(id)", label: "\(String(localized: "payment.title")) \(id)")
+  }
+}
+
+/// A link to a rule's own page; it may have been deleted since, and its page says so (`RuleLink`).
+public struct RuleLink: View {
+  public let id: String
+  public let version: Int
+
+  public var body: some View {
+    OrbitLink(
+      text: String(localized: "radar.ruleVersion", args: ["id": id, "version": "\(version)"]),
+      href: "/radar/\(id)",
+      label: "\(String(localized: "radar.rule.title")) \(id)",
+    )
+  }
+}
+
+/// Every fact a predicate may name, its type and when it is known. Pressing a name writes `:name:` into the predicate when the editor
+/// offers it (`FactReference`).
+public struct FactReference: View {
+  public var onInsert: ((String) -> Void)? = none
+
+  public var body: some View {
+    PageSection(
+      title: String(localized: "radar.facts.title"),
+      description: String(localized: "radar.facts.body"),
+      content: VStack(alignment: .leading, spacing: .none) {
+        for name in RADAR_FACT_NAMES {
+          HStack(alignment: .center, spacing: .md) {
+            if let insert = onInsert {
+              Button(":\(name):").style(.plain).size(.sm).label(String(localized: "radar.facts.insert", args: ["fact": name])).onPress { insert(name) }
+            } else {
+              Text(":\(name):").font("mono").selectable()
+            }
+            Text(String(localized: "radar.factType.\(factType(name))")).font("caption-1").foreground(.muted)
+            Text(String(localized: "radar.availability.\(factAvailability(name))")).font("caption-1").foreground(.muted)
+          }
+          .wrap()
+          .padding(.vertical, "6")
+          .border(.border, .hairline, .bottom)
+          .id(name)
+        }
+        Text(String(localized: "radar.facts.syntax")).font("caption-1").foreground(.muted).padding(.top, .sm)
+      },
+    )
+  }
+}
+
+/// The facts as the gateway recorded them; an unknown one is said so, never empty or zero (`FactValues`).
+public struct FactValues: View {
+  public let facts: [(String, String?)]
+
+  public var body: some View {
+    if !facts.isEmpty {
+      VStack(alignment: .leading, spacing: "2xs") {
+        for entry in facts {
+          if let value = entry.1 {
+            Text(String(localized: "radar.fact.value", args: ["name": entry.0, "value": value])).font("caption-1").font("mono").foreground(.muted).selectable().id(entry.0)
+          } else {
+            Text(String(localized: "radar.fact.unknown", args: ["name": entry.0])).font("caption-1").font("mono").foreground(.muted).selectable().id(entry.0)
+          }
+        }
+      }
+    }
+  }
+}
+
+/// One evaluation: the decision, its phase and time, the rule as it was and the facts it read (`EvaluationRow`).
+struct EvaluationRow: View {
+  let evaluation: RadarEvaluation
+  @Environment(\.locale) private var locale
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: "6") {
+      HStack(alignment: .center, spacing: .sm) {
+        ToneBadge(tone: decisionTone(evaluation.decision), label: labelFor("radar.decision", evaluation.decision))
+        Text(labelFor("radar.phase", evaluation.phase)).font("caption-1").weight(.medium).foreground(.muted)
+        Text(formatInstant(evaluation.created, locale: locale.identifier)).font("caption-1").foreground(.muted)
+      }
+      .wrap()
+      Predicate(text: evaluation.rule.predicate)
+      RuleLink(id: evaluation.rule.id, version: evaluation.rule.version)
+      FactValues(facts: sortedFacts(evaluation.facts))
+    }
+    .padding(.vertical, .md)
+    .border(.border, .hairline, .bottom)
+    .frame(width: .full)
+  }
+}
+
+/// A card payment's risk: the review a rule opened, and every evaluation in which a rule matched (the rule as it was, the decision, the
+/// phase and the facts it read). What makes a decline explainable (`PaymentRisk`).
+public struct PaymentRisk: View {
+  public let scope: DashboardScope
+  public let payment: PaymentIntent
+  @State private var evaluations: [RadarEvaluation] = []
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      evaluations = try await OrbitSession.shared.dashboard().radarEvaluations(scope, paymentIntent: payment.id).data
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  public var body: some View {
+    let reviewId = referenceId(payment.review)
+    PageSection(
+      title: String(localized: "radar.payment.title"),
+      description: String(localized: "radar.payment.body"),
+      content: VStack(alignment: .leading, spacing: .none) {
+        if let review = reviewId {
+          HStack(alignment: .center, spacing: .sm) {
+            Text(String(localized: "radar.payment.review")).font("body-2").weight(.medium)
+            OrbitLink(text: review, href: "/reviews/\(review)", label: "\(String(localized: "review.title")) \(review)")
+          }
+          .wrap()
+          .padding(.bottom, .sm)
+        }
+        if loading {
+          PageSkeleton(kind: .table, rows: 2, label: String(localized: "radar.payment.title"))
+        } else if let state = failure {
+          StateView(state: state, onRetry: { Task { await load() } })
+        } else if evaluations.isEmpty {
+          Text(String(localized: "radar.payment.none")).font("body-2").foreground(.muted)
+        } else {
+          for evaluation in evaluations {
+            EvaluationRow(evaluation: evaluation).id(evaluation.id)
+          }
+        }
+      },
+    )
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(payment.id)") { await load() }
+  }
+}

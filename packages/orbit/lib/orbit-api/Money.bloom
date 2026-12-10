@@ -115,12 +115,6 @@ public struct MoneyAccount: Codable, Equatable {
 public let MONEY_PAGE_SIZE = 25
 public let MONEY_WIDE_PAGE = 100
 
-func pageQuery(_ limit: Int, _ startingAfter: String?) -> [String: String] {
-  var query: [String: String] = ["limit": "\(limit)"]
-  if let after = startingAfter { query = query.setting("starting_after", after) }
-  return query
-}
-
 extension DashboardApi {
   /// The merchant's provider account; `none` for `account_missing` (no account is shown as such, never as zeros).
   public func payoutAccount(_ scope: DashboardScope) async throws -> MoneyAccount? {
