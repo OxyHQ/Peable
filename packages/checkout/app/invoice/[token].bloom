@@ -27,9 +27,9 @@ struct InvoiceScreen: View {
     Task {
       do {
         let payment = try await checkoutClient().payPublicInvoice(token, method: method)
-        // TODO(bloom: the page's fragment): the payment page reads its secret from `#client_secret=`; a development build
-        // passes it in the query instead (`fragmentValue`).
-        push(href: "/i/\(percentEncoded(payment.payment_intent))?client_secret=\(percentEncoded(payment.client_secret))")
+        // The payment page reads its secret from its fragment (`#client_secret=`); this page hands it over.
+        handOff("/i/\(payment.payment_intent)", "client_secret", payment.client_secret)
+        push(href: "/i/\(percentEncoded(payment.payment_intent))")
       } catch {
         paying = false
         payError = failureText(error, fallback: t("invoicePayFailed", pageLocale()), locale: pageLocale())

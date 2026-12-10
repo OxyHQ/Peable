@@ -13,12 +13,10 @@ struct SessionScreen: View {
   let sessionId: String
   /// `?locale=`: the hosted page's language override.
   let locale: String?
-  /// A development build's stand-in for the fragment's `cs` (`fragmentValue`); a release reads none from the query.
-  let cs: String?
   @State private var session: CheckoutSessionPublic? = none
   @State private var failure: LoadFailure? = none
 
-  func secret() -> String? { fragmentValue("cs", devQuery: cs) }
+  func secret() -> String? { fragmentValue("cs", path: "/c/\(sessionId)") }
 
   func pageLocale() -> String {
     resolveLocale(override: locale, merchant: session?.locale, browser: browserLanguages())

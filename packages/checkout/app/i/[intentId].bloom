@@ -12,12 +12,10 @@ struct IntentScreen: View {
   let intentId: String
   /// `?locale=`: the page's language override.
   let locale: String?
-  /// A development build's stand-in for the fragment's `client_secret` (`fragmentValue`).
-  let client_secret: String?
   @State private var intent: PaymentIntent? = none
   @State private var failure: LoadFailure? = none
 
-  func secret() -> String? { fragmentValue("client_secret", devQuery: client_secret) }
+  func secret() -> String? { fragmentValue("client_secret", path: "/i/\(intentId)") }
   func pageLocale() -> String { resolveLocale(override: locale, merchant: none, browser: browserLanguages()) }
 
   var body: some View {

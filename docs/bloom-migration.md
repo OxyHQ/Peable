@@ -62,9 +62,10 @@ the 15 locales (`src/i18n/locales/*.ts` → `locales/*.json`).
 
 **State.** Every route above is ported (`packages/checkout`: `app/`, `components/checkout-shell`, `order-lines`,
 `details-fields`, `payment-panel`, `checkout-flow`, `lib/*`), the Vite/React app is gone and `package.json` only holds
-`bun.lock`. The money, the payer client, the realtime and the hand-off are PeablePay's. Left, each a `TODO(bloom: …)` in
-the code: the URL fragment (a development build reads `?cs=` / `?client_secret=` against the mock gateway; a release
-shows "missing parameters" until Bloom exposes `location.hash`), the card fields (card rail, setup mode and the portal's
+`bun.lock`. The money, the payer client, the realtime and the hand-off are PeablePay's. The secrets are read from the
+fragment with Bloom's `Browser.fragment` (a page this app opens itself, a link's session or an invoice's payment, is
+handed its secret in memory, since Bloom's router keeps no fragment on an in-app push). Left, each a `TODO(bloom: …)` in
+the code: the card fields (card rail, setup mode and the portal's
 card say they cannot be completed here), the embed protocol (`postMessage`, the host's restyle, resize), leaving for the
 merchant's `success_url` in the same tab (a Continue link meanwhile), a tab-scoped store for links and contributions, a
 theme from the merchant's hex colour (its hue's preset meanwhile), `DisplayCurrency` (needs exact rational arithmetic on
@@ -129,7 +130,11 @@ signed-in screens can be looked at without an account; a release build has no su
 | Need | Where | Plan |
 |---|---|---|
 | The card provider's fields (its Elements iframes: card, wallets, `confirmPayment`, `confirmSetup`) | checkout's card rail, the portal's payment method, the SDK sheet | a generic Bloom piece that hosts a third party's web content (an iframe on the web, a WebView on Android) with a message channel; until then the Bloom checkout shows the card rail as unavailable and the FairCoin rail works. Blocks the merge into `main` |
-| A socket.io client (the gateway's realtime) | checkout's live payment status | Bloom's `WebSocket` carries Engine.IO v4; a small `SocketIO` client belongs in Bloom's standard library (`Data.bloom`'s `EventSocket` already names socket.io's shape). Until then the page reads the payment again when the payer comes back to it, the original's fallback |
+| A socket.io client (the gateway's realtime) | checkout's live payment status | done in PeablePay (`lib/SocketIO`, over Bloom's `WebSocket`, written against nothing of Peable's); it moves into Bloom's standard library beside `WebSocket` |
+| The page's URL fragment (`#cs=`) | the checkout's secrets | done in Bloom (`Browser.fragment`, and the web router keeps the fragment when it writes the address) |
+| A fragment on an in-app push | a link's new session, an invoice's payment | the router writes a route's address without one; the checkout hands the secret over in memory meanwhile, so a reload of that page asks for the link again |
+| `postMessage` to the page around a frame | the embed protocol | a generic Bloom piece beside `PopupWindow` |
+| Same-tab navigation to an outside address | `success_url` | `Browser.open` opens a tab; a same-tab variant in Bloom |
 | A checkout sheet (the old `@oxy.so/bloom/checkout-sheet`) | the SDK's `PeableCheckoutSheet`, Mention's Plus and Boost | BloomUI `CheckoutSheet`, generic (items, totals, method rows, a pay button), with Peable's methods as content |
 | An amount field (decimal text that becomes base units) | the pay sheet, links' contribution amount, Orbit's forms | PeablePay's `FairAmount` parsing first; a generic `AmountField` in Bloom once a second app needs it |
 | QR | the hand-off | Bloom has it (`QRCode`, `QRCodeView`) |

@@ -57,10 +57,10 @@ private struct LinkPage: View {
   @State private var locked: Bool = contributionOperation(linkId) != none
   @Environment(\.locale) private var pageLocale
 
-  /// Opens the session's page. TODO(bloom: the page's fragment): the session page reads its secret from `#cs=`; a
-  /// development build passes it in the query instead (`fragmentValue`).
+  /// Opens the session's page, handing it the secret its fragment would carry (`#cs=`).
   func openSession(_ id: String, _ secret: String) {
-    replace(href: "/c/\(percentEncoded(id))?cs=\(percentEncoded(secret))")
+    handOff("/c/\(id)", "cs", secret)
+    replace(href: "/c/\(percentEncoded(id))")
   }
 
   func begin() {

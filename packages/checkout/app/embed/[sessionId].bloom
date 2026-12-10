@@ -17,19 +17,16 @@ import PeableWire
 /// the checkout; the host hears nothing until Bloom can say it.
 struct EmbedScreen: View {
   let sessionId: String
-  /// A development build's stand-ins for the fragment's `cs` and `locale` (`fragmentValue`).
-  let cs: String?
-  let locale: String?
   @State private var session: CheckoutSessionPublic? = none
   @State private var failure: LoadFailure? = none
 
-  func secret() -> String? { fragmentValue("cs", devQuery: cs) }
+  func secret() -> String? { fragmentValue("cs", path: "/embed/\(sessionId)") }
 
   /// The fragment is the host's: its secret must be this session's (`<session>_secret_…`).
   func valid() -> Bool { (secret() ?? "").hasPrefix("\(sessionId)_secret_") }
 
   func pageLocale() -> String {
-    resolveLocale(override: fragmentValue("locale", devQuery: locale), merchant: session?.locale, browser: browserLanguages())
+    resolveLocale(override: fragmentValue("locale", path: "/embed/\(sessionId)"), merchant: session?.locale, browser: browserLanguages())
   }
 
   var body: some View {
