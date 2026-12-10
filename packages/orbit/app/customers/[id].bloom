@@ -1,0 +1,11 @@
+import Billing
+import OrbitPage
+
+/// One customer (`/customers/<cus_…>`).
+struct CustomerScreen: View {
+  let id: String
+
+  var body: some View {
+    OrbitScreen(title: String(localized: "customer.title"), content: { scope in CustomerDetail(scope: scope, id: id) })
+  }
+}

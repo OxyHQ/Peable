@@ -1,0 +1,296 @@
+// Invoices (`app/(orbit)/invoices/index.tsx` and `[id].tsx`): the application's invoices in this mode, every status or one, a page at a
+// time; one invoice with its total and key facts, the actions its status allows and its payer pages, its lines and totals, its timeline
+// and its attributes.
+
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+
+/// "All statuses", the filter's first choice.
+let ALL_INVOICES = "all"
+
+/// The status filter (`Choice` of the original).
+public struct InvoiceFilter: View {
+  /// `none` is every status.
+  @Binding public var status: String?
+
+  func options() -> [ChoiceOption] {
+    [ChoiceOption(value: ALL_INVOICES, label: String(localized: "invoices.filter.all"))]
+      + ORBIT_INVOICE_STATUSES.map { ChoiceOption(value: $0, label: invoiceStatusLabel($0)) }
+  }
+
+  public var body: some View {
+    Choice(
+      label: String(localized: "invoices.filter"),
+      value: status ?? ALL_INVOICES,
+      options: options(),
+      onChange: { next in status = next == ALL_INVOICES ? none : next },
+      small: true,
+    )
+    .frame(width: "224")
+  }
+}
+
+/// The list (`InvoiceList`).
+public struct InvoiceList: View {
+  public let scope: DashboardScope
+  public let status: String?
+  @State private var rows: [Invoice] = []
+  @State private var hasMore = false
+  @State private var loading = true
+  @State private var loadingMore = false
+  @State private var failure: ErrorState? = none
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      let page = try await OrbitSession.shared.dashboard().invoices(scope, status: status)
+      rows = page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func more() async {
+    guard let last = rows.last else { return }
+    loadingMore = true
+    do {
+      let page = try await OrbitSession.shared.dashboard().invoices(scope, status: status, startingAfter: last.id)
+      rows = rows + page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loadingMore = false
+  }
+
+  func empty() -> View {
+    if status != none {
+      EmptyState(String(localized: "invoices.empty.title")).style(.compact).description(String(localized: "invoices.empty.body"))
+    } else {
+      // The original's `ListEmpty` with docs and no action: Orbit's `ListEmpty` offers the docs only beside an action, so it is written out.
+      EmptyState(String(localized: "invoices.empty.firstTitle"))
+        .style(.compact)
+        .description(String(localized: "invoices.empty.firstBody"))
+        .secondaryAction(Button(String(localized: "state.docs")).onPress { openExternal("\(PEABLE_DOCS_URL)#billing") })
+    }
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: .lg) {
+      if loading {
+        PageSkeleton(kind: .table, label: String(localized: "invoices.title"))
+      } else if let state = failure, rows.isEmpty {
+        StateView(state: state, onRetry: { Task { await load() } })
+      } else {
+        if let state = failure { FailureBanner(state: state, onRetry: { Task { await more() } }) }
+        InvoicesTable(invoices: rows, empty: empty())
+        ListFooter(count: rows.count, hasMore: hasMore, loading: loadingMore, onMore: { Task { await more() } })
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(status ?? ALL_INVOICES)") { await load() }
+  }
+}
+
+/// The actions an invoice's status allows, and its payer pages (`Actions`).
+struct InvoiceActions: View {
+  let scope: DashboardScope
+  let invoice: Invoice
+  let onDone: (Invoice) -> Void
+  @State private var acting: String? = none
+
+  func run(_ action: String) {
+    if acting != none { return }
+    acting = action
+    Task {
+      do {
+        let updated = try await OrbitSession.shared.dashboard().actOnInvoice(scope, invoice.id, action: action)
+        toast.success(String(localized: "invoice.done.\(action)"))
+        onDone(updated)
+      } catch {
+        toast.error(describeError(error, fallback: String(localized: "error.generic")))
+      }
+      acting = none
+    }
+  }
+
+  var body: some View {
+    let actions = invoiceActions(status: invoice.status, collectionMethod: invoice.collectionMethod, amountPaid: invoice.amountPaid)
+    let allowed = dashboardAbilities().can("money")
+    VStack(alignment: .leading, spacing: .sm) {
+      if !actions.isEmpty { PermissionNotice(action: "money") }
+      HStack(alignment: .center, spacing: .sm) {
+        for action in actions {
+          Button(String(localized: "invoice.action.\(action)"))
+            .style(action == "finalize" ? .solid : .outline)
+            .tint(action == "finalize" ? .accent : (action == "void" ? .danger : .neutral))
+            .size(.sm)
+            .loading(acting == action)
+            .disabled(!allowed || acting != none)
+            .onPress { run(action) }
+            .id(action)
+        }
+        ExternalLink(url: invoice.hostedInvoiceUrl, label: String(localized: "invoice.hostedPage"))
+        ExternalLink(url: invoice.invoicePdf, label: String(localized: "invoice.pdf"))
+      }
+      .wrap()
+    }
+  }
+}
+
+/// One invoice (`InvoiceLoader` and `InvoiceDetail`).
+public struct InvoiceDetail: View {
+  public let scope: DashboardScope
+  public let id: String
+  @State private var invoice: Invoice? = none
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+  @Environment(\.locale) private var locale
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      invoice = try await OrbitSession.shared.dashboard().invoice(scope, id)
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func isNotFound(_ state: ErrorState) -> Bool {
+    if case .notFound(_, _) = state { return true }
+    return false
+  }
+
+  func at(_ seconds: Int?) -> String { formatInstant(seconds, locale: locale.identifier) }
+
+  /// An amount of the invoice, or "pending" while its tax is being priced (`money`).
+  func money(_ invoice: Invoice, _ amount: String?) -> String {
+    guard let value = amount else { return String(localized: "invoice.taxPending") }
+    return formatSignedAmount(value, invoice.currency)
+  }
+
+  func facts(_ invoice: Invoice) -> [Fact] {
+    var all = [
+      Fact(label: String(localized: "list.column.number"), value: invoice.number ?? String(localized: "invoice.draftNumber")),
+      Fact(label: String(localized: "list.column.created"), value: formatShortInstant(invoice.created, locale: locale.identifier)),
+    ]
+    if let due = invoice.dueDate { all.append(Fact(label: String(localized: "list.column.due"), value: formatShortInstant(due, locale: locale.identifier))) }
+    return all
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      if loading {
+        PageSkeleton(kind: .detail, label: String(localized: "invoice.title"))
+      } else if let state = failure {
+        // A 404 for this object (a first run is the page gate's): it does not exist in this mode.
+        if isNotFound(state) {
+          NotFoundState(title: String(localized: "invoice.notFound"))
+        } else {
+          StateView(state: state, onRetry: { Task { await load() } })
+        }
+      } else if let found = invoice {
+        let transitions = found.statusTransitions
+        DetailHeader(
+          headline: formatSignedAmount(found.total, found.currency),
+          status: InvoiceStatusBadge(status: found.status),
+          id: found.id,
+          facts: facts(found),
+        )
+        InvoiceActions(scope: scope, invoice: found, onDone: { updated in invoice = updated })
+        if let refused = found.lastFinalizationError {
+          Text(refused.message).font("body-2").foreground(.errorText)
+        }
+        DetailLayout(
+          main: VStack(alignment: .leading, spacing: "2xl") {
+            PageSection(
+              title: String(localized: "invoice.lines"),
+              content: VStack(alignment: .leading, spacing: .none) {
+                for line in found.lines.data {
+                  HStack(alignment: .top, spacing: .lg) {
+                    VStack(alignment: .leading, spacing: .xs) {
+                      Text(line.description ?? line.id).font("body-2")
+                      Text("\(at(line.period.start)) → \(at(line.period.end))\(line.proration ? " · \(String(localized: "invoice.proration"))" : "")")
+                        .font("caption-1")
+                        .foreground(.muted)
+                    }
+                    .grow()
+                    .frame(minWidth: "192")
+                    Text(formatSignedAmount(line.amount, line.currency)).font("body-2").weight(.semibold).selectable()
+                  }
+                  .wrap()
+                  .justify(.between)
+                  .padding(.vertical, .sm)
+                  .border(.border, .hairline, .bottom)
+                  .id(line.id)
+                }
+                Field(label: String(localized: "invoice.subtotal"), value: money(found, found.subtotal))
+                if !found.totalDiscountAmounts.isEmpty {
+                  Field(label: String(localized: "invoice.discount"), value: found.totalDiscountAmounts.map { formatSignedAmount($0.amount, found.currency) }.joined(separator: ", "))
+                }
+                Field(label: String(localized: "invoice.tax"), value: money(found, found.tax))
+                Field(label: String(localized: "invoice.total"), value: money(found, found.total))
+                Field(label: String(localized: "invoice.startingBalance"), value: money(found, found.startingBalance))
+                Field(label: String(localized: "invoice.amountDue"), value: money(found, found.amountDue))
+                Field(label: String(localized: "invoice.amountPaid"), value: money(found, found.amountPaid))
+                Field(label: String(localized: "invoice.amountRemaining"), value: money(found, found.amountRemaining))
+              },
+            )
+            PageSection(
+              title: String(localized: "invoice.timeline"),
+              content: VStack(alignment: .leading, spacing: .none) {
+                Field(label: String(localized: "invoice.created"), value: at(found.created))
+                Field(label: String(localized: "invoice.finalized"), value: at(transitions.finalizedAt))
+                Field(label: String(localized: "invoice.paid"), value: at(transitions.paidAt))
+                Field(label: String(localized: "invoice.voided"), value: at(transitions.voidedAt))
+                Field(label: String(localized: "invoice.uncollectible"), value: at(transitions.markedUncollectibleAt))
+              },
+            )
+          },
+          aside: PageSection(
+            title: String(localized: "invoice.details"),
+            content: VStack(alignment: .leading, spacing: .none) {
+              Field(label: String(localized: "invoice.field.id"), value: found.id, mono: true, stacked: true)
+              if let customer = referenceId(found.customer) {
+                FieldView(
+                  label: String(localized: "invoice.field.customer"),
+                  stacked: true,
+                  value: PageLink(label: found.customerName ?? found.customerEmail ?? customer, href: "/customers/\(customer)"),
+                )
+              } else {
+                Field(label: String(localized: "invoice.field.customer"), value: "—", stacked: true)
+              }
+              if let subscription = referenceId(found.subscription) {
+                FieldView(label: String(localized: "invoice.field.subscription"), stacked: true, value: PageLink(label: subscription, href: "/subscriptions/\(subscription)"))
+              }
+              Field(label: String(localized: "invoice.field.reason"), value: String(localized: "invoice.reason.\(found.billingReason)"), stacked: true)
+              Field(label: String(localized: "subscription.field.collection"), value: String(localized: "collection.\(found.collectionMethod)"), stacked: true)
+              Field(label: String(localized: "invoice.field.period"), value: "\(at(found.periodStart)) → \(at(found.periodEnd))", stacked: true)
+              if let due = found.dueDate {
+                Field(label: String(localized: "invoice.field.due"), value: at(due), stacked: true)
+              }
+              Field(label: String(localized: "invoice.field.attempts"), value: "\(found.attemptCount)", stacked: true)
+              if let next = found.nextPaymentAttempt {
+                Field(label: String(localized: "invoice.field.nextAttempt"), value: at(next), stacked: true)
+              }
+              Field(
+                label: String(localized: "invoice.field.tax"),
+                value: found.automaticTax.enabled
+                  ? String(localized: "invoice.automaticTax", args: ["status": found.automaticTax.status ?? String(localized: "invoice.taxPending")])
+                  : String(localized: "invoice.noAutomaticTax"),
+                stacked: true,
+              )
+            },
+          ),
+        )
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(id)") { await load() }
+  }
+}

@@ -1,0 +1,9 @@
+import Billing
+import OrbitPage
+
+/// Billing settings (`/billing`): numbering, dunning, the customer emails and the entitlement features.
+struct BillingScreen: View {
+  var body: some View {
+    OrbitScreen(title: String(localized: "billing.title"), description: String(localized: "billing.description"), content: { scope in BillingBody(scope: scope) })
+  }
+}

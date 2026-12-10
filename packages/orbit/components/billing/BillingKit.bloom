@@ -1,0 +1,291 @@
+// The billing engine as Orbit names and judges it (`src/billing/amount.ts`, `status.ts`, `settingsForm.ts` and the pure parts of
+// `BillingParts.tsx` and `CustomerLanguage.tsx`): a balance's direction, the statuses' words and tones, what a detail offers from where
+// its object stands, and the billing settings form parsed and diffed into the one body the gateway takes. Pure: no request, no view.
+
+import OrbitApi
+import OrbitFormat
+
+// MARK: Amounts
+
+/// A customer balance's direction (Stripe's convention: negative is credit the customer holds).
+public enum BalanceKind: String, Equatable {
+  case nothing = "none"
+  case credit
+  case owed
+}
+
+/// A customer balance as a merchant reads it: which way it goes and its magnitude, formatted.
+public struct BalanceReading: Equatable {
+  public let kind: BalanceKind
+  public let amount: String?
+}
+
+/// Whether `amount` is a SIGNED base-unit string (`0|-?[1-9][0-9]*`).
+func isSignedBaseUnits(_ amount: String) -> Bool {
+  if amount.hasPrefix("-") {
+    let magnitude = String(amount.dropFirst())
+    return magnitude != "0" && isBaseUnits(magnitude)
+  }
+  return isBaseUnits(amount)
+}
+
+/// A customer balance as a merchant reads it (`describeBalance`): nothing to say for zero, no currency, or what the gateway never sends.
+public func describeBalance(_ balance: String, _ currency: String?) -> BalanceReading {
+  guard let code = currency, balance != "0", isSignedBaseUnits(balance) else { return BalanceReading(kind: .nothing, amount: none) }
+  if balance.hasPrefix("-") { return BalanceReading(kind: .credit, amount: formatAmount(String(balance.dropFirst()), code)) }
+  return BalanceReading(kind: .owed, amount: formatAmount(balance, code))
+}
+
+/// A balance in words (`customer.balance.credit|owed`), or `none` when there is nothing to say.
+public func balanceWords(_ reading: BalanceReading) -> String? {
+  guard let amount = reading.amount else { return none }
+  return String(localized: "customer.balance.\(reading.kind.rawValue)", args: ["amount": amount])
+}
+
+// MARK: Statuses
+
+/// The words for one value of a vocabulary: the catalog's, or the raw value when no catalog has it.
+func billingLabel(_ prefix: String, _ value: String) -> String {
+  let key = "\(prefix).\(value)"
+  let label = String(localized: key)
+  return label == key ? value : label
+}
+
+/// The billing engine's subscription statuses (ADR 0018), the gateway's `SUBSCRIPTION_STATUSES`.
+public let ORBIT_SUBSCRIPTION_STATUSES: [String] = [
+  "incomplete",
+  "incomplete_expired",
+  "trialing",
+  "active",
+  "past_due",
+  "unpaid",
+  "canceled",
+  "paused",
+]
+
+/// The invoice statuses, the gateway's `INVOICE_STATUSES`.
+public let ORBIT_INVOICE_STATUSES: [String] = ["draft", "open", "paid", "void", "uncollectible"]
+
+public func subscriptionStatusTone(_ status: String) -> Tone {
+  switch status {
+  case "incomplete", "past_due":
+    return .warning
+  case "trialing":
+    return .info
+  case "active":
+    return .success
+  case "unpaid":
+    return .danger
+  default:
+    return .neutral
+  }
+}
+
+public func subscriptionStatusLabel(_ status: String) -> String { billingLabel("subscriptionStatus", status) }
+
+public func invoiceStatusTone(_ status: String) -> Tone {
+  switch status {
+  case "open":
+    return .info
+  case "paid":
+    return .success
+  case "uncollectible":
+    return .danger
+  default:
+    return .neutral
+  }
+}
+
+public func invoiceStatusLabel(_ status: String) -> String { billingLabel("invoiceStatus", status) }
+
+/// What the gateway accepts from where an invoice stands (`invoiceActions`): a draft is finalized; an open invoice can be voided (when
+/// nothing of it was paid), marked uncollectible and, a `send_invoice` one, emailed; an uncollectible one can still be voided.
+public func invoiceActions(status: String, collectionMethod: String, amountPaid: String) -> [String] {
+  switch status {
+  case "draft":
+    return ["finalize"]
+  case "open":
+    var actions: [String] = []
+    if collectionMethod == "send_invoice" { actions.append("send") }
+    if amountPaid == "0" { actions.append("void") }
+    actions.append("mark_uncollectible")
+    return actions
+  case "uncollectible":
+    return amountPaid == "0" ? ["void"] : []
+  default:
+    return []
+  }
+}
+
+/// A subscription that has ended: nothing can change it any more.
+public func subscriptionEnded(_ status: String) -> Bool { status == "canceled" || status == "incomplete_expired" }
+
+/// The actions a subscription detail offers from where it stands (`subscriptionActions`).
+public func subscriptionActions(status: String, cancelAtPeriodEnd: Bool, collectionPaused: Bool) -> [String] {
+  if subscriptionEnded(status) { return [] }
+  if status == "paused" { return ["resume", "cancel_now"] }
+  return [
+    cancelAtPeriodEnd ? "keep" : "cancel_at_period_end",
+    collectionPaused ? "resume_collection" : "pause_collection",
+    "cancel_now",
+  ]
+}
+
+/// What a subscription charges (`subscriptionSummary`): each item's unit price, times its quantity when more than one.
+public func subscriptionSummary(_ subscription: Subscription) -> String {
+  subscription.items.data
+    .map { item in
+      let amount = item.price.unitAmount.map { formatSignedAmount($0, item.price.currency) } ?? String(localized: "product.price.tiered")
+      return item.quantity == 1 ? amount : "\(item.quantity) × \(amount)"
+    }
+    .joined(separator: " + ")
+}
+
+// MARK: The customer's language
+
+/// The checkout's payer languages (`ORBIT_CHECKOUT_LOCALES`, the gateway's `CHECKOUT_LOCALES`).
+public let ORBIT_CHECKOUT_LOCALES: [String] = ["ar", "bn", "ca", "de", "en", "es", "fr", "hi", "id", "it", "ja", "pt", "ru", "tr", "zh"]
+
+/// The select's value for a customer with no preferred language.
+public let NO_CUSTOMER_LANGUAGE = "none"
+
+/// What choosing `value` writes: ONE language replaces the list, "none" clears it (`preferredLocalesFor`).
+public func preferredLocalesFor(_ value: String) -> [String] { value == NO_CUSTOMER_LANGUAGE ? [] : [value] }
+
+// MARK: The billing settings form
+
+/// The gateway's bounds (`BILLING_SETTINGS_LIMITS`), restated.
+public let ORBIT_BILLING_RETRIES_MAX = 8
+public let ORBIT_BILLING_RETRY_DAYS_MAX = 60
+public let ORBIT_BILLING_DAYS_UNTIL_DUE_MAX = 365
+
+public let DUNNING_FINAL_ACTION_OPTIONS: [String] = ["cancel", "unpaid", "past_due"]
+public let DUNNING_INVOICE_ACTION_OPTIONS: [String] = ["mark_uncollectible", "leave_open"]
+
+/// The form as typed.
+public struct SettingsForm: Equatable {
+  public var invoicePrefix: String
+  public var defaultDaysUntilDue: String
+  /// Comma- or space-separated days, each after the previous attempt: `1, 3, 5, 7`.
+  public var retrySchedule: String
+  public var finalAction: String
+  public var invoiceAction: String
+  public var emailInvoiceFinalized: Bool
+  public var emailPaymentFailed: Bool
+}
+
+/// The field a refusal names.
+public enum SettingsFormError: String, Equatable {
+  case invoicePrefix
+  case defaultDaysUntilDue
+  case retrySchedule
+}
+
+public func settingsFormOf(_ settings: BillingSettings) -> SettingsForm {
+  SettingsForm(
+    invoicePrefix: settings.invoicePrefix,
+    defaultDaysUntilDue: "\(settings.defaultDaysUntilDue)",
+    retrySchedule: settings.dunning.retryScheduleDays.map { "\($0)" }.joined(separator: ", "),
+    finalAction: settings.dunning.finalAction,
+    invoiceAction: settings.dunning.invoiceAction,
+    emailInvoiceFinalized: settings.emails.invoiceFinalized,
+    emailPaymentFailed: settings.emails.paymentFailed,
+  )
+}
+
+/// Whether every character of `text` is a digit.
+func allDigits(_ text: String) -> Bool {
+  if text.isEmpty { return false }
+  for index in 0..<text.count {
+    if Int(text[index..<(index + 1)]) == none { return false }
+  }
+  return true
+}
+
+/// `"1, 3, 5, 7"` → `[1, 3, 5, 7]`. Empty is a valid schedule (no retries). `none` for anything else: a non-integer, a zero, a day out of
+/// range, too many retries.
+public func parseRetrySchedule(_ text: String) -> [Int]? {
+  let spaced = text.replacingOccurrences(of: ",", with: " ").replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\t", with: " ")
+  let parts = spaced.components(separatedBy: " ").map { $0.trimmed() }.filter { !$0.isEmpty }
+  if parts.count > ORBIT_BILLING_RETRIES_MAX { return none }
+  var days: [Int] = []
+  for part in parts {
+    if !allDigits(part) || part.hasPrefix("0") { return none }
+    guard let day = Int(part), day <= ORBIT_BILLING_RETRY_DAYS_MAX else { return none }
+    days.append(day)
+  }
+  return days
+}
+
+/// The total length of a schedule in days, what the form explains back.
+public func scheduleWindowDays(_ days: [Int]) -> Int { days.reduce(0) { $0 + $1 } }
+
+/// The invoice prefix's rule (`^[A-Z0-9]{3,12}$`).
+func isInvoicePrefix(_ prefix: String) -> Bool {
+  if prefix.count < 3 || prefix.count > 12 { return false }
+  let allowed = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+  for index in 0..<prefix.count {
+    if !allowed.contains(prefix[index..<(index + 1)]) { return false }
+  }
+  return true
+}
+
+/// What a save sends, or the field at fault.
+public enum SettingsBodyResult: Equatable {
+  case ok(JSONValue)
+  case invalid(SettingsFormError)
+}
+
+/// Only what changed, so a save never rewrites a field someone else just set (`buildSettingsBody`).
+public func buildSettingsBody(_ form: SettingsForm, _ current: BillingSettings) -> SettingsBodyResult {
+  let prefix = form.invoicePrefix.trimmed().uppercased()
+  if !isInvoicePrefix(prefix) { return .invalid(.invoicePrefix) }
+  let daysText = form.defaultDaysUntilDue.trimmed()
+  if !allDigits(daysText) || (daysText.count > 1 && daysText.hasPrefix("0")) { return .invalid(.defaultDaysUntilDue) }
+  guard let days = Int(daysText), days <= ORBIT_BILLING_DAYS_UNTIL_DUE_MAX else { return .invalid(.defaultDaysUntilDue) }
+  guard let schedule = parseRetrySchedule(form.retrySchedule) else { return .invalid(.retrySchedule) }
+
+  var fields: [String: JSONValue] = [:]
+  if prefix != current.invoicePrefix { fields["invoice_prefix"] = String.encode(prefix) }
+  if days != current.defaultDaysUntilDue { fields["default_days_until_due"] = Int.encode(days) }
+  var dunning: [String: JSONValue] = [:]
+  if schedule != current.dunning.retryScheduleDays { dunning["retry_schedule_days"] = billingArray(schedule.map { Int.encode($0) }) }
+  if form.finalAction != current.dunning.finalAction { dunning["final_action"] = String.encode(form.finalAction) }
+  if form.invoiceAction != current.dunning.invoiceAction { dunning["invoice_action"] = String.encode(form.invoiceAction) }
+  if !dunning.isEmpty { fields["dunning"] = jsonObject(dunning) }
+  var emails: [String: JSONValue] = [:]
+  if form.emailInvoiceFinalized != current.emails.invoiceFinalized { emails["invoice_finalized"] = Bool.encode(form.emailInvoiceFinalized) }
+  if form.emailPaymentFailed != current.emails.paymentFailed { emails["payment_failed"] = Bool.encode(form.emailPaymentFailed) }
+  if !emails.isEmpty { fields["emails"] = jsonObject(emails) }
+  return .ok(jsonObject(fields))
+}
+
+/// The field of the feature form a refusal names.
+public enum FeatureFormError: String, Equatable {
+  case lookupKey
+  case name
+}
+
+/// A new feature's body, or the field at fault (`buildFeatureBody`).
+public enum FeatureFormResult: Equatable {
+  case ok(lookupKey: String, name: String)
+  case invalid(FeatureFormError)
+}
+
+/// A feature's `lookup_key` (`^[A-Za-z0-9_.:-]{1,80}$`): what an app checks, so it is stable and plain.
+func isFeatureLookupKey(_ key: String) -> Bool {
+  if key.isEmpty || key.count > 80 { return false }
+  let allowed = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.:-"
+  for index in 0..<key.count {
+    if !allowed.contains(key[index..<(index + 1)]) { return false }
+  }
+  return true
+}
+
+public func buildFeatureBody(lookupKey: String, name: String) -> FeatureFormResult {
+  let key = lookupKey.trimmed()
+  if !isFeatureLookupKey(key) { return .invalid(.lookupKey) }
+  let trimmedName = name.trimmed()
+  if trimmedName.isEmpty || trimmedName.count > 80 { return .invalid(.name) }
+  return .ok(lookupKey: key, name: trimmedName)
+}

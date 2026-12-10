@@ -1,0 +1,16 @@
+import Billing
+import OrbitPage
+
+/// Invoices (`/invoices`), every status or one.
+struct InvoicesScreen: View {
+  @State private var status: String? = none
+
+  var body: some View {
+    OrbitScreen(
+      title: String(localized: "invoices.title"),
+      description: String(localized: "invoices.description"),
+      filters: InvoiceFilter(status: $status),
+      content: { scope in InvoiceList(scope: scope, status: status) },
+    )
+  }
+}

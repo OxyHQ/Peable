@@ -1,0 +1,302 @@
+// Billing settings (`app/(orbit)/billing.tsx`): invoice numbering, the default terms, dunning (the retry schedule and what happens when
+// it runs out) and the customer emails, saved as only what changed; then the entitlement features products grant, added and archived here.
+
+import OrbitApi
+import OrbitPage
+import OrbitSession
+
+/// An email switch as the original draws it (`Toggle`): the label, then an On/Off button.
+struct EmailToggle: View {
+  let label: String
+  @Binding var isOn: Bool
+  let disabled: Bool
+
+  var body: some View {
+    HStack(alignment: .center, spacing: .sm) {
+      Text(label).font("body-2")
+      Button(isOn ? String(localized: "billing.on") : String(localized: "billing.off"))
+        .style(isOn ? .solid : .outline)
+        .size(.sm)
+        .disabled(disabled)
+        .onPress { isOn = !isOn }
+    }
+    .wrap()
+    .justify(.between)
+    .padding(.vertical, .sm)
+    .border(.border, .hairline, .bottom)
+    .frame(width: .full)
+  }
+}
+
+/// The settings form (`SettingsEditor`), seeded from what is stored; a save re-seeds it from the gateway's answer.
+struct SettingsEditor: View {
+  let scope: DashboardScope
+  let settings: BillingSettings
+  let onSaved: (BillingSettings) -> Void
+  @State private var form: SettingsForm = settingsFormOf(settings)
+  @State private var invalid: SettingsFormError? = none
+  @State private var saving = false
+
+  func submit() {
+    switch buildSettingsBody(form, settings) {
+    case let .invalid(field):
+      invalid = field
+    case let .ok(changes):
+      invalid = none
+      if jsonKeysOf(changes).isEmpty {
+        toast.success(String(localized: "product.nothingChanged"))
+        return
+      }
+      saving = true
+      Task {
+        do {
+          let updated = try await OrbitSession.shared.dashboard().updateBillingSettings(scope, body: changes)
+          toast.success(String(localized: "billing.saved"))
+          form = settingsFormOf(updated)
+          onSaved(updated)
+        } catch {
+          toast.error(describeError(error, fallback: String(localized: "error.generic")))
+        }
+        saving = false
+      }
+    }
+  }
+
+  var body: some View {
+    let locked = !dashboardAbilities().can("money")
+    let schedule = parseRetrySchedule(form.retrySchedule)
+    PageSection(
+      title: String(localized: "billing.settings"),
+      description: String(localized: "billing.settingsIntro"),
+      content: VStack(alignment: .leading, spacing: .md) {
+        HStack(alignment: .top, spacing: .lg) {
+          FormField(
+            label: String(localized: "billing.invoicePrefix"),
+            text: $form.invoicePrefix,
+            hint: String(localized: "billing.invoicePrefixHelp", args: ["next": "\(settings.nextInvoiceSequence)"]),
+            disabled: saving || locked,
+            invalid: invalid == .invoicePrefix,
+            autocapitalize: "characters",
+          )
+          .grow()
+          .frame(minWidth: "192")
+          FormField(
+            label: String(localized: "billing.daysUntilDue"),
+            text: $form.defaultDaysUntilDue,
+            hint: String(localized: "billing.daysUntilDueHelp"),
+            disabled: saving || locked,
+            invalid: invalid == .defaultDaysUntilDue,
+            keyboard: "number-pad",
+          )
+          .grow()
+          .frame(minWidth: "192")
+        }
+        .wrap()
+        Text(String(localized: "billing.dunning")).font("headline").weight(.semibold)
+        FormField(
+          label: String(localized: "billing.retrySchedule"),
+          text: $form.retrySchedule,
+          hint: schedule.map { String(localized: "billing.retryScheduleHelp", args: ["retries": "\($0.count)", "days": "\(scheduleWindowDays($0))"]) }
+            ?? String(localized: "billing.retryScheduleInvalid"),
+          disabled: saving || locked,
+          invalid: invalid == .retrySchedule,
+        )
+        HStack(alignment: .top, spacing: .lg) {
+          Choice(
+            label: String(localized: "billing.finalAction"),
+            value: form.finalAction,
+            options: DUNNING_FINAL_ACTION_OPTIONS.map { ChoiceOption(value: $0, label: String(localized: "billing.finalAction.\($0)")) },
+            onChange: { value in form.finalAction = value },
+            disabled: saving || locked,
+          )
+          .grow()
+          .frame(minWidth: "192")
+          Choice(
+            label: String(localized: "billing.invoiceAction"),
+            value: form.invoiceAction,
+            options: DUNNING_INVOICE_ACTION_OPTIONS.map { ChoiceOption(value: $0, label: String(localized: "billing.invoiceAction.\($0)")) },
+            onChange: { value in form.invoiceAction = value },
+            disabled: saving || locked,
+          )
+          .grow()
+          .frame(minWidth: "192")
+        }
+        .wrap()
+        Text(String(localized: "billing.emails")).font("headline").weight(.semibold)
+        EmailToggle(label: String(localized: "billing.emailInvoiceFinalized"), isOn: $form.emailInvoiceFinalized, disabled: saving || locked)
+        EmailToggle(label: String(localized: "billing.emailPaymentFailed"), isOn: $form.emailPaymentFailed, disabled: saving || locked)
+        HStack(alignment: .center, spacing: .none) {
+          Button(String(localized: "action.save")).style(.solid).tint(.accent).loading(saving).disabled(locked).onPress { submit() }
+        }
+        .justify(.end)
+        .frame(width: .full)
+      },
+    )
+  }
+}
+
+/// One feature (`FeatureRow`): active or archived, its name and lookup key, and archiving or restoring it.
+struct FeatureRow: View {
+  let scope: DashboardScope
+  let feature: EntitlementFeature
+  let onChanged: () -> Void
+  @State private var busy = false
+
+  var body: some View {
+    HStack(alignment: .center, spacing: .sm) {
+      Badge(feature.active ? String(localized: "products.active") : String(localized: "products.archived"))
+        .style(.subtle)
+        .tint(feature.active ? .success : .neutral)
+        .size(.labelSmall)
+      Text(feature.name).font("body-2").weight(.semibold)
+      Text(feature.lookupKey).font("caption-1").font("mono").foreground(.muted).selectable().grow()
+      Button(feature.active ? String(localized: "product.archive") : String(localized: "product.unarchive"))
+        .style(.outline)
+        .size(.sm)
+        .loading(busy)
+        .disabled(!dashboardAbilities().can("money"))
+        .onPress {
+          busy = true
+          Task {
+            do {
+              let _ = try await OrbitSession.shared.dashboard().setEntitlementFeatureActive(scope, feature.id, active: !feature.active)
+              onChanged()
+            } catch {
+              toast.error(describeError(error, fallback: String(localized: "error.generic")))
+            }
+            busy = false
+          }
+        }
+    }
+    .wrap()
+    .padding(.vertical, .sm)
+    .border(.border, .hairline, .bottom)
+    .frame(width: .full)
+  }
+}
+
+/// The entitlement features (`Features`): the list, and a form to add one for whoever may manage billing.
+struct Features: View {
+  let scope: DashboardScope
+  @State private var features: [EntitlementFeature] = []
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+  @State private var lookupKey = ""
+  @State private var name = ""
+  @State private var invalid: FeatureFormError? = none
+  @State private var creating = false
+
+  func load() async {
+    failure = none
+    do {
+      features = try await OrbitSession.shared.dashboard().entitlementFeatures(scope).data
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func submit() {
+    switch buildFeatureBody(lookupKey: lookupKey, name: name) {
+    case let .invalid(field):
+      invalid = field
+    case let .ok(key, title):
+      invalid = none
+      creating = true
+      Task {
+        do {
+          let _ = try await OrbitSession.shared.dashboard().createEntitlementFeature(scope, lookupKey: key, name: title)
+          toast.success(String(localized: "features.added"))
+          lookupKey = ""
+          name = ""
+          await load()
+        } catch {
+          toast.error(describeError(error, fallback: String(localized: "error.generic")))
+        }
+        creating = false
+      }
+    }
+  }
+
+  var body: some View {
+    PageSection(
+      title: String(localized: "features.title"),
+      description: String(localized: "features.intro"),
+      content: VStack(alignment: .leading, spacing: .md) {
+        if loading {
+          PageSkeleton(kind: .table, rows: 3, label: String(localized: "features.title"))
+        } else if let state = failure {
+          StateView(state: state, onRetry: { Task { await load() } })
+        } else if features.isEmpty {
+          EmptyState(String(localized: "features.empty.title")).style(.compact).description(String(localized: "features.empty.body"))
+        } else {
+          VStack(alignment: .leading, spacing: .none) {
+            for feature in features {
+              FeatureRow(scope: scope, feature: feature, onChanged: { Task { await load() } }).id(feature.id)
+            }
+          }
+        }
+        if dashboardAbilities().can("money") {
+          HStack(alignment: .top, spacing: .lg) {
+            FormField(
+              label: String(localized: "features.lookupKey"),
+              text: $lookupKey,
+              hint: String(localized: "features.lookupKeyHelp"),
+              disabled: creating,
+              invalid: invalid == .lookupKey,
+            )
+            .grow()
+            .frame(minWidth: "192")
+            FormField(label: String(localized: "features.name"), text: $name, disabled: creating, invalid: invalid == .name, autocapitalize: "sentences")
+              .grow()
+              .frame(minWidth: "192")
+          }
+          .wrap()
+          .padding(.top, .sm)
+          HStack(alignment: .center, spacing: .none) {
+            Button(String(localized: "features.add")).style(.solid).tint(.accent).loading(creating).onPress { submit() }
+          }
+          .justify(.end)
+          .frame(width: .full)
+        }
+      },
+    )
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)") { await load() }
+  }
+}
+
+/// The page's body (`BillingBody`): the settings, then the features.
+public struct BillingBody: View {
+  public let scope: DashboardScope
+  @State private var settings: BillingSettings? = none
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      settings = try await OrbitSession.shared.dashboard().billingSettings(scope)
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      if loading {
+        // TODO(orbit: `PageSkeleton` has no `form` kind yet): the original's form skeleton is the detail's here.
+        PageSkeleton(kind: .detail, label: String(localized: "billing.title"))
+      } else if let state = failure {
+        StateView(state: state, onRetry: { Task { await load() } })
+      } else if let stored = settings {
+        PermissionNotice(action: "money")
+        // Keyed by `updated`, so a save re-seeds the form from what was stored.
+        SettingsEditor(scope: scope, settings: stored, onSaved: { updated in settings = updated }).id("settings-\(stored.updated)")
+        Features(scope: scope)
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)") { await load() }
+  }
+}

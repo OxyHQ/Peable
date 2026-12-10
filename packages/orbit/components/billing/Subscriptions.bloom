@@ -1,0 +1,292 @@
+// Subscriptions (`app/(orbit)/subscriptions/index.tsx` and `[id].tsx`): the application's subscriptions in this mode, Stripe's default view
+// (everything but the cancelled) or a status, a page at a time; one subscription with its badges, the actions its status allows, its items
+// and its attributes.
+
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+
+/// The filter's value for Stripe's default view (no `status`).
+let CURRENT_SUBSCRIPTIONS = "current"
+
+/// The status filter (`Choice` of the original): current, all, then each status.
+public struct SubscriptionFilter: View {
+  /// `none` is the default view.
+  @Binding public var filter: String?
+
+  func options() -> [ChoiceOption] {
+    [
+      ChoiceOption(value: CURRENT_SUBSCRIPTIONS, label: String(localized: "subscriptions.filter.current")),
+      ChoiceOption(value: "all", label: String(localized: "subscriptions.filter.all")),
+    ] + ORBIT_SUBSCRIPTION_STATUSES.map { ChoiceOption(value: $0, label: subscriptionStatusLabel($0)) }
+  }
+
+  public var body: some View {
+    Choice(
+      label: String(localized: "subscriptions.filter"),
+      value: filter ?? CURRENT_SUBSCRIPTIONS,
+      options: options(),
+      onChange: { next in filter = next == CURRENT_SUBSCRIPTIONS ? none : next },
+      small: true,
+    )
+    .frame(width: "224")
+  }
+}
+
+/// The list (`SubscriptionList`).
+public struct SubscriptionList: View {
+  public let scope: DashboardScope
+  public let filter: String?
+  @State private var rows: [Subscription] = []
+  @State private var hasMore = false
+  @State private var loading = true
+  @State private var loadingMore = false
+  @State private var failure: ErrorState? = none
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      let page = try await OrbitSession.shared.dashboard().subscriptions(scope, status: filter)
+      rows = page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func more() async {
+    guard let last = rows.last else { return }
+    loadingMore = true
+    do {
+      let page = try await OrbitSession.shared.dashboard().subscriptions(scope, status: filter, startingAfter: last.id)
+      rows = rows + page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loadingMore = false
+  }
+
+  func empty() -> View {
+    if let narrowed = filter, narrowed != "all" {
+      EmptyState(String(localized: "subscriptions.empty.title")).style(.compact).description(String(localized: "subscriptions.empty.body"))
+    } else {
+      ListEmpty(
+        title: String(localized: "subscriptions.empty.firstTitle"),
+        description: String(localized: "subscriptions.empty.firstBody"),
+        actionLabel: String(localized: "subscriptions.empty.addProduct"),
+        onAction: { push(href: "/products") },
+        docs: "billing",
+      )
+    }
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: .lg) {
+      if loading {
+        PageSkeleton(kind: .table, label: String(localized: "subscriptions.title"))
+      } else if let state = failure, rows.isEmpty {
+        StateView(state: state, onRetry: { Task { await load() } })
+      } else {
+        if let state = failure { FailureBanner(state: state, onRetry: { Task { await more() } }) }
+        SubscriptionsTable(subscriptions: rows, empty: empty())
+        ListFooter(count: rows.count, hasMore: hasMore, loading: loadingMore, onMore: { Task { await more() } })
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(filter ?? CURRENT_SUBSCRIPTIONS)") { await load() }
+  }
+}
+
+/// The latest invoice of a subscription (`LatestInvoice`): its status, number and total when the read expanded it, else its id.
+struct LatestInvoice: View {
+  let invoice: JSONValue?
+
+  var body: some View {
+    if let id = referenceId(invoice) {
+      let expanded = invoice.flatMap { $0.object != none ? (try? Invoice.decode($0, "latest_invoice")) : none }
+      HStack(alignment: .center, spacing: .sm) {
+        if let full = expanded { InvoiceStatusBadge(status: full.status) }
+        PageLink(label: expanded?.number ?? id, href: "/invoices/\(id)")
+        if let full = expanded { Text(formatSignedAmount(full.total, full.currency)).font("body-2") }
+      }
+      .wrap()
+    } else {
+      Text("—").font("body-2")
+    }
+  }
+}
+
+/// The actions a subscription's status allows (`Actions`), each one request; the page reads the subscription again after it.
+struct SubscriptionActions: View {
+  let scope: DashboardScope
+  let subscription: Subscription
+  let onDone: (Subscription) -> Void
+  @State private var acting: String? = none
+
+  func run(_ action: String) {
+    if acting != none { return }
+    acting = action
+    Task {
+      do {
+        let api = OrbitSession.shared.dashboard()
+        var updated: Subscription
+        switch action {
+        case "cancel_at_period_end":
+          updated = try await api.updateSubscription(scope, subscription.id, body: jsonObject(["cancel_at_period_end": Bool.encode(true)]))
+        case "keep":
+          updated = try await api.updateSubscription(scope, subscription.id, body: jsonObject(["cancel_at_period_end": Bool.encode(false)]))
+        case "pause_collection":
+          updated = try await api.updateSubscription(scope, subscription.id, body: jsonObject(["pause_collection": jsonObject(["behavior": String.encode("keep_as_draft")])]))
+        case "resume_collection":
+          updated = try await api.updateSubscription(scope, subscription.id, body: jsonObject(["pause_collection": String.encode("")]))
+        case "resume":
+          updated = try await api.resumeSubscription(scope, subscription.id)
+        default:
+          updated = try await api.cancelSubscription(scope, subscription.id, prorate: true)
+        }
+        toast.success(String(localized: "subscription.updated"))
+        onDone(updated)
+      } catch {
+        toast.error(describeError(error, fallback: String(localized: "error.generic")))
+      }
+      acting = none
+    }
+  }
+
+  var body: some View {
+    let actions = subscriptionActions(status: subscription.status, cancelAtPeriodEnd: subscription.cancelAtPeriodEnd, collectionPaused: subscription.pauseCollection != none)
+    let allowed = dashboardAbilities().can("money")
+    if !actions.isEmpty {
+      VStack(alignment: .leading, spacing: .sm) {
+        PermissionNotice(action: "money")
+        HStack(alignment: .center, spacing: .sm) {
+          for action in actions {
+            Button(String(localized: "subscription.action.\(action)"))
+              .style(.outline)
+              .size(.sm)
+              .tint(action == "cancel_now" ? .danger : .neutral)
+              .loading(acting == action)
+              .disabled(!allowed || acting != none)
+              .onPress { run(action) }
+              .id(action)
+          }
+        }
+        .wrap()
+        Text(String(localized: "subscription.actionsHelp")).font("caption-1").foreground(.muted)
+      }
+    }
+  }
+}
+
+/// One subscription (`SubscriptionLoader` and `SubscriptionDetail`).
+public struct SubscriptionDetail: View {
+  public let scope: DashboardScope
+  public let id: String
+  @State private var subscription: Subscription? = none
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+  @Environment(\.locale) private var locale
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      subscription = try await OrbitSession.shared.dashboard().subscription(scope, id)
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  /// After an action: the subscription as the gateway reads it now (its latest invoice expanded again).
+  func refresh() async {
+    if let fresh = try? await OrbitSession.shared.dashboard().subscription(scope, id) { subscription = fresh }
+  }
+
+  func isNotFound(_ state: ErrorState) -> Bool {
+    if case .notFound(_, _) = state { return true }
+    return false
+  }
+
+  func at(_ seconds: Int?) -> String { formatInstant(seconds, locale: locale.identifier) }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      if loading {
+        PageSkeleton(kind: .detail, label: String(localized: "subscription.title"))
+      } else if let state = failure {
+        // A 404 for this object (a first run is the page gate's): it does not exist in this mode.
+        if isNotFound(state) {
+          NotFoundState(title: String(localized: "subscription.notFound"))
+        } else {
+          StateView(state: state, onRetry: { Task { await load() } })
+        }
+      } else if let found = subscription {
+        HStack(alignment: .center, spacing: .md) {
+          Text(found.id).font("title-1").weight(.bold).selectable()
+          SubscriptionStatusBadge(status: found.status)
+          if found.cancelAtPeriodEnd {
+            Badge(String(localized: "subscription.endsAtPeriodEnd")).style(.subtle).tint(.warning).size(.labelSmall)
+          }
+          if found.pauseCollection != none {
+            Badge(String(localized: "subscription.collectionPaused")).style(.subtle).tint(.neutral).size(.labelSmall)
+          }
+        }
+        .wrap()
+        SubscriptionActions(scope: scope, subscription: found, onDone: { updated in
+          subscription = updated
+          Task { await refresh() }
+        })
+        DetailLayout(
+          main: PageSection(
+            title: String(localized: "subscription.items"),
+            content: VStack(alignment: .leading, spacing: .none) {
+              for item in found.items.data {
+                HStack(alignment: .center, spacing: .lg) {
+                  let unit = item.price.unitAmount.map { formatSignedAmount($0, item.price.currency) } ?? String(localized: "product.price.tiered")
+                  Text("\(unit)\(item.price.recurring.map { " / \($0.interval)" } ?? "")").font("body-2").weight(.semibold)
+                  Text(String(localized: "subscription.quantity", args: ["quantity": "\(item.quantity)"])).font("body-2")
+                  Text(item.price.id).font("caption-1").font("mono").foreground(.muted).selectable()
+                }
+                .wrap()
+                .padding(.vertical, .sm)
+                .border(.border, .hairline, .bottom)
+                .id(item.id)
+              }
+            },
+          ),
+          aside: PageSection(
+            title: String(localized: "subscription.details"),
+            content: VStack(alignment: .leading, spacing: .none) {
+              if let customer = referenceId(found.customer) {
+                FieldView(label: String(localized: "subscription.field.customer"), stacked: true, value: PageLink(label: customer, href: "/customers/\(customer)"))
+              } else {
+                Field(label: String(localized: "subscription.field.customer"), value: "—", stacked: true)
+              }
+              Field(label: String(localized: "subscription.field.period"), value: "\(at(found.currentPeriodStart)) → \(at(found.currentPeriodEnd))", stacked: true)
+              if let trial = found.trialEnd {
+                Field(label: String(localized: "subscription.field.trialEnd"), value: at(trial), stacked: true)
+              }
+              Field(label: String(localized: "subscription.field.collection"), value: String(localized: "collection.\(found.collectionMethod)"), stacked: true)
+              if let cancelAt = found.cancelAt {
+                Field(label: String(localized: "subscription.field.cancelAt"), value: at(cancelAt), stacked: true)
+              }
+              if let ended = found.endedAt {
+                Field(label: String(localized: "subscription.field.endedAt"), value: at(ended), stacked: true)
+              }
+              FieldView(label: String(localized: "subscription.field.latestInvoice"), stacked: true, value: LatestInvoice(invoice: found.latestInvoice))
+              if let clock = found.testClock {
+                Field(label: String(localized: "customer.field.testClock"), value: clock, mono: true, stacked: true)
+              }
+              Field(label: String(localized: "subscription.field.created"), value: at(found.created), stacked: true)
+            },
+          ),
+        )
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(id)") { await load() }
+  }
+}

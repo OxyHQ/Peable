@@ -1,0 +1,16 @@
+import Billing
+import OrbitPage
+
+/// Customers (`/customers`), narrowed to an email.
+struct CustomersScreen: View {
+  @State private var email = ""
+
+  var body: some View {
+    OrbitScreen(
+      title: String(localized: "customers.title"),
+      description: String(localized: "customers.description"),
+      filters: CustomerEmailFilter(onSearch: { next in email = next }),
+      content: { scope in CustomerList(scope: scope, email: email) },
+    )
+  }
+}

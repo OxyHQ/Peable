@@ -1,0 +1,11 @@
+import Billing
+import OrbitPage
+
+/// One invoice (`/invoices/<in_…>`).
+struct InvoiceScreen: View {
+  let id: String
+
+  var body: some View {
+    OrbitScreen(title: String(localized: "invoice.title"), content: { scope in InvoiceDetail(scope: scope, id: id) })
+  }
+}

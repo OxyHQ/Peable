@@ -1,0 +1,416 @@
+// Customers (`app/(orbit)/customers/index.tsx` and `[id].tsx`): the application's customers in this mode, a page at a time, narrowed to an
+// email; one customer with what it is entitled to, its subscriptions, invoices and balance movements beside its attributes and language.
+
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+
+/// The email search above the list (`EmailFilter`): the typed address is searched on the press, trimmed.
+public struct CustomerEmailFilter: View {
+  public let onSearch: (String) -> Void
+  @State private var draft = ""
+
+  public var body: some View {
+    HStack(alignment: .bottom, spacing: .sm) {
+      FormField(label: String(localized: "customers.email"), text: $draft, placeholder: String(localized: "customers.emailPlaceholder"), keyboard: "email-address")
+        .grow()
+      Button(String(localized: "customers.search")).style(.outline).size(.sm).onPress { onSearch(draft.trimmed()) }
+    }
+    .frame(minWidth: "288")
+  }
+}
+
+/// Customers, Stripe's table: who, their email, what they owe or hold in credit, when; a row opens one (`CustomersTable`).
+struct CustomersTable: View {
+  let customers: [Customer]
+  let filtered: Bool
+
+  func empty() -> View {
+    if filtered {
+      EmptyState(String(localized: "customers.empty.title")).style(.compact).description(String(localized: "customers.empty.body"))
+    } else {
+      // The original's `ListEmpty` with docs and no action: Orbit's `ListEmpty` offers the docs only beside an action, so it is written out.
+      EmptyState(String(localized: "customers.empty.firstTitle"))
+        .style(.compact)
+        .description(String(localized: "customers.empty.firstBody"))
+        .secondaryAction(Button(String(localized: "state.docs")).onPress { openExternal("\(PEABLE_DOCS_URL)#cards") })
+    }
+  }
+
+  var body: some View {
+    Table(
+      TableHeader(
+        TableColumn(String(localized: "list.column.customer")).share(3).minWidth("192"),
+        TableColumn(String(localized: "list.column.email")).share(3).minWidth("200"),
+        TableColumn(String(localized: "list.column.balance")).share(2).minWidth("128").align(.end),
+        TableColumn(String(localized: "list.column.created")).share(2).minWidth("140"),
+      ),
+      TableBody {
+        for customer in customers {
+          TableRow(
+            TableCell(
+              VStack(alignment: .leading, spacing: .none) {
+                Text(customer.name ?? customer.email ?? customer.id).font("body-2").weight(.medium).lines(1)
+                Text(customer.id).font("caption-1").font("mono").foreground(.muted).lines(1)
+              },
+            )
+            .share(3)
+            .minWidth("192"),
+            TableCell(Text(customer.email ?? "—").font("body-2").lines(1)).share(3).minWidth("200"),
+            TableCell(AmountText(text: balanceWords(describeBalance(customer.balance, customer.currency)) ?? "—")).share(2).minWidth("128").align(.end),
+            TableCell(Timestamp(seconds: customer.created, muted: true)).share(2).minWidth("140"),
+          )
+          .onPress { push(href: "/customers/\(customer.id)") }
+          .label("\(String(localized: "customer.title")) \(customer.id)")
+          .id(customer.id)
+        }
+      }
+      .emptyState(empty()),
+    )
+    .size(.sm)
+    .minWidth("672")
+    .label(String(localized: "customers.title"))
+  }
+}
+
+/// The list (`CustomerList`), narrowed to `email` when one is searched.
+public struct CustomerList: View {
+  public let scope: DashboardScope
+  public let email: String
+  @State private var rows: [Customer] = []
+  @State private var hasMore = false
+  @State private var loading = true
+  @State private var loadingMore = false
+  @State private var failure: ErrorState? = none
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      let page = try await OrbitSession.shared.dashboard().customers(scope, email: email)
+      rows = page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func more() async {
+    guard let last = rows.last else { return }
+    loadingMore = true
+    do {
+      let page = try await OrbitSession.shared.dashboard().customers(scope, email: email, startingAfter: last.id)
+      rows = rows + page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loadingMore = false
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: .lg) {
+      if loading {
+        PageSkeleton(kind: .table, label: String(localized: "customers.title"))
+      } else if let state = failure, rows.isEmpty {
+        StateView(state: state, onRetry: { Task { await load() } })
+      } else {
+        if let state = failure { FailureBanner(state: state, onRetry: { Task { await more() } }) }
+        CustomersTable(customers: rows, filtered: !email.isEmpty)
+        ListFooter(count: rows.count, hasMore: hasMore, loading: loadingMore, onMore: { Task { await more() } })
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(email)") { await load() }
+  }
+}
+
+/// A customer's subscriptions (`Subscriptions` of the detail).
+struct CustomerSubscriptions: View {
+  let scope: DashboardScope
+  let customer: Customer
+  @State private var rows: [Subscription] = []
+  @State private var hasMore = false
+  @State private var loading = true
+  @State private var loadingMore = false
+  @State private var failure: ErrorState? = none
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      // `all`: the customer's cancelled subscriptions too.
+      let page = try await OrbitSession.shared.dashboard().subscriptions(scope, status: "all", customer: customer.id)
+      rows = page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func more() async {
+    guard let last = rows.last else { return }
+    loadingMore = true
+    do {
+      let page = try await OrbitSession.shared.dashboard().subscriptions(scope, status: "all", customer: customer.id, startingAfter: last.id)
+      rows = rows + page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loadingMore = false
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .none) {
+      if loading {
+        PageSkeleton(kind: .table, rows: 3, label: String(localized: "subscriptions.title"))
+      } else if let state = failure, rows.isEmpty {
+        StateView(state: state, onRetry: { Task { await load() } })
+      } else {
+        PageSection(
+          title: String(localized: "subscriptions.title"),
+          content: VStack(alignment: .leading, spacing: .lg) {
+            SubscriptionsTable(subscriptions: rows, empty: Text(String(localized: "customer.noSubscriptions")).font("body-2").foreground(.muted))
+            ListFooter(count: rows.count, hasMore: hasMore, loading: loadingMore, onMore: { Task { await more() } })
+          },
+        )
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(customer.id)") { await load() }
+  }
+}
+
+/// A customer's invoices (`Invoices` of the detail).
+struct CustomerInvoices: View {
+  let scope: DashboardScope
+  let customer: Customer
+  @State private var rows: [Invoice] = []
+  @State private var hasMore = false
+  @State private var loading = true
+  @State private var loadingMore = false
+  @State private var failure: ErrorState? = none
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      let page = try await OrbitSession.shared.dashboard().invoices(scope, customer: customer.id)
+      rows = page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func more() async {
+    guard let last = rows.last else { return }
+    loadingMore = true
+    do {
+      let page = try await OrbitSession.shared.dashboard().invoices(scope, customer: customer.id, startingAfter: last.id)
+      rows = rows + page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loadingMore = false
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .none) {
+      if loading {
+        PageSkeleton(kind: .table, rows: 3, label: String(localized: "invoices.title"))
+      } else if let state = failure, rows.isEmpty {
+        StateView(state: state, onRetry: { Task { await load() } })
+      } else {
+        PageSection(
+          title: String(localized: "invoices.title"),
+          content: VStack(alignment: .leading, spacing: .lg) {
+            InvoicesTable(invoices: rows, empty: Text(String(localized: "customer.noInvoices")).font("body-2").foreground(.muted))
+            ListFooter(count: rows.count, hasMore: hasMore, loading: loadingMore, onMore: { Task { await more() } })
+          },
+        )
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(customer.id)") { await load() }
+  }
+}
+
+/// One customer (`CustomerDetail`): the customer, its balance movements and what it is entitled to, read together.
+public struct CustomerDetail: View {
+  public let scope: DashboardScope
+  public let id: String
+  @State private var customer: Customer? = none
+  @State private var balance: [CustomerBalanceTransaction] = []
+  @State private var entitlements: [ActiveEntitlement] = []
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+  @Environment(\.locale) private var locale
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      let api = OrbitSession.shared.dashboard()
+      async let found = api.customer(scope, id)
+      async let moves = api.customerBalanceTransactions(scope, id)
+      async let held = api.activeEntitlements(scope, customer: id)
+      let read = try await found
+      let movements = try await moves
+      let entitled = try await held
+      customer = read
+      balance = movements.data
+      entitlements = entitled.data
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func isNotFound(_ state: ErrorState) -> Bool {
+    if case .notFound(_, _) = state { return true }
+    return false
+  }
+
+  func facts(_ customer: Customer) -> [Fact] {
+    var all: [Fact] = []
+    if let email = customer.email { all.append(Fact(label: String(localized: "list.column.email"), value: email)) }
+    all.append(Fact(label: String(localized: "list.column.created"), value: formatShortInstant(customer.created, locale: locale.identifier)))
+    return all
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      if loading {
+        PageSkeleton(kind: .detail, label: String(localized: "customer.title"))
+      } else if let state = failure {
+        // A 404 for this object (a first run is the page gate's): it does not exist in this mode.
+        if isNotFound(state) {
+          NotFoundState(title: String(localized: "customer.notFound"))
+        } else {
+          StateView(state: state, onRetry: { Task { await load() } })
+        }
+      } else if let found = customer {
+        DetailHeader(headline: found.name ?? found.email ?? found.id, id: found.id, facts: facts(found))
+        DetailLayout(
+          main: VStack(alignment: .leading, spacing: "2xl") {
+            PageSection(
+              title: String(localized: "customer.entitlements"),
+              description: String(localized: "customer.entitlementsIntro"),
+              content: VStack(alignment: .leading, spacing: .none) {
+                if entitlements.isEmpty {
+                  Text(String(localized: "customer.noEntitlements")).font("body-2").foreground(.muted)
+                } else {
+                  HStack(alignment: .center, spacing: .sm) {
+                    for entitlement in entitlements {
+                      Badge(entitlement.lookupKey).style(.subtle).tint(.success).size(.labelSmall).id(entitlement.id)
+                    }
+                  }
+                  .wrap()
+                }
+              },
+            )
+            CustomerSubscriptions(scope: scope, customer: found)
+            CustomerInvoices(scope: scope, customer: found)
+            PageSection(
+              title: String(localized: "customer.balanceTransactions"),
+              content: RowList(
+                isEmpty: balance.isEmpty,
+                empty: String(localized: "customer.noBalanceTransactions"),
+                items: VStack(alignment: .leading, spacing: .none) {
+                  for entry in balance {
+                    HStack(alignment: .center, spacing: .lg) {
+                      Text(formatSignedAmount(entry.amount, entry.currency)).font("body-2").weight(.semibold).selectable()
+                      Text(String(localized: "balance.type.\(entry.type)")).font("body-2").foreground(.muted)
+                      Text(String(localized: "balance.after", args: ["amount": formatSignedAmount(entry.endingBalance, entry.currency)])).font("caption-1").foreground(.muted)
+                      Text(formatInstant(entry.created, locale: locale.identifier)).font("caption-1").foreground(.muted)
+                    }
+                    .wrap()
+                    .padding(.vertical, .sm)
+                    .border(.border, .hairline, .bottom)
+                    .id(entry.id)
+                  }
+                },
+              ),
+            )
+          },
+          aside: PageSection(
+            title: String(localized: "customer.details"),
+            content: VStack(alignment: .leading, spacing: .none) {
+              Field(label: String(localized: "customer.field.id"), value: found.id, mono: true, stacked: true)
+              Field(label: String(localized: "customer.field.email"), value: found.email ?? "—", stacked: true)
+              Field(label: String(localized: "customer.field.currency"), value: found.currency ?? "—", stacked: true)
+              Field(
+                label: String(localized: "customer.field.balance"),
+                value: balanceWords(describeBalance(found.balance, found.currency)) ?? String(localized: "customer.balance.none"),
+                stacked: true,
+              )
+              if let clock = found.testClock {
+                Field(label: String(localized: "customer.field.testClock"), value: clock, mono: true, stacked: true)
+              }
+              Field(label: String(localized: "customer.field.created"), value: formatInstant(found.created, locale: locale.identifier), stacked: true)
+              CustomerLanguage(scope: scope, customer: found, onSaved: { updated in customer = updated })
+            },
+          ),
+        )
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(id)") { await load() }
+  }
+}
+
+/// The customer's language (`CustomerLanguage`, `preferred_locales`): receipts, invoices and dunning emails are written in its first
+/// entry. Editing it needs `billing:manage`, the gate every customer write sits behind.
+public struct CustomerLanguage: View {
+  public let scope: DashboardScope
+  public let customer: Customer
+  public let onSaved: (Customer) -> Void
+  /// The language being written, shown until the gateway answers.
+  @State private var saving: String? = none
+
+  func current() -> String { customer.preferredLocales.first ?? NO_CUSTOMER_LANGUAGE }
+
+  func options() -> [ChoiceOption] {
+    [ChoiceOption(value: NO_CUSTOMER_LANGUAGE, label: String(localized: "customer.language.none"))]
+      + ORBIT_CHECKOUT_LOCALES.map { ChoiceOption(value: $0, label: String(localized: "links.locale.\($0)")) }
+  }
+
+  func save(_ value: String) {
+    if value == current() || saving != none { return }
+    saving = value
+    Task {
+      do {
+        let updated = try await OrbitSession.shared.dashboard().updateCustomerLocales(scope, customer.id, locales: preferredLocalesFor(value))
+        toast.success(String(localized: "customer.language.saved"))
+        onSaved(updated)
+      } catch {
+        toast.error(describeError(error, fallback: String(localized: "error.generic")))
+      }
+      saving = none
+    }
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: .sm) {
+      Choice(
+        label: String(localized: "customer.field.language"),
+        value: saving ?? current(),
+        options: options(),
+        onChange: { value in save(value) },
+        disabled: !dashboardAbilities().can("money") || saving != none,
+        small: true,
+      )
+      if customer.preferredLocales.count > 1 {
+        Text(String(localized: "customer.language.list", args: ["languages": customer.preferredLocales.map { String(localized: "links.locale.\($0)") }.joined(separator: ", ")]))
+          .font("caption-1")
+          .foreground(.muted)
+      }
+      Text(String(localized: "customer.language.help")).font("caption-1").foreground(.muted)
+      PermissionNotice(action: "money")
+    }
+    .padding(.vertical, .sm)
+  }
+}
