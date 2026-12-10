@@ -1,0 +1,159 @@
+// Upload one file for one purpose and hand back its `file_…` (`src/ui/FileUploadField.tsx`), with the purposes' policies it explains a
+// refusal by (`src/disputes/evidence.ts`' `ORBIT_FILE_POLICIES`, `allowedExtensions`, `fileRefusal`, `formatBytes`).
+//
+// The policy (types, size) is checked here only to explain a refusal before a round trip; the gateway recognises the format from the
+// bytes and is the authority. The bytes go from the system's picker to the gateway (`multipart/form-data`): they are never read into
+// state, logged or kept. The original offered a web drop zone only; Bloom's document picker opens on the web and on Android alike.
+
+import OrbitApi
+import OrbitSession
+
+/// What a purpose takes: its file types and its largest size (`FILE_PURPOSE_POLICIES`, restated; the gateway stays the authority).
+public struct FilePolicy: Equatable {
+  public let types: [String]
+  public let maxBytes: Int
+}
+
+public let ORBIT_FILE_POLICIES: [String: FilePolicy] = [
+  "dispute_evidence": FilePolicy(types: ["pdf", "png", "jpg"], maxBytes: 5 * 1024 * 1024),
+  "business_logo": FilePolicy(types: ["png", "jpg"], maxBytes: 512 * 1024),
+  "identity_document": FilePolicy(types: ["pdf", "png", "jpg"], maxBytes: 10 * 1024 * 1024),
+  "additional_verification": FilePolicy(types: ["pdf", "png", "jpg"], maxBytes: 10 * 1024 * 1024),
+  // A report run's CSV: written by Peable, never uploaded (not an upload purpose).
+  "finance_report_run": FilePolicy(types: ["csv"], maxBytes: 64 * 1024 * 1024),
+  "tax_document": FilePolicy(types: ["pdf", "png", "jpg"], maxBytes: 10 * 1024 * 1024),
+]
+
+func policyOf(_ purpose: String) -> FilePolicy { ORBIT_FILE_POLICIES[purpose] ?? FilePolicy(types: [], maxBytes: 0) }
+
+/// Filename extensions a picker should offer for `purpose` (`jpg` also as `jpeg`).
+public func allowedExtensions(_ purpose: String) -> [String] {
+  var out: [String] = []
+  for type in policyOf(purpose).types {
+    if type == "jpg" {
+      out.append("jpg")
+      out.append("jpeg")
+    } else {
+      out.append(type)
+    }
+  }
+  return out
+}
+
+/// `5 MB`, `1.5 MB`, `512 KB`, `10 B`.
+public func formatBytes(_ bytes: Int) -> String {
+  let mb = 1024 * 1024
+  if bytes >= mb {
+    let tenths = (bytes * 10 + mb / 2) / mb
+    return tenths % 10 == 0 ? "\(tenths / 10) MB" : "\(tenths / 10).\(tenths % 10) MB"
+  }
+  if bytes >= 1024 { return "\((bytes + 512) / 1024) KB" }
+  return "\(bytes) B"
+}
+
+/// A friendly refusal before an upload the gateway would refuse anyway, or `none` when the file looks acceptable. Judged by extension
+/// and size only.
+public func fileRefusal(name: String, size: Int, purpose: String) -> String? {
+  let policy = policyOf(purpose)
+  let parts = name.components(separatedBy: ".")
+  let ext = parts.count > 1 ? (parts.last ?? "").lowercased() : ""
+  if ext.isEmpty || !allowedExtensions(purpose).contains(ext) {
+    return String(localized: "files.refusal.type", args: ["types": policy.types.map { $0.uppercased() }.joined(separator: ", ")])
+  }
+  if size > policy.maxBytes { return String(localized: "files.refusal.size", args: ["size": formatBytes(policy.maxBytes)]) }
+  if size == 0 { return String(localized: "files.refusal.empty") }
+  return none
+}
+
+/// The kinds the system's picker offers for a purpose.
+func pickerTypes(_ purpose: String) -> [UTType] {
+  var out: [UTType] = []
+  for type in policyOf(purpose).types {
+    switch type {
+    case "pdf":
+      out.append(.pdf)
+    case "png":
+      if let png = UTType(mimeType: "image/png") { out.append(png) }
+    case "jpg":
+      if let jpeg = UTType(mimeType: "image/jpeg") { out.append(jpeg) }
+    default:
+      out.append(.item)
+    }
+  }
+  return out
+}
+
+/// A stored file (`file_…`), as an upload answers.
+public struct FileObject: Codable, Equatable {
+  public let id: String
+  public var filename: String? = none
+}
+
+public struct FileUploadField: View {
+  public let scope: DashboardScope
+  /// Only a purpose a merchant may upload: a report's CSV is Peable's own output.
+  public let purpose: String
+  public let label: String
+  public var disabled: Bool = false
+  public let onUploaded: (FileObject) -> Void
+  @State private var uploading = false
+  @State private var progress = 0.0
+
+  // TODO(peable: `FILE_UPLOAD_ACTION` needs the scope's `callerMembership.permissions`, not decoded yet): the gateway's 403 refuses a person
+  // without the purpose's permission.
+
+  func choose() async {
+    if uploading { return }
+    let picked: [PickedDocument]
+    do {
+      picked = try await DocumentPicker.pick(pickerTypes(purpose))
+    } catch {
+      toast(String(localized: "files.unreadable"), type: "error")
+      return
+    }
+    guard let file = picked.first else { return }
+    defer { file.release() }
+    if let refusal = fileRefusal(name: file.name, size: file.size ?? 0, purpose: purpose) {
+      toast(refusal, type: "error")
+      return
+    }
+    uploading = true
+    progress = 0.1
+    do {
+      let response = try await OrbitSession.shared.dashboard().transport.client.upload(
+        .post,
+        dashboardPath(scope, "/files"),
+        file: file.url,
+        name: file.name,
+        field: "file",
+        mimeType: file.mimeType,
+        fields: ["purpose": purpose],
+        query: ["environment": scope.environment.rawValue],
+        onProgress: { share in progress = share },
+      )
+      let stored = try response.decode(FileObject.self)
+      progress = 1.0
+      onUploaded(stored)
+    } catch {
+      toast(describeError(error, fallback: String(localized: "files.failed")), type: "error")
+    }
+    uploading = false
+    progress = 0.0
+  }
+
+  public var body: some View {
+    let policy = policyOf(purpose)
+    VStack(alignment: .leading, spacing: "6") {
+      Button {
+        Icon(.upload).size(.sm)
+        Text(uploading ? "\(label) · \(Int(progress * 100.0))%" : label)
+      }
+      .style(.outline)
+      .size(.sm)
+      .disabled(disabled || uploading)
+      .label(label)
+      .onPress { Task { await choose() } }
+      Text("\(policy.types.map { $0.uppercased() }.joined(separator: ", ")) · \(formatBytes(policy.maxBytes))").font("caption-1").foreground(.muted)
+    }
+  }
+}

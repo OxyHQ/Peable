@@ -1,0 +1,36 @@
+// A labelled choice (`src/ui/Choice.tsx`): the caption above Bloom's `Picker` over plain value and label options, the one select every
+// Orbit filter and form uses.
+
+/// One option of a `Choice`.
+public struct ChoiceOption: Equatable {
+  public let value: String
+  public let label: String
+}
+
+public struct Choice: View {
+  public let label: String
+  @Binding public var value: String
+  public let options: [ChoiceOption]
+  public var placeholder: String? = none
+  public var disabled: Bool = false
+  /// The original's `size="sm"`: the filter rows' smaller select.
+  public var small: Bool = false
+
+  public var body: some View {
+    let current: String? = value
+    let selection = Binding(get: current, set: { (next: String?) in if let chosen = next { value = chosen } })
+    let picker = Picker(selection) {
+      for option in options {
+        Option(option.value, option.label).id(option.value)
+      }
+    }
+    .placeholder(placeholder ?? label)
+    .disabled(disabled)
+    .label(label)
+    VStack(alignment: .leading, spacing: "6") {
+      Text(label).font("caption-1").weight(.medium).foreground(.muted)
+      if small { picker.size(.sm) } else { picker }
+    }
+    .frame(width: .full)
+  }
+}

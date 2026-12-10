@@ -1,0 +1,24 @@
+import OrbitPage
+
+// Ported from src/disputes/evidence.test.ts's `fileRefusal` on main (the policies' pin against `FILE_PURPOSE_POLICIES` has no Bloom
+// twin). Localized text is the catalog's key in a test.
+
+test("a picker offers jpeg beside jpg") {
+  #expect(allowedExtensions("business_logo") == ["png", "jpg", "jpeg"])
+}
+
+test("it refuses a type or a size the purpose does not take") {
+  #expect(fileRefusal(name: "r.pdf", size: 10, purpose: "dispute_evidence") == none)
+  #expect(fileRefusal(name: "r.PDF", size: 10, purpose: "dispute_evidence") == none)
+  #expect(fileRefusal(name: "logo.pdf", size: 10, purpose: "business_logo") == "files.refusal.type")
+  #expect(fileRefusal(name: "noext", size: 10, purpose: "dispute_evidence") != none)
+  #expect(fileRefusal(name: "big.png", size: 600 * 1024, purpose: "business_logo") == "files.refusal.size")
+  #expect(fileRefusal(name: "empty.pdf", size: 0, purpose: "dispute_evidence") == "files.refusal.empty")
+}
+
+test("sizes read as the original wrote them") {
+  #expect(formatBytes(512 * 1024) == "512 KB")
+  #expect(formatBytes(5 * 1024 * 1024) == "5 MB")
+  #expect(formatBytes(1536 * 1024) == "1.5 MB")
+  #expect(formatBytes(10) == "10 B")
+}

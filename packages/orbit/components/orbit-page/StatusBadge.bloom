@@ -1,0 +1,12 @@
+// Orbit's status badges (`src/ui/StatusBadge.tsx`): a vocabulary's label in its tone, Bloom's subtle badge at the label size. Each
+// object's own badge (a payment's, a dispute's) lives beside its vocabulary; this is the one they are drawn with.
+
+/// A badge in one of Orbit's status tones, for a vocabulary with its own label function (`ToneBadge`).
+public struct ToneBadge: View {
+  public let tone: Tone
+  public let label: String
+
+  public var body: some View {
+    Badge(label).style(.subtle).tint(tone).size(.labelSmall)
+  }
+}
