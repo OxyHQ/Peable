@@ -5,6 +5,7 @@
 // same key and can never create the link twice; the stored body stays fixed until the result is known.
 
 import OrbitApi
+import OrbitFormat
 import OrbitPage
 import OrbitSession
 import ScopeKit

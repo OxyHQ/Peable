@@ -2,6 +2,7 @@
 // (country and business type); with one, its status, the hosted onboarding, what the provider still waits on, its capabilities and its
 // business profile.
 
+import MoneyKit
 import OrbitApi
 import OrbitFormat
 import OrbitPage
@@ -110,8 +111,8 @@ struct Onboarding: View {
       content: VStack(alignment: .leading, spacing: .md) {
         PermissionNotice(action: .money)
         HStack(spacing: .sm) {
-          Button(String(localized: "account.onboarding.\(action)"))
-            .style(action == "update" ? .outline : .solid)
+          Button(String(localized: "account.onboarding.\(action.rawValue)"))
+            .style(action == .update ? .outline : .solid)
             .disabled(!canPerform(.money) || opening)
             .onPress { open() }
         }

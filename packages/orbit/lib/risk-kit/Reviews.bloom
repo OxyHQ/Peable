@@ -94,9 +94,3 @@ public func ruleActionTone(_ action: String) -> Tone {
 
 public func ruleActionLabel(_ action: String) -> String { labelFor("radar.action", action) }
 
-
-/// A 404 for the object itself (a first run is the page gate's): it does not exist in this mode.
-public func isNotFoundState(_ state: ErrorState) -> Bool {
-  if case .notFound(_, _) = state { return true }
-  return false
-}

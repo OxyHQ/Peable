@@ -2,6 +2,7 @@
 // prices it again either way. With it, the catalog picker every price-lined builder adds a line with (`PricePicker` of
 // `src/links/LinkLinesEditor.tsx`) and the customer picker.
 
+import CatalogKit
 import OrbitApi
 import OrbitFormat
 import OrbitPage

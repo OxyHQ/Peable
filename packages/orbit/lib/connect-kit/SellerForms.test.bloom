@@ -1,4 +1,5 @@
 import ConnectKit
+import MoneyKit
 import OrbitApi
 
 // `src/connect/forms.test.ts` on main, case for case.

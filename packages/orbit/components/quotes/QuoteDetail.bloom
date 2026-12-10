@@ -1,6 +1,7 @@
 // One quote (`app/(orbit)/quotes/[id].tsx`): its total, status and id with its key facts, what its status allows, its lines and totals and
 // its timeline, beside every attribute it has.
 
+import CatalogKit
 import OrbitApi
 import OrbitFormat
 import OrbitPage

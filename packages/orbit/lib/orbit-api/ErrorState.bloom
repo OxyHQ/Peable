@@ -54,3 +54,9 @@ public func isDegrading(_ state: ErrorState) -> Bool {
     return false
   }
 }
+
+/// Whether a page's failure is a not found (an id that names nothing in this mode).
+public func isNotFoundState(_ state: ErrorState) -> Bool {
+  if case .notFound(_, _) = state { return true }
+  return false
+}

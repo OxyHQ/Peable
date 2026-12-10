@@ -8,12 +8,6 @@ import OrbitPage
 import OrbitSession
 import ScopeKit
 
-/// Whether a detail page's read failed because its object does not exist in this mode (`isNotFound`).
-public func isNotFoundState(_ state: ErrorState) -> Bool {
-  if case .notFound(_, _) = state { return true }
-  return false
-}
-
 /// A write's refusal, in the gateway's words (`fail`).
 func failToast(_ error: Error) {
   toast.error(describeError(error, fallback: String(localized: "error.generic")))

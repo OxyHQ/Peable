@@ -1,6 +1,7 @@
 // The pieces the Quotes screens share (`src/quotes/QuoteParts.tsx`): a status's words and badge, the table of quotes, a price's label
 // (`formatPriceLabel` of `src/catalog/productForm.ts`) and an attribute whose value is a view.
 
+import CatalogKit
 import OrbitApi
 import OrbitFormat
 import QuotesKit
@@ -21,22 +22,6 @@ public struct QuoteStatusBadge: View {
   public var body: some View {
     Badge(quoteStatusLabel(status)).style(.subtle).tint(quoteStatusTone(status)).size(.labelSmall)
   }
-}
-
-/// A catalog price as one line (`formatPriceLabel`): `19.99 EUR / month`, `500.00 EUR every 3 months`, `Tiered (graduated) · EUR / month`.
-public func formatPriceLabel(_ price: Price) -> String {
-  let tiers = price.tiersMode.map { " (\(quoteLabel("price.tiersMode", $0)))" } ?? ""
-  let amount = price.billingScheme == "tiered" || price.unitAmount == none
-    ? "\(String(localized: "product.price.tiered"))\(tiers) · \(price.currency)"
-    : formatAmount(price.unitAmount, price.currency)
-  guard let recurring = price.recurring else { return amount }
-  if recurring.intervalCount == 1 {
-    return String(localized: "price.label.per", args: ["amount": amount, "interval": quoteLabel("price.unit.one", recurring.interval)])
-  }
-  return String(
-    localized: "price.label.every",
-    args: ["amount": amount, "count": "\(recurring.intervalCount)", "intervals": quoteLabel("price.unit.other", recurring.interval)],
-  )
 }
 
 /// A catalog Price as the quote builder holds it (`choiceOf`, over `priceChoiceOf`).

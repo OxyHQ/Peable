@@ -2,6 +2,7 @@
 // still wants, its settlements, beside its account's state and its FairCoin half.
 
 import ConnectKit
+import MoneyKit
 import OrbitApi
 import OrbitFormat
 import OrbitPage

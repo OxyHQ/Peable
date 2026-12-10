@@ -1,6 +1,7 @@
 // The pure half of Orbit's Connect screens (`src/connect/forms.ts`): what their forms send, and how a seller's state reads. A seller is
 // a MARKETPLACE's seller (`ca_…`, role seller); the merchant's own account is the Account page, never one of these.
 
+import MoneyKit
 import OrbitApi
 import OrbitFormat
 
@@ -137,31 +138,12 @@ public func canReverse(_ transfer: Transfer) -> Bool {
     && reversibleAmount(amount: transfer.amount, reversed: transfer.amountReversed) != "0"
 }
 
-/// What a person typed (`12.5`, `1,000.00`) as base units of `currency` (`"1250"`), exactly, or `none` when it is not a positive
-/// amount with at most the currency's decimals (`parseAmountInput`). Never through a float.
-public func parseAmountInput(_ text: String, _ currency: String) -> String? {
-  guard let decimals = ORBIT_CURRENCY_DECIMALS[normalizeCurrency(currency)] else { return none }
-  let cleaned = text.trimmed().replacingOccurrences(of: ",", with: "")
-  let parts = cleaned.components(separatedBy: ".")
-  if parts.count > 2 { return none }
-  let whole = parts[0]
-  let fraction = parts.count == 2 ? parts[1] : ""
-  if whole.isEmpty || !allDigits(whole) || (!fraction.isEmpty && !allDigits(fraction)) { return none }
-  if fraction.count > decimals { return none }
-  var units = "\(whole)\(fraction.paddingEnd(to: decimals, with: "0"))"
-  while units.count > 1 && units.hasPrefix("0") { units = String(units.dropFirst()) }
-  return units == "0" ? none : units
-}
-
 func allDigits(_ text: String) -> Bool {
   for index in 0..<text.count {
     if Int(text[index..<(index + 1)]) == none { return false }
   }
   return true
 }
-
-/// Decimal places the amount field takes for `currency` (for the hint).
-public func amountDecimals(_ currency: String) -> Int { ORBIT_CURRENCY_DECIMALS[normalizeCurrency(currency)] ?? 0 }
 
 /// The amount of a reversal, in the settlement's currency: positive, no more decimals than the currency has, and no more than is left.
 public enum ReversalAmount: Equatable {

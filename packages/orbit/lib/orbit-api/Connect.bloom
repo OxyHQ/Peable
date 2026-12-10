@@ -2,15 +2,6 @@
 // `@peable.to/shared-types`) and the routes the Connect screens call (`dashboardApi.connectedAccounts` and `dashboardApi.transfers` of
 // `src/api/dashboard.ts`). A seller is a MARKETPLACE's seller (`ca_…`, role seller); the merchant's own account is never one of these.
 
-/// What the provider still wants of an account (`AccountRequirements`): identifiers, never values.
-public struct SellerRequirements: Codable, Equatable {
-  @CodingKey("currently_due") public var currentlyDue: [String] = []
-  @CodingKey("eventually_due") public var eventuallyDue: [String] = []
-  @CodingKey("past_due") public var pastDue: [String] = []
-  @CodingKey("pending_verification") public var pendingVerification: [String] = []
-  @CodingKey("disabled_reason") public let disabledReason: String?
-}
-
 /// A seller's FairCoin half: its chain, whether the seller has registered their key, and the one Oxy user who may.
 public struct ConnectedAccountFaircoin: Codable, Equatable {
   public let network: String
@@ -32,7 +23,7 @@ public struct ConnectedAccount: Codable, Equatable {
   @CodingKey("charges_enabled") public var chargesEnabled: Bool = false
   @CodingKey("transfers_capability") public let transfersCapability: String?
   @CodingKey("card_payments_capability") public let cardPaymentsCapability: String?
-  public let requirements: SellerRequirements
+  public let requirements: AccountRequirements
   @CodingKey("last_synced_at") public let lastSyncedAt: Int?
   public let created: Int
 }

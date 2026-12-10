@@ -3,6 +3,7 @@
 // run, and whether the list must keep refreshing.
 
 import OrbitApi
+import OrbitFormat
 
 let DAY = 86400
 
@@ -45,11 +46,6 @@ public func reportFormErrorKey(_ error: ReportRunFormError) -> String {
 /// `n` written with at least two digits.
 func twoDigits(_ n: Int) -> String { "\(n)".paddingStart(to: 2, with: "0") }
 
-/// The UTC day holding `seconds`, as `YYYY-MM-DD` (`utcDay`).
-public func utcDay(_ seconds: Int) -> String {
-  let parts = Date(timeIntervalSince1970: Double(seconds)).components(utc: true)
-  return "\("\(parts.year)".paddingStart(to: 4, with: "0"))-\(twoDigits(parts.month))-\(twoDigits(parts.day))"
-}
 
 /// Unix seconds of a UTC calendar day's midnight (`month` 1–12).
 func utcMidnightOf(_ year: Int, _ month: Int, _ day: Int) -> Int {

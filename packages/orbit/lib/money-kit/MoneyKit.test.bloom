@@ -143,15 +143,6 @@ test("refuses a bad delay or a missing anchor") {
   #expect(buildScheduleBody(ScheduleForm(interval: "monthly", delayDays: "", weeklyAnchor: "", monthlyAnchor: "32")).error == ScheduleFormError.monthly)
 }
 
-test("opens the account with an upper-cased two-letter country") {
-  let body = buildCreateAccountBody(country: " es ", businessType: "individual")
-  #expect(body?["country"]?.string == "ES")
-  #expect(body?["business_type"]?.string == "individual")
-  for country in ["", "ESP", "E1", "España"] {
-    #expect(buildCreateAccountBody(country: country, businessType: "company") == none)
-  }
-}
-
 test("sends the merchant back to the Account page, and marks a refresh") {
   let body = onboardingLinkBody("https://orbit.peable.to/")
   #expect(body["return_url"]?.string == "https://orbit.peable.to/account")

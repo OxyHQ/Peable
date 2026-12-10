@@ -63,13 +63,6 @@ func daysFromCivil(_ year: Int, _ month: Int, _ day: Int) -> Int {
   return era * 146097 + doe - 719468
 }
 
-/// An instant's day in UTC, `YYYY-MM-DD` (`utcDay`).
-public func utcDay(_ seconds: Int) -> String {
-  let days = seconds >= 0 ? seconds / 86400 : (seconds - 86399) / 86400
-  let (year, month, day) = civilFromDays(days)
-  return "\(year)-\("\(month)".paddingStart(to: 2, with: "0"))-\("\(day)".paddingStart(to: 2, with: "0"))"
-}
-
 /// The last second of a typed `YYYY-MM-DD` in UTC (`Date.parse(day + "T23:59:59Z") / 1000`): when a contribution ends. `none` for a text
 /// that is not a date.
 public func endOfUtcDay(_ day: String) -> Int? {

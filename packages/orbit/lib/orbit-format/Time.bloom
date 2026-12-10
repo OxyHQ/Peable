@@ -52,3 +52,9 @@ public func formatRelative(_ seconds: Int, now: Int) -> String {
   if parts.value == 0 { return String(localized: "time.now") }
   return String(localized: parts.future ? "time.future" : "time.past", args: ["value": "\(parts.value)", "unit": parts.unit])
 }
+
+/// The UTC day holding `seconds`, as `YYYY-MM-DD` (`utcDay`).
+public func utcDay(_ seconds: Int) -> String {
+  let parts = Date(timeIntervalSince1970: Double(seconds)).components(utc: true)
+  return "\("\(parts.year)".paddingStart(to: 4, with: "0"))-\("\(parts.month)".paddingStart(to: 2, with: "0"))-\("\(parts.day)".paddingStart(to: 2, with: "0"))"
+}
