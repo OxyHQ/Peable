@@ -1,0 +1,14 @@
+import OrbitPage
+import Quotes
+
+/// A new quote (`/quotes/new`): a draft for one customer.
+// TODO(orbit: dashboard permissions): the original shows the permission notice instead of the builder without `money`.
+struct NewQuoteScreen: View {
+  var body: some View {
+    OrbitScreen(
+      title: String(localized: "quotes.new"),
+      description: String(localized: "quotes.newIntro"),
+      content: { scope in QuoteBuilder(scope: scope).id("\(scope.applicationId):\(scope.environment.rawValue)") },
+    )
+  }
+}

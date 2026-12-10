@@ -1,0 +1,17 @@
+import OrbitPage
+import Quotes
+
+/// Quotes (`/quotes`), filtered by status.
+struct QuotesScreen: View {
+  @State private var status = "all"
+
+  var body: some View {
+    OrbitScreen(
+      title: String(localized: "quotes.title"),
+      description: String(localized: "quotes.description"),
+      actions: NewQuoteAction(),
+      filters: QuoteStatusFilter(status: $status),
+      content: { scope in QuoteList(scope: scope, status: status) },
+    )
+  }
+}

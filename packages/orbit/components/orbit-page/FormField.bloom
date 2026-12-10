@@ -1,0 +1,36 @@
+// A labelled text field with an optional hint, the one input every Orbit form uses (`src/ui/FormField.tsx`): Bloom's `TextField` (or its
+// many-line `TextEditor`) under a label, the hint under it, painted as wrong when the form refused it.
+
+public struct FormField: View {
+  public let label: String
+  public let value: String
+  public let onChange: (String) -> Void
+  public var hint: String? = none
+  public var placeholder: String? = none
+  public var disabled: Bool = false
+  public var invalid: Bool = false
+  public var multiline: Bool = false
+  /// Bloom's `keyboard` token (`number-pad`, `decimal-pad`, `email-address`…).
+  public var keyboard: Keyboard = .default
+  /// Capitalize as typed (the original's `autoCapitalize`): `none`, `characters`, `words`, `sentences`.
+  public var autocapitalize: Autocapitalize = .none
+
+  public var body: some View {
+    let text = Binding(get: value, set: { next in onChange(next) })
+    VStack(alignment: .leading, spacing: "6") {
+      Label(label).size(.sm)
+      TextField(text, label)
+        .placeholder(placeholder ?? " ")
+        .invalid(invalid)
+        .multiline(multiline)
+        .keyboard(keyboard)
+        .autocapitalize(autocapitalize)
+        .autocorrect(false)
+        .disabled(disabled)
+      if let hint = hint {
+        Text(hint).font("caption-1").foreground(invalid ? .destructive : .muted)
+      }
+    }
+    .frame(width: .full)
+  }
+}

@@ -1,0 +1,99 @@
+// Quotes (`app/(orbit)/quotes/index.tsx`): the application's quotes in this mode, newest first, a page at a time, filtered by status.
+
+import OrbitApi
+import OrbitPage
+import OrbitSession
+import QuotesKit
+
+/// "All statuses", the filter's first choice.
+let ALL_QUOTE_STATUSES = "all"
+
+/// The status filter (`Choice` over every status), built at render: the language can change while Orbit is open.
+public struct QuoteStatusFilter: View {
+  @Binding var status: String
+
+  func options() -> [ChoiceOption] {
+    [ChoiceOption(value: ALL_QUOTE_STATUSES, label: String(localized: "quotes.filter.all"))]
+      + ORBIT_QUOTE_STATUSES.map { value in ChoiceOption(value: value, label: quoteStatusLabel(value)) }
+  }
+
+  public var body: some View {
+    Choice(label: String(localized: "quotes.filter"), value: status, options: options(), onChange: { next in status = next }, small: true)
+      .frame(width: "224")
+  }
+}
+
+/// The page's primary action: a new quote.
+// TODO(orbit: dashboard permissions): the original disables it without `money` (`useDashboardPermissions`); the scope does not read the
+// person's application permissions yet, so the gateway's refusal is what says no.
+public struct NewQuoteAction: View {
+  public var body: some View {
+    Button(String(localized: "quotes.new")).style(.solid).onPress { push(href: "/quotes/new") }
+  }
+}
+
+public struct QuoteList: View {
+  public let scope: DashboardScope
+  public let status: String
+  @State private var rows: [Quote] = []
+  @State private var hasMore = false
+  @State private var loading = true
+  @State private var loadingMore = false
+  @State private var failure: ErrorState? = none
+
+  func filter() -> String? { status == ALL_QUOTE_STATUSES ? none : status }
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      let page = try await OrbitSession.shared.dashboard().quotes(scope, status: filter())
+      rows = page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func more() async {
+    guard let last = rows.last else { return }
+    loadingMore = true
+    do {
+      let page = try await OrbitSession.shared.dashboard().quotes(scope, status: filter(), startingAfter: last.id)
+      rows = rows + page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loadingMore = false
+  }
+
+  func empty() -> View {
+    if filter() != none {
+      EmptyState(String(localized: "quotes.empty.title")).style(.compact).description(String(localized: "quotes.empty.body"))
+    } else {
+      ListEmpty(
+        title: String(localized: "quotes.empty.firstTitle"),
+        description: String(localized: "quotes.empty.firstBody"),
+        actionLabel: String(localized: "quotes.new"),
+        onAction: { push(href: "/quotes/new") },
+        docs: "billing",
+      )
+    }
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: .lg) {
+      if loading {
+        PageSkeleton(kind: .table, label: String(localized: "quotes.title"))
+      } else if let state = failure, rows.isEmpty {
+        StateView(state: state, onRetry: { Task { await load() } })
+      } else {
+        QuotesTable(quotes: rows, empty: empty())
+        ListFooter(count: rows.count, hasMore: hasMore, loading: loadingMore, onMore: { Task { await more() } })
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(status)") { await load() }
+  }
+}

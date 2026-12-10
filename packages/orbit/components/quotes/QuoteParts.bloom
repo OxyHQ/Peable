@@ -1,0 +1,143 @@
+// The pieces the Quotes screens share (`src/quotes/QuoteParts.tsx`): a status's words and badge, the table of quotes, a price's label
+// (`formatPriceLabel` of `src/catalog/productForm.ts`) and an attribute whose value is a view.
+
+import OrbitApi
+import OrbitFormat
+import QuotesKit
+
+/// The words for one value of a vocabulary (`labelFor`): the catalog's, or the raw value itself.
+func quoteLabel(_ prefix: String, _ value: String) -> String {
+  let key = "\(prefix).\(value)"
+  let label = String(localized: key)
+  return label == key ? value : label
+}
+
+public func quoteStatusLabel(_ status: String) -> String { quoteLabel("quoteStatus", status) }
+
+/// A quote's status as a badge (`QuoteStatusBadge`).
+public struct QuoteStatusBadge: View {
+  public let status: String
+
+  public var body: some View {
+    Badge(quoteStatusLabel(status)).style(.subtle).tint(quoteStatusTone(status)).size(.labelSmall)
+  }
+}
+
+/// A catalog price as one line (`formatPriceLabel`): `19.99 EUR / month`, `500.00 EUR every 3 months`, `Tiered (graduated) · EUR / month`.
+public func formatPriceLabel(_ price: QuotePrice) -> String {
+  let tiers = price.tiersMode.map { " (\(quoteLabel("price.tiersMode", $0)))" } ?? ""
+  let amount = price.billingScheme == "tiered" || price.unitAmount == none
+    ? "\(String(localized: "product.price.tiered"))\(tiers) · \(price.currency)"
+    : formatAmount(price.unitAmount, price.currency)
+  guard let recurring = price.recurring else { return amount }
+  if recurring.intervalCount == 1 {
+    return String(localized: "price.label.per", args: ["amount": amount, "interval": quoteLabel("price.unit.one", recurring.interval)])
+  }
+  return String(
+    localized: "price.label.every",
+    args: ["amount": amount, "count": "\(recurring.intervalCount)", "intervals": quoteLabel("price.unit.other", recurring.interval)],
+  )
+}
+
+/// A catalog Price as the quote builder holds it (`choiceOf`, over `priceChoiceOf`).
+public func quotePriceChoice(_ price: QuotePrice, productName: String) -> QuotePriceChoice {
+  QuotePriceChoice(
+    id: price.id,
+    currency: price.currency,
+    type: price.type,
+    active: price.active,
+    label: formatPriceLabel(price),
+    productName: productName,
+    interval: intervalOf(price.recurring),
+  )
+}
+
+/// A stored line (its Price expanded) as the builder's line (`lineOfItem`); `none` for a line without a catalog price.
+public func lineOfItem(_ item: QuoteLineItem) -> QuoteLineForm? {
+  guard let price = quoteLinePrice(item) else { return none }
+  return QuoteLineForm(price: quotePriceChoice(price, productName: item.description), quantity: "\(item.quantity)")
+}
+
+/// An attribute whose value is a view (a link, a badge): the row `Field` draws, with a view where its text would be.
+// TODO(orbit: one Field): `OrbitPage.Field` takes text only; the original's `Field` takes any value.
+struct QuoteViewField: View {
+  let label: String
+  let value: View
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: "2xs") {
+      Text(label).font("caption-1").weight(.medium).foreground(.muted)
+      value
+    }
+    .padding(.vertical, .sm)
+    .border(.border, .hairline, .bottom)
+    .frame(width: .full)
+  }
+}
+
+/// An id that opens its object, in a detail's side panel.
+struct QuoteLinkValue: View {
+  let id: String
+  let href: String
+
+  var body: some View {
+    Button(id).style(.plain).size(.sm).link(href).onPress { push(href: href) }
+  }
+}
+
+/// Quotes, Stripe's table (`QuotesTable`): total on the right, status, number, customer, expiry, created; a row opens it.
+public struct QuotesTable: View {
+  public let quotes: [Quote]
+  public let empty: View
+  @Environment(\.locale) private var locale
+
+  public var body: some View {
+    let lang = locale.identifier
+    Table {
+      TableHeader {
+        TableColumn(String(localized: "list.column.total")).share(2).minWidth("120").align(.end)
+        TableColumn(String(localized: "list.column.status")).share(2).minWidth("120")
+        TableColumn(String(localized: "list.column.number")).share(2).minWidth("160")
+        TableColumn(String(localized: "list.column.customer")).share(2).minWidth("160")
+        TableColumn(String(localized: "quotes.column.expires")).share(2).minWidth("128")
+        TableColumn(String(localized: "list.column.created")).share(2).minWidth("128")
+      }
+      TableBody {
+        for quote in quotes {
+          TableRow {
+            TableCell(Text(formatSignedAmount(quote.amountTotal, quote.currency)).font("body-2").weight(.semibold).monospacedDigit().selectable())
+              .share(2)
+              .minWidth("120")
+              .align(.end)
+            TableCell(QuoteStatusBadge(status: quote.status)).share(2).minWidth("120")
+            TableCell(
+              VStack(alignment: .leading, spacing: .none) {
+                Text(quote.number ?? String(localized: "quote.draftNumber")).font("body-2").font("mono").lines(1)
+                if let header = quote.header {
+                  Text(header).font("caption-1").foreground(.muted).lines(1)
+                }
+              },
+            )
+            .share(2)
+            .minWidth("160")
+            TableCell(Text(referenceId(quote.customer) ?? "—").font("body-2").font("mono").lines(1)).share(2).minWidth("160")
+            TableCell(Text(formatShortInstant(quote.expiresAt, locale: lang)).font("body-2").foreground(.muted).help(formatInstant(quote.expiresAt, locale: lang)))
+              .share(2)
+              .minWidth("128")
+            TableCell(Text(formatShortInstant(quote.created, locale: lang)).font("body-2").foreground(.muted).help(formatInstant(quote.created, locale: lang)))
+              .share(2)
+              .minWidth("128")
+          }
+          .onPress { push(href: "/quotes/\(quote.id)") }
+          .cursor(.pointer)
+          .label("\(String(localized: "quote.title")) \(quote.number ?? quote.id)")
+          .id(quote.id)
+        }
+      }
+      .emptyState(empty)
+    }
+    .size(.sm)
+    .minWidth("768")
+    .label(String(localized: "quotes.title"))
+  }
+}

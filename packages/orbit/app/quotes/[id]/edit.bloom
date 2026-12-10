@@ -1,0 +1,15 @@
+import OrbitPage
+import Quotes
+
+/// A draft quote, edited (`/quotes/<qt_…>/edit`; the original's `/quotes/new?id=qt_…`, the id now in the path).
+struct EditQuoteScreen: View {
+  let id: String
+
+  var body: some View {
+    OrbitScreen(
+      title: String(localized: "quote.edit.title"),
+      description: String(localized: "quote.edit.intro"),
+      content: { scope in QuoteDraftEditor(scope: scope, id: id) },
+    )
+  }
+}

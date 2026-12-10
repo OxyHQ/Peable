@@ -1,0 +1,11 @@
+import OrbitPage
+import Quotes
+
+/// One quote (`/quotes/<qt_…>`).
+struct QuoteScreen: View {
+  let id: String
+
+  var body: some View {
+    OrbitScreen(title: String(localized: "quote.title"), content: { scope in QuoteDetail(scope: scope, id: id) })
+  }
+}

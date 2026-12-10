@@ -1,0 +1,25 @@
+// A switch with its label and an optional hint, the one on/off control Orbit forms use (`src/ui/Toggle.tsx`). Named `ToggleField`: Bloom's
+// own switch is `Toggle`.
+
+public struct ToggleField: View {
+  public let label: String
+  public let value: Bool
+  public let onChange: (Bool) -> Void
+  public var hint: String? = none
+  public var disabled: Bool = false
+
+  public var body: some View {
+    HStack(alignment: .center, spacing: .lg) {
+      VStack(alignment: .leading, spacing: "2xs") {
+        Text(label).font("body-2").weight(.medium)
+        if let hint = hint {
+          Text(hint).font("caption-1").foreground(.muted)
+        }
+      }
+      .grow()
+      Toggle(Binding(get: value, set: { next in onChange(next) })).disabled(disabled).label(label)
+    }
+    .padding(.vertical, "2xs")
+    .frame(width: .full)
+  }
+}
