@@ -1,0 +1,100 @@
+// The FairCoin hand-off: a payment the Peable wallet pays, as the `peable://pay` link a phone opens and the QR of the
+// same link a desktop shows for the phone to scan. The link is the SDK's (`@peable.to/sdk/checkout`'s
+// `payDeepLink.ts`): its parameter names and percent-encoding match the wallet's parser byte for byte. Pure: it builds
+// the request and draws it; it never signs, holds a key or moves money.
+
+import PeableWire
+
+/// The `peable://pay` scheme and host, the wallet's `PAYMENT_REQUEST_PREFIX`.
+public let PAYMENT_REQUEST_PREFIX = "peable://pay"
+
+/// Why a payment has no wallet link: it is not a chain payment (a card payment's `faircoin` is none), or it has no output.
+public struct PayLinkUnavailable: Error, Equatable {
+  public let reason: String
+}
+
+/// The `peable://pay?…` link of a payment to ONE address, or of the ordered `outputs` of a payment that pays several
+/// accounts in one transaction (ADR 0021 D6: `outputs` and NO `address`, so a wallet that predates it refuses the
+/// request rather than paying the whole amount to the first seller). Each pair is `percentEncoded` (JS's
+/// `encodeURIComponent`), never form-encoded: the wallet `decodeURIComponent`s each side raw.
+public func buildPayDeepLink(
+  intentId: String,
+  clientSecret: String,
+  outputs: [FaircoinOutput],
+  amount: String,
+  network: String,
+) throws -> String {
+  if outputs.isEmpty { throw PayLinkUnavailable(reason: "a FairCoin payment request needs an output") }
+  let destination: (String, String) = outputs.count == 1
+    ? ("address", outputs[0].address)
+    : ("outputs", outputs.map { "\($0.address):\($0.amount)" }.joined(separator: ","))
+  let pairs: [(String, String)] = [
+    ("intent", intentId),
+    ("secret", clientSecret),
+    destination,
+    ("amount", amount),
+    ("network", network),
+  ]
+  let query = pairs.map { "\(percentEncoded($0.0))=\(percentEncoded($0.1))" }.joined(separator: "&")
+  return "\(PAYMENT_REQUEST_PREFIX)?\(query)"
+}
+
+/// The link of a payment, refusing any payment that is not a chain payment (a `?? ""` here would mint a link to an empty
+/// address that the wallet's parser accepts).
+public func payDeepLinkFor(_ intent: PaymentIntent) throws -> String {
+  guard intent.rail == "faircoin", let chain = intent.faircoin else {
+    throw PayLinkUnavailable(reason: "the '\(intent.rail)' rail has no wallet deep link; it is not a chain payment")
+  }
+  return try buildPayDeepLink(
+    intentId: intent.id,
+    clientSecret: intent.client_secret,
+    outputs: chain.outputs,
+    amount: intent.amount,
+    network: chain.network,
+  )
+}
+
+/// Whether ANY FairCoin wallet can pay it: a `faircoin:` URI names one address, so a payment of several outputs is the
+/// Peable wallet's only.
+public func payableByExternalWallet(_ intent: PaymentIntent) -> Bool { (intent.faircoin?.outputs.count ?? 0) == 1 }
+
+/// The size, in points, the hand-off's QR is drawn at (the hosted checkout's 200).
+public let PAY_QR_SIZE: Double = 200
+
+/// The hand-off of one payment request: on a phone-width screen the button that opens the wallet; wider, the QR of the
+/// same link for a phone to scan and its hint. The host names the words in its own language.
+///
+/// The original chose by the device's user agent (`/Android|iPhone|iPad|iPod/`); Bloom gives a page no user agent, so
+/// the choice is the width's (`md`, 768): the button below it, the QR from it. Both are in the page from its first
+/// paint and the width decides which one shows, so nothing moves once it is drawn.
+public struct PayHandoff: View {
+  /// The `peable://pay` link (`payDeepLinkFor`).
+  public let link: String
+  /// The button's words ("Pay with Peable").
+  public let payLabel: String
+  /// The words under the QR ("Scan with the Peable app").
+  public let scanHint: String
+  /// The QR's name for assistive technology.
+  public let qrLabel: String
+
+  public var body: some View {
+    VStack(spacing: .md) {
+      Button(payLabel).style(.solid).size(.lg).frame(width: .full).link(link)
+        .when(.md) { v in v.hidden() }
+      VStack(spacing: .sm) {
+        if let code = QRCode.encode(link) {
+          QRCodeView(code: code, moduleSize: PAY_QR_SIZE / Double(code.size + 8))
+            .corner(.md)
+            .clipped()
+            .label(qrLabel)
+        }
+        Text(scanHint).font(.sm).foreground(.muted).textAlign(.center)
+      }
+      .align(.center)
+      .hidden()
+      .when(.md) { v in v.hidden(false) }
+    }
+    .align(.center)
+    .frame(width: .full)
+  }
+}

@@ -1,0 +1,112 @@
+import CheckoutClient
+import CheckoutConfig
+import CheckoutErrors
+import CheckoutFlow
+import CheckoutShell
+import CheckoutText
+import MerchantBrand
+import PeableWire
+
+/// Every message of the SDK's embed protocol carries these, so stray `postMessage` traffic is ignored (`embedProtocol.ts`).
+let EMBED_MESSAGE_SOURCE = "peable-checkout"
+let EMBED_PROTOCOL_VERSION = 1
+
+/// `/embed/<session>#cs=…&origin=…&locale=`: the embedded checkout, framed by `PeableCheckout.mountCheckout` on the
+/// merchant's page (`EmbedRoute`). The checkout itself is the session page's, embedded: no back link of its own, and the
+/// end is the host's to act on.
+///
+/// It speaks the SDK's embed protocol (`embedProtocol.ts`) through Bloom's `EmbeddingPage`: every message goes to the page
+/// around the frame at the host's origin only (the `origin` of the fragment), so a page that framed it under another origin
+/// hears nothing; a host message is read only from that origin and the parent window, about this session, and can only
+/// restyle. `complete` is posted only once the gateway reports the session complete, and the frame never navigates itself.
+struct EmbedScreen: View {
+  let sessionId: String
+  @State private var session: CheckoutSessionPublic? = none
+  @State private var failure: LoadFailure? = none
+  /// The host's restyle: the seed of the colour it asked for, over the merchant's.
+  @State private var restyle: String? = none
+  /// The host's `appearance` as it sent it, for the card fields (each value checked where it is used).
+  @State private var hostAppearance: JSONValue? = none
+
+  func secret() -> String? { fragmentValue("cs", path: "/embed/\(sessionId)") }
+
+  /// The host's origin as `URL.origin` spells it, from the fragment; none for anything else.
+  func hostOrigin() -> String? {
+    guard let given = fragmentValue("origin", path: "/embed/\(sessionId)"), let url = URL.parse(given) else { return none }
+    if url.scheme != "https" && url.scheme != "http" { return none }
+    return "\(url.scheme)://\(url.host)\(url.port.map { ":\($0)" } ?? "")"
+  }
+
+  /// One frame message to the host, in the protocol's envelope; nothing when the page is not framed.
+  func post(_ type: String, _ fields: [String: JSONValue] = [:]) {
+    guard let origin = hostOrigin() else { return }
+    var message = fields
+    message["type"] = String.encode(type)
+    message["session_id"] = String.encode(sessionId)
+    message["source"] = String.encode(EMBED_MESSAGE_SOURCE)
+    message["version"] = Int.encode(EMBED_PROTOCOL_VERSION)
+    _ = EmbeddingPage.post(jsonObject(message), to: origin)
+  }
+
+  /// The fragment is the host's: its secret must be this session's (`<session>_secret_…`).
+  func valid() -> Bool { (secret() ?? "").hasPrefix("\(sessionId)_secret_") }
+
+  func pageLocale() -> String {
+    resolveLocale(override: fragmentValue("locale", path: "/embed/\(sessionId)"), merchant: session?.locale, browser: browserLanguages())
+  }
+
+  var body: some View {
+    let page = pageLocale()
+    VStack(alignment: .leading, spacing: .none) {
+      if !valid() {
+        PendingLine(text: t("missingParams", page))
+      } else if let failed = failure {
+        PendingLine(text: t(loadFailureKey(failed), page))
+      } else if let loaded = session, let key = secret() {
+        CheckoutSessionView(
+          initialSession: loaded,
+          clientSecret: key,
+          embedded: true,
+          appearanceOverride: hostAppearance,
+          returnPath: "/embed/\(sessionId)",
+          onComplete: { done in post("complete", ["success_url": done.success_url.map { String.encode($0) } ?? JSONValue.null]) },
+          onExpired: { _ in post("expired") },
+        )
+      } else {
+        CheckoutSkeleton(label: t("loading", page))
+      }
+    }
+    .padding(.xs)
+    .frame(width: .full)
+    .colorPreset(.oxy)
+    .seed(restyle ?? session.flatMap { brandSeed($0.branding.primary_color) })
+    .documentLanguage(page)
+    // The host sizes the frame to the content.
+    .onLayout { event in post("resize", ["height": Double.encode(event.nativeEvent.layout.height)]) }
+    .task(id: page) { applyCheckoutLocale(pageLocale()) }
+    .task(id: sessionId) {
+      if !valid() { return }
+      guard let key = secret() else { return }
+      do {
+        let loaded = try await checkoutClient().checkoutSession(sessionId, secret: key)
+        session = loaded
+        post("ready")
+      } catch {
+        failure = loadFailureOf(error)
+        post("error", ["message": String.encode("load_failed")])
+      }
+    }
+    // The host may restyle the frame: only its origin, only the parent window, only this session, only presentation.
+    .task(id: sessionId) {
+      guard let origin = hostOrigin() else { return }
+      while let message = try? await EmbeddingPage.next(from: [origin], cancellation: Task.signal) {
+        let data = message.data
+        if data["source"]?.string != EMBED_MESSAGE_SOURCE || data["version"]?.int != EMBED_PROTOCOL_VERSION { continue }
+        if data["session_id"]?.string != sessionId || data["type"]?.string != "appearance" { continue }
+        let appearance = data["appearance"] ?? JSONValue.null
+        if jsonIsObject(appearance) { hostAppearance = appearance }
+        if let seed = appearanceSeed(appearance) { restyle = seed }
+      }
+    }
+  }
+}

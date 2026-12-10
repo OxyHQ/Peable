@@ -1,0 +1,41 @@
+/* The frame is as tall as its content: the checkout sizes it from this page's `resize` messages. The page is the
+ * provider's light surface on every checkout theme (its fields draw the merchant's appearance on white), a card the
+ * checkout rounds and outlines. */
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: #ffffff;
+  color-scheme: light;
+}
+
+body {
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+#fields {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  /* Room for the provider's focus rings, which draw outside its frames, and the card's inner edge. */
+  padding: 12px;
+}
+
+#wallets {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* `hidden` wins over the flex display above: the slot stays out of the layout until the provider reports a wallet this
+ * device can run (the original's `.card-payment__wallets[hidden]`). */
+#wallets[hidden] {
+  display: none;
+}
+
+#divider {
+  margin: 0;
+  color: #6b7280;
+  font-size: 13px;
+  text-align: center;
+}

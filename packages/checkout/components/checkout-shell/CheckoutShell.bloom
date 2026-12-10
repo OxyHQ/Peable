@@ -1,0 +1,172 @@
+// The frame every payer page shares (`styles.css`'s `.checkout-page`, `.checkout-shell`, `BrandHeader`, the footer and
+// the pending line on `main`): one column up to 960 wide, 16 from the edges, its parts 20 apart, in the merchant's colour.
+
+import CheckoutText
+import PeableWire
+
+/// The terms and privacy notice every page links (`PEABLE_MERCHANT_TERMS_URLS` of the contracts).
+public let PEABLE_TERMS_URL = "https://oxy.so/transparency/legal/terms/#section-25"
+public let PEABLE_PRIVACY_URL = "https://oxy.so/transparency/legal/privacy/#section-12"
+
+/// The column's widest (`.checkout-shell`'s 960).
+public let CHECKOUT_COLUMN = 960.0
+/// The wordmark's box and the icon's side (`.brand-header__logo`, `.brand-header__icon`).
+let LOGO_MAX_WIDTH = 220.0
+let LOGO_MAX_HEIGHT = 40.0
+let ICON_SIDE = 36.0
+
+/// The page: its content centred in one column, in the page's language and colour. The colour is set here, at the page's
+/// root, and cascades to everything inside: the merchant's colour (`brand`, a seed from `brandSeed`) once their order is read,
+/// over Peable's own preset, which is the page's before.
+public struct CheckoutPage: View {
+  public let locale: String
+  public var brand: String? = none
+  public let content: View
+
+  public var body: some View {
+    VStack(spacing: .none) {
+      VStack(alignment: .leading, spacing: .lg) { content }
+        .frame(width: .full, maxWidth: CHECKOUT_COLUMN)
+        .alignSelf(.center)
+    }
+    .align(.center)
+    .padding(.md)
+    .frame(width: .full, minHeight: .full)
+    .colorPreset(.oxy)
+    .seed(brand)
+    .documentLanguage(locale)
+  }
+}
+
+/// A line where a page is not ready or cannot be (`.checkout-page__pending`): muted, centred, 48 below the top.
+public struct PendingLine: View {
+  public let text: String
+
+  public var body: some View {
+    Text(text).font(.body).foreground(.muted).textAlign(.center).frame(width: .full).padding(.top, "3xl")
+  }
+}
+
+/// Who the payer is paying, in the merchant's own branding (`BrandHeader`): the wordmark, else the icon and the name; a
+/// test-mode badge when the order is not live. Every URL was resolved by the gateway; this view builds none.
+public struct BrandHeader: View {
+  public let merchant: MerchantDisplay
+  public let branding: CheckoutBranding
+  public let livemode: Bool
+  @Environment(\.locale) private var pageLocale
+
+  public var body: some View {
+    let locale = pageLocale.identifier
+    HStack(spacing: .sm) {
+      if let logo = branding.logo_url ?? merchant.logo_url {
+        Image(logo, merchant.name).contentFit(.contain).frame(maxWidth: LOGO_MAX_WIDTH, maxHeight: LOGO_MAX_HEIGHT)
+      } else {
+        HStack(spacing: .sm) {
+          if let icon = branding.icon_url ?? merchant.avatar_url {
+            Image(icon).frame(width: ICON_SIDE, height: ICON_SIDE).corner(.md).clipped()
+          }
+          Text(merchant.name).font(.md).weight(.semibold)
+        }
+        .align(.center)
+      }
+      Spacer()
+      if !livemode {
+        Text(t("testMode", locale))
+          .font(.xs)
+          .weight(.semibold)
+          .foreground(.warningText)
+          .padding(.horizontal, .xs)
+          .padding(.vertical, "2xs")
+          .background(.warningSubtle)
+          .corner(.full)
+      }
+    }
+    .align(.center)
+    .frame(width: .full)
+  }
+}
+
+/// A section's heading (`.section-heading`).
+public struct SectionHeading: View {
+  public let text: String
+
+  public var body: some View { Text(text).font(.body).weight(.semibold).role(.header) }
+}
+
+/// An error the payer must read (`.checkout-error`): the danger ink on its wash.
+public struct ErrorNotice: View {
+  public let text: String
+
+  public var body: some View {
+    Text(text)
+      .font(.sm)
+      .foreground(.errorText)
+      .padding(.horizontal, .sm)
+      .padding(.vertical, .sm)
+      .background(.errorSubtle)
+      .corner(.md)
+      // Stretched across its column, not `width: 100%`: on the DOM a padded text at full width overflowed by its padding.
+      .alignSelf(.stretch)
+      .role(.alert)
+  }
+}
+
+/// A muted hint line (`.checkout-hint`).
+public struct HintLine: View {
+  public let text: String
+
+  public var body: some View { Text(text).font(.sm).foreground(.muted) }
+}
+
+/// The page's footer: who powers it, the terms and the privacy notice (`.checkout-footer`).
+public struct CheckoutFooter: View {
+  @Environment(\.locale) private var pageLocale
+
+  public var body: some View {
+    let locale = pageLocale.identifier
+    HStack(spacing: .sm) {
+      Text(t("poweredBy", locale))
+      Text(t("terms", locale)).link(PEABLE_TERMS_URL).foreground(.muted)
+      Text(t("privacy", locale)).link(PEABLE_PRIVACY_URL).foreground(.muted)
+    }
+    .wrap()
+    .justify(.center)
+    .font(.xs)
+    .foreground(.muted)
+    .frame(width: .full)
+  }
+}
+
+/// What a page draws while its order is read (the original's "Loading checkout…" line): the shapes of the header, the
+/// order and the form, so nothing moves when the order arrives; the line is what assistive technology hears.
+public struct CheckoutSkeleton: View {
+  public let label: String
+
+  public var body: some View {
+    SkeletonGroup {
+      VStack(alignment: .leading, spacing: .lg) {
+        HStack(spacing: .sm) {
+          Skeleton("circle").frame(width: "36", height: "36")
+          Skeleton("text").frame(width: "160", height: "sm")
+        }
+        .align(.center)
+        HStack(alignment: .top, spacing: .xl) {
+          Skeleton("rect").frame(width: .full, height: "200").corner(.md)
+            .when(.lg) { v in v.frame(width: "1/2", height: "200") }
+          VStack(alignment: .leading, spacing: .sm) {
+            Skeleton("text").frame(width: "120", height: "sm")
+            Skeleton("rect").frame(width: .full, height: "44").corner(.md)
+            Skeleton("rect").frame(width: .full, height: "44").corner(.md)
+            Skeleton("rect").frame(width: .full, height: "48").corner(.md)
+          }
+          .frame(width: .full)
+          .when(.lg) { v in v.frame(width: "1/2") }
+        }
+        .axis(.vertical)
+        .when(.lg) { v in v.axis(.horizontal) }
+      }
+      .frame(width: .full)
+    }
+    .label(label)
+  }
+}

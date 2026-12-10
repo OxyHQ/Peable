@@ -1,0 +1,372 @@
+import CardFields
+import CheckoutClient
+import CheckoutConfig
+import CheckoutErrors
+import CheckoutShell
+import CheckoutText
+import PaymentPanel
+import PeableMoney
+import PeableWire
+
+/// `/portal/<token>`: the customer portal (ADR 0018 §9, `PortalRoute`). The merchant's server minted this address for ONE
+/// customer and it works for an hour; every action is answered with the session as it now stands, so the page never shows
+/// a state it inferred. What it offers is the merchant's portal configuration (`features`), nothing more.
+struct PortalScreen: View {
+  let token: String
+  /// `?locale=`: the merchant's link may name the customer's language.
+  let locale: String?
+  @State private var portal: PublicPortalSession? = none
+  @State private var loadError: String? = none
+  @State private var busy = false
+  @State private var actionError: String? = none
+  @State private var editingCard = false
+  @State private var editingDetails = false
+
+  func pageLocale() -> String { resolveLocale(override: locale, merchant: none, browser: browserLanguages()) }
+
+  func act(_ action: String, _ payload: JSONValue) {
+    busy = true
+    actionError = none
+    let lang = pageLocale()
+    Task {
+      do {
+        let next = try await checkoutClient().portalAction(token, action: action, body: payload)
+        portal = next
+        editingDetails = false
+      } catch {
+        let refused = peableErrorOf(error)
+        if refused.status == 404 {
+          loadError = t("billingExpired", lang)
+        } else {
+          actionError = refused.status == none ? t("billingActionFailed", lang) : refused.message
+        }
+      }
+      busy = false
+    }
+  }
+
+  var body: some View {
+    let page = pageLocale()
+    CheckoutPage(locale: page) {
+      if let message = loadError {
+        PendingLine(text: message)
+      } else if let session = portal {
+        PortalPage(
+          token: token,
+          session: session,
+          busy: busy,
+          error: actionError,
+          editingCard: $editingCard,
+          editingDetails: $editingDetails,
+          act: { action, payload in act(action, payload) },
+          onCardSaved: { next in
+            portal = next
+            editingCard = false
+          },
+        )
+      } else {
+        CheckoutSkeleton(label: t("loadingBilling", page))
+      }
+    }
+    .task(id: page) { applyCheckoutLocale(pageLocale()) }
+    .task(id: token) {
+      do {
+        let loaded = try await checkoutClient().portal(token)
+        portal = loaded
+      } catch {
+        loadError = peableErrorOf(error).status == 404 ? t("billingExpired", pageLocale()) : t("billingLoadFailed", pageLocale())
+      }
+    }
+  }
+}
+
+/// ` / month` after a price, in the page's language; nothing for no interval.
+func perInterval(_ interval: String?, _ locale: String) -> String {
+  guard let unit = interval else { return "" }
+  switch unit {
+  case "day": return " / \(t("intervalDay", locale))"
+  case "week": return " / \(t("intervalWeek", locale))"
+  case "month": return " / \(t("intervalMonth", locale))"
+  case "year": return " / \(t("intervalYear", locale))"
+  default: return " / \(unit)"
+  }
+}
+
+func invoiceStatusKey(_ status: String) -> String {
+  switch status {
+  case "draft": return "invoiceStatusDraft"
+  case "paid": return "invoiceStatusPaid"
+  case "void": return "invoiceStatusVoid"
+  case "uncollectible": return "invoiceStatusUncollectible"
+  default: return "invoiceStatusOpen"
+  }
+}
+
+/// The portal's sections, once it is read.
+private struct PortalPage: View {
+  let token: String
+  let session: PublicPortalSession
+  let busy: Bool
+  let error: String?
+  @Binding var editingCard: Bool
+  @Binding var editingDetails: Bool
+  let act: (String, JSONValue) -> Void
+  let onCardSaved: (PublicPortalSession) -> Void
+  @Environment(\.locale) private var pageLocale
+
+  var body: some View {
+    let locale = pageLocale.identifier
+    let features = session.features
+    let method = session.customer.default_payment_method
+    VStack(alignment: .leading, spacing: .lg) {
+      VStack(alignment: .leading, spacing: "2xs") {
+        Text(session.merchant.name ?? t("billingTitle", locale)).font(.title2).weight(.semibold).role(.header)
+        if let headline = session.business_profile.headline { Text(headline) }
+        if let back = session.return_url { Text(t("returnToSite", locale)).link(back) }
+      }
+      if let message = error { ErrorNotice(text: message) }
+
+      VStack(alignment: .leading, spacing: .sm) {
+        SectionHeading(text: t("subscriptions", locale))
+        if session.subscriptions.isEmpty { Text(t("noSubscriptions", locale)) }
+        for subscription in session.subscriptions {
+          VStack(alignment: .leading, spacing: .xs) {
+            for item in subscription.items {
+              Text(
+                "\(item.product_name)\(item.quantity > 1 ? " × \(item.quantity)" : "")\(item.unit_amount.map { " · \(formatBillingAmount($0, currency: subscription.currency))\(perInterval(item.interval, locale))" } ?? "")",
+              )
+              .id(item.id)
+            }
+            Text(
+              subscription.status == "trialing" && subscription.trial_end != none
+                ? t("trialEnds", locale, ["date": formatDate(subscription.trial_end)])
+                : (subscription.cancel_at_period_end
+                  ? t("cancelsOn", locale, ["date": formatDate(subscription.current_period_end)])
+                  : (subscription.cancel_at != none
+                    ? t("cancelsOn", locale, ["date": formatDate(subscription.cancel_at)])
+                    : t("renewsOn", locale, ["date": formatDate(subscription.current_period_end)]))),
+            )
+            .foreground(.muted)
+            if features.subscription_cancel.enabled && !subscription.cancel_at_period_end {
+              Button(features.subscription_cancel.mode == "immediately" ? t("cancelNow", locale) : t("cancelSubscription", locale))
+                .style(.outline)
+                .disabled(busy)
+                .onPress { act("cancel", jsonObject(["subscription": String.encode(subscription.id)])) }
+            }
+            if features.subscription_cancel.enabled && subscription.cancel_at_period_end {
+              Button(t("keepSubscription", locale))
+                .style(.outline)
+                .disabled(busy)
+                .onPress { act("renew", jsonObject(["subscription": String.encode(subscription.id)])) }
+            }
+            if features.subscription_update.enabled && subscription.items.count == 1 && !session.plans.isEmpty {
+              HStack(spacing: .xs) {
+                for plan in session.plans {
+                  for price in plan.prices.filter({ $0.id != subscription.items.first?.price && $0.currency == subscription.currency }) {
+                    Button(
+                      "\(t("switchTo", locale, ["plan": plan.product_name]))\(price.unit_amount.map { " · \(formatBillingAmount($0, currency: price.currency))" } ?? "")\(perInterval(price.interval, locale))",
+                    )
+                    .style(.outline)
+                    .disabled(busy)
+                    .onPress { act("change_plan", jsonObject(["subscription": String.encode(subscription.id), "price": String.encode(price.id)])) }
+                    .id(price.id)
+                  }
+                }
+              }
+              .wrap()
+            }
+          }
+          .padding(.md)
+          .frame(width: .full)
+          .border(.border, .hairline)
+          .corner(.md)
+          .id(subscription.id)
+        }
+      }
+
+      if features.payment_method_update.enabled {
+        VStack(alignment: .leading, spacing: .sm) {
+          SectionHeading(text: t("paymentMethod", locale))
+          Text(
+            method?.card.map { t("cardOnFile", locale, ["brand": $0.brand, "last4": $0.last4, "month": "\($0.exp_month)", "year": "\($0.exp_year)"]) }
+              ?? t("noCardOnFile", locale),
+          )
+          if editingCard {
+            PortalCardUpdate(token: token, onUpdated: onCardSaved, onCancel: { editingCard = false })
+          } else {
+            Button(method != none ? t("updateCard", locale) : t("addCard", locale)).style(.outline).onPress { editingCard = true }
+          }
+        }
+      }
+
+      if features.customer_update.enabled {
+        VStack(alignment: .leading, spacing: .sm) {
+          SectionHeading(text: t("billingDetails", locale))
+          if editingDetails {
+            PortalDetailsForm(
+              session: session,
+              allowed: features.customer_update.allowed_updates,
+              busy: busy,
+              onSave: { payload in act("customer", payload) },
+              onCancel: { editingDetails = false },
+            )
+          } else {
+            Text(session.customer.name ?? "")
+            Text(session.customer.email ?? "")
+            if let address = session.customer.address {
+              Text([address.line1, address.city, address.postal_code, address.country].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
+            }
+            Button(t("editBillingDetails", locale)).style(.outline).onPress { editingDetails = true }
+          }
+        }
+      }
+
+      if features.invoice_history.enabled {
+        VStack(alignment: .leading, spacing: .sm) {
+          SectionHeading(text: t("invoices", locale))
+          if session.invoices.isEmpty { Text(t("noInvoices", locale)) }
+          for invoice in session.invoices {
+            HStack(spacing: .xs) {
+              Text("\(formatDate(invoice.created)) · \(invoice.number ?? "") · \(formatBillingAmount(invoice.total, currency: invoice.currency)) · \(t(invoiceStatusKey(invoice.status), locale))")
+              if let hosted = invoice.hosted_invoice_url { Text(t("viewInvoice", locale)).link(hosted) }
+              if let pdf = invoice.invoice_pdf { Text("PDF").link(pdf) }
+            }
+            .wrap()
+            .id(invoice.id)
+          }
+        }
+      }
+
+      HStack(spacing: .sm) {
+        if let privacy = session.business_profile.privacy_policy_url { Text(t("privacy", locale)).link(privacy) }
+        if let terms = session.business_profile.terms_of_service_url { Text(t("terms", locale)).link(terms) }
+      }
+      .font(.sm)
+    }
+    .frame(width: .full)
+  }
+}
+
+/// The customer's details the merchant lets them change (`DetailsForm` of the portal).
+private struct PortalDetailsForm: View {
+  let session: PublicPortalSession
+  let allowed: [String]
+  let busy: Bool
+  let onSave: (JSONValue) -> Void
+  let onCancel: () -> Void
+  @State private var email: String = session.customer.email ?? ""
+  @State private var name: String = session.customer.name ?? ""
+  @State private var phone: String = session.customer.phone ?? ""
+  @State private var line1: String = session.customer.address?.line1 ?? ""
+  @State private var city: String = session.customer.address?.city ?? ""
+  @State private var postalCode: String = session.customer.address?.postal_code ?? ""
+  @State private var country: String = session.customer.address?.country ?? ""
+  @Environment(\.locale) private var pageLocale
+
+  func submit() {
+    var payload: [String: JSONValue] = [:]
+    if allowed.contains("email") && !email.isEmpty { payload["email"] = String.encode(email) }
+    if allowed.contains("name") && !name.isEmpty { payload["name"] = String.encode(name) }
+    if allowed.contains("phone") && !phone.isEmpty { payload["phone"] = String.encode(phone) }
+    if allowed.contains("address") && !country.isEmpty {
+      var address: [String: JSONValue] = ["country": String.encode(country.uppercased())]
+      if !line1.isEmpty { address["line1"] = String.encode(line1) }
+      if !city.isEmpty { address["city"] = String.encode(city) }
+      if !postalCode.isEmpty { address["postal_code"] = String.encode(postalCode) }
+      payload["address"] = jsonObject(address)
+    }
+    onSave(jsonObject(payload))
+  }
+
+  var body: some View {
+    let locale = pageLocale.identifier
+    VStack(alignment: .leading, spacing: .sm) {
+      if allowed.contains("name") { FieldBlock(label: t("name", locale)) { TextField($name, t("name", locale)).placeholder(" ") } }
+      if allowed.contains("email") { FieldBlock(label: t("email", locale)) { TextField($email, t("email", locale)).placeholder(" ") } }
+      if allowed.contains("phone") { FieldBlock(label: t("phone", locale)) { TextField($phone, t("phone", locale)).placeholder(" ") } }
+      if allowed.contains("address") {
+        FieldBlock(label: t("address", locale)) { TextField($line1, t("address", locale)).placeholder(" ") }
+        FieldBlock(label: t("city", locale)) { TextField($city, t("city", locale)).placeholder(" ") }
+        FieldBlock(label: t("postalCode", locale)) { TextField($postalCode, t("postalCode", locale)).placeholder(" ") }
+        FieldBlock(label: t("country", locale)) { TextField($country, t("country", locale)).placeholder(" ") }
+      }
+      HStack(spacing: .sm) {
+        Button(t("save", locale)).style(.solid).disabled(busy).onPress { submit() }
+        Button(t("cancel", locale)).style(.outline).onPress { onCancel() }
+      }
+    }
+    .frame(width: .full)
+  }
+}
+
+/// Replacing the customer's card (`PortalPaymentMethod`, ADR 0018 §9): the portal asks the gateway for a SetupIntent, the
+/// provider's fields save the card over its credential (the card never touches this app), and the gateway makes the new
+/// method the customer's default, and every live subscription's, once the provider reports the setup succeeded: never on
+/// the strength of this page's callback.
+private struct PortalCardUpdate: View {
+  let token: String
+  let onUpdated: (PublicPortalSession) -> Void
+  let onCancel: () -> Void
+  @State private var setup: PortalPaymentMethodSetup? = none
+  @State private var failed: String? = none
+  /// The provider has not reported the setup yet: the portal shows the new card once it has.
+  @State private var pending = false
+  @State private var finishing = false
+  @State private var finishError: String? = none
+  @Environment(\.locale) private var pageLocale
+
+  func finish(_ started: PortalPaymentMethodSetup) {
+    finishing = true
+    finishError = none
+    let lang = pageLocale.identifier
+    Task {
+      do {
+        let finished = try await checkoutClient().finishPaymentMethodUpdate(token, setupIntent: started.setup_intent)
+        if finished.status == "succeeded" {
+          onUpdated(finished.session)
+        } else {
+          pending = true
+        }
+      } catch {
+        finishError = failureText(error, fallback: t("cardSaveFailed", lang), locale: lang)
+      }
+      finishing = false
+    }
+  }
+
+  var body: some View {
+    let locale = pageLocale.identifier
+    VStack(alignment: .leading, spacing: .sm) {
+      if pending {
+        HintLine(text: t("cardConfirmingReload", locale))
+      } else if let message = failed {
+        ErrorNotice(text: message)
+      } else if let started = setup {
+        CardFields(
+          readAction: { try await checkoutClient().setupClientAction(started.setup_intent, secret: started.client_secret) },
+          mode: "setup",
+          submitLabel: t("saveCard", locale),
+          busyLabel: t("saving", locale),
+          unavailableText: t("cardUpdateUnavailable", locale),
+          onAccepted: { finish(started) },
+        )
+        .id(started.setup_intent)
+        if let message = finishError { ErrorNotice(text: message) }
+      } else {
+        SkeletonGroup {
+          Skeleton("rect").frame(width: .full, height: "160").corner(.md)
+        }
+        .label(t("cardPreparing", locale))
+      }
+      Button(t("cancel", locale)).style(.plain).disabled(finishing).onPress { onCancel() }
+    }
+    .frame(width: .full)
+    .task {
+      do {
+        setup = try await checkoutClient().startPaymentMethodUpdate(token)
+      } catch {
+        failed = failureText(error, fallback: t("cardUpdateUnavailable", locale), locale: locale)
+      }
+    }
+  }
+}

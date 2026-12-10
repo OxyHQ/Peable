@@ -1,0 +1,18 @@
+{
+  "amount": {
+    "invalid": "That doesn't look like an amount",
+    "tooSmall": "Enter an amount above zero"
+  },
+  "checkout": {
+    "subtotal": "Subtotal",
+    "discount": "Discount",
+    "shipping": "Shipping",
+    "tax": "Tax",
+    "total": "Total",
+    "pay": "Pay {amount}",
+    "payWith": "Pay with",
+    "faircoinDetail": "With the Peable wallet",
+    "card": "Card",
+    "cardUnavailable": "Not available here yet"
+  }
+}

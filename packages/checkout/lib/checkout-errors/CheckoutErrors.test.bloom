@@ -1,0 +1,37 @@
+import CheckoutClient
+import CheckoutErrors
+
+// Ported from src/lib/__tests__/money.test.ts (fieldErrorOf, loadFailureOf) on main. The localized messages are the
+// catalogs' keys here (no catalog is registered in a test): the code chooses which.
+
+func refused(_ status: Int?, _ code: String?, _ param: String?, _ message: String) -> PeableError {
+  PeableError(status: status, code: code, param: param, message: message)
+}
+
+func shown(_ error: PeableError) -> String {
+  let field = fieldErrorOf(error, fallback: "fallback", locale: "en")
+  return "\(field.param ?? "-") \(field.message)"
+}
+
+test("a refusal keeps its message and names its field") {
+  #expect(shown(refused(400, "parameter_missing", "customer_details[email]", "Enter your email.")) == "customer_details.email Enter your email.")
+}
+
+test("a refusal with no field and no known code is the fallback") {
+  #expect(shown(refused(400, "something", none, "Internal text")) == "- fallback")
+}
+
+test("a refusal is chosen by its code, never the server's English") {
+  #expect(shown(refused(409, "checkout_session_changed", none, "x")) == "- errSessionChanged")
+  #expect(shown(refused(400, "tax_calculation_failed", "customer_details[address]", "x")) == "customer_details.address taxNeedsAddress")
+  #expect(shown(refused(400, "tax_calculation_failed", none, "x")) == "- taxFailed")
+  #expect(shown(refused(429, none, none, "x")) == "- errRateLimited")
+  #expect(shown(refused(none, none, none, "Failed to fetch")) == "- errOffline")
+}
+
+test("a load failure exposes a reason code only") {
+  #expect(loadFailureKey(loadFailureOf(refused(429, none, none, ""))) == "errRateLimited")
+  #expect(loadFailureKey(loadFailureOf(refused(502, none, none, ""))) == "loadFailed")
+  #expect(loadFailureKey(loadFailureOf(refused(404, none, none, ""))) == "loadFailed")
+  #expect(loadFailureKey(loadFailureOf(refused(none, none, none, ""))) == "loadFailed")
+}

@@ -1,0 +1,102 @@
+import DisplayRates
+
+// `@peable.to/sdk`'s display tests (src/__tests__/display.test.ts): display amounts never authorize a payment; exact
+// conversion, rounded once; no stale or guessed rate.
+
+let NOW = 1765400000000.0
+let DAY = 86400000.0
+
+func day(_ at: Double) -> Double { at - at.truncatingRemainder(dividingBy: DAY) }
+
+func reference(_ at: Double = NOW) -> EurReference {
+  EurReference(usdPerEur: "1.1225", observedAt: day(at), expiresAt: day(at) + 4.0 * DAY)
+}
+
+func rates(usd: String = "0.3", at: Double = NOW) -> DisplayRates {
+  DisplayRates(usdPerFair: usd, eurPerFair: "0.267260579064587973", eurReference: reference(at), observedAt: at, expiresAt: at + 120000.0)
+}
+
+func iso(_ ms: Double) -> String { Date(millisecondsSince1970: ms).iso8601 }
+
+func ecbCsv(_ date: String, value: String = "1.1225", status: String = "A") -> String {
+  "KEY,FREQ,CURRENCY,CURRENCY_DENOM,EXR_TYPE,EXR_SUFFIX,TIME_PERIOD,OBS_VALUE,OBS_STATUS\nEXR.D.USD.EUR.SP00.A,D,USD,EUR,SP00,A,\(date),\(value),\(status)"
+}
+
+test("USD converts to EUR and FAIR at their real precision") {
+  #expect(convertDisplayAmount(units: "100", currency: "USD", displayCurrency: "EUR", rates: rates(), now: NOW) == "0.89 EUR")
+  #expect(convertDisplayAmount(units: "10000", currency: "USD", displayCurrency: "EUR", rates: rates(), now: NOW) == "89.09 EUR")
+  #expect(convertDisplayAmount(units: "100000000", currency: "FAIR", displayCurrency: "EUR", rates: rates(), now: NOW) == "0.27 EUR")
+  #expect(convertDisplayAmount(units: "100", currency: "USD", displayCurrency: "FAIR", rates: rates(), now: NOW) == "3.33333333 FAIR")
+  #expect(convertDisplayAmount(units: "100000001", currency: "FAIR", displayCurrency: "USD", rates: rates(), now: NOW) == "0.30 USD")
+}
+
+test("FAIR base units stay exact and fiat is rounded once") {
+  #expect(convertDisplayAmount(units: "9007199254740993", currency: "FAIR", displayCurrency: "FAIR", rates: rates(), now: NOW) == "90071992.54740993 FAIR")
+  #expect(convertDisplayAmount(units: "50000000", currency: "FAIR", displayCurrency: "USD", rates: rates(usd: "0.01"), now: NOW) == "0.01 USD")
+  #expect(formatDisplayUnits(BigInt(123), decimals: 0, currency: "JPY") == "123 JPY")
+}
+
+test("an amount in its own currency is shown without a rate; a stale rate converts nothing") {
+  #expect(convertDisplayAmount(units: "100", currency: "USD", displayCurrency: "EUR", rates: rates(), now: NOW + 120001.0) == none)
+  #expect(convertDisplayAmount(units: "100", currency: "USD", displayCurrency: "EUR", rates: rates(), now: NOW + 120001.0) == none)
+  let noRates: DisplayRates? = none
+  #expect(convertDisplayAmount(units: "100", currency: "USD", displayCurrency: "EUR", rates: noRates, now: NOW) == none)
+  #expect(convertDisplayAmount(units: "100", currency: "USD", displayCurrency: "USD", rates: noRates, now: NOW) == "1.00 USD")
+}
+
+test("malformed base units convert nothing") {
+  for units in ["-1", "NaN", "1e8", "1.0", ""] {
+    #expect(convertDisplayAmount(units: units, currency: "FAIR", displayCurrency: "FAIR", rates: rates(), now: NOW) == none)
+  }
+}
+
+test("the Explorer's price is read only from its own source, fresh") {
+  let body = jsonObject(["price": Double.encode(0.3), "source": String.encode("wfair-base"), "updatedAt": String.encode(iso(NOW))])
+  let read = displayRates(fromPrice: body, eurReference: none, now: NOW)
+  #expect(read?.usdPerFair == "0.3")
+  #expect(read?.eurPerFair == none)
+  #expect(convertDisplayAmount(units: "100", currency: "USD", displayCurrency: "USD", rates: read, now: NOW) == "1.00 USD")
+  let other = jsonObject(["price": Double.encode(0.3), "source": String.encode("somewhere"), "updatedAt": String.encode(iso(NOW))])
+  #expect(displayRates(fromPrice: other, eurReference: none, now: NOW) == none)
+  let stale = jsonObject(["price": String.encode("1"), "source": String.encode("wfair-base"), "updatedAt": String.encode(iso(NOW - 300000.0))])
+  #expect(displayRates(fromPrice: stale, eurReference: none, now: NOW) == none)
+}
+
+test("EUR goes through the ECB's fresh reference, exact to 18 places") {
+  let ecbDay = String(iso(day(NOW)).prefix(10))
+  let ecb = ecbReference(fromCSV: ecbCsv(ecbDay), now: NOW)
+  #expect(ecb?.usdPerEur == "1.1225")
+  #expect(ecb?.observedAt == day(NOW))
+  #expect(ecb?.expiresAt == day(NOW) + 4.0 * DAY)
+  let body = jsonObject(["price": String.encode("0.3"), "source": String.encode("wfair-base"), "updatedAt": String.encode(iso(NOW))])
+  let read = displayRates(fromPrice: body, eurReference: ecb, now: NOW)
+  #expect(read?.eurPerFair == "0.267260579064587973")
+  #expect(convertDisplayAmount(units: "100", currency: "USD", displayCurrency: "FAIR", rates: read, now: NOW) == "3.33333333 FAIR")
+}
+
+test("an ECB answer this reader does not trust is no reference") {
+  let ecbDay = String(iso(day(NOW)).prefix(10))
+  #expect(ecbReference(fromCSV: ecbCsv(ecbDay, status: "E"), now: NOW) == none)
+  #expect(ecbReference(fromCSV: ecbCsv(ecbDay, value: "12.5"), now: NOW) == none)
+  #expect(ecbReference(fromCSV: ecbCsv(ecbDay, value: "1e2"), now: NOW) == none)
+  #expect(ecbReference(fromCSV: ecbCsv(String(iso(day(NOW) - 6.0 * DAY).prefix(10))), now: NOW) == none)
+  #expect(ecbReference(fromCSV: ecbCsv("2026-13-40"), now: NOW) == none)
+  #expect(ecbReference(fromCSV: "<html>", now: NOW) == none)
+}
+
+test("decimals read as exact fractions") {
+  #expect(decimalFraction("0.3") == DecimalFraction(numerator: BigInt(3), denominator: BigInt(10)))
+  #expect(decimalFraction("2e-3") == DecimalFraction(numerator: BigInt(2), denominator: BigInt(1000)))
+  #expect(decimalFraction("0") == none)
+  #expect(decimalFraction("01") == none)
+  #expect(decimalFraction("-1") == none)
+  #expect(exactDecimal(BigInt(1), BigInt(3), places: 4) == "0.3333")
+  #expect(exactDecimal(BigInt(1), BigInt(2), places: 4) == "0.5")
+}
+
+test("only the three display currencies") {
+  #expect(isDisplayCurrency("USD"))
+  #expect(isDisplayCurrency("FAIR"))
+  #expect(!isDisplayCurrency("GBP"))
+  #expect(!isDisplayCurrency(none))
+}

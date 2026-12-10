@@ -1,0 +1,15 @@
+import MerchantBrand
+
+test("a merchant's colour is its seed, anything else is none") {
+  #expect(brandSeed("#1F6FEB") == "#1f6feb")
+  #expect(brandSeed("#abc") == "#aabbcc")
+  #expect(brandSeed("#12345") == none)
+  #expect(brandSeed("#gggggg") == none)
+  #expect(brandSeed("not a colour") == none)
+}
+
+test("the host's restyle names its colour in its variables") {
+  #expect(appearanceSeed(JSON.parse("{\"variables\":{\"colorPrimary\":\"#c46ede\"}}")) == "#c46ede")
+  #expect(appearanceSeed(JSON.parse("{\"variables\":{\"colorPrimary\":\"url(x)\"}}")) == none)
+  #expect(appearanceSeed(JSON.parse("{\"theme\":\"night\"}")) == none)
+}

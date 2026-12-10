@@ -1,0 +1,79 @@
+import CheckoutDraft
+import PeableWire
+
+// The draft's rules from src/components/DetailsForm.tsx and the CheckoutPage tests on main, over the original fixture
+// (sessionFixture.ts) read from its JSON.
+
+func session(_ extra: String = "") -> CheckoutSessionPublic {
+  let text = """
+  {"id":"cs_1","livemode":false,"mode":"payment","status":"open","payment_status":"unpaid","locale":null,"submit_type":"auto",
+   "currency":"EUR","rail":"card","network":"testnet","payment_method_types":["card","faircoin"],
+   "line_items":[{"id":"li_1","description":"Notebook","images":[],"quantity":2,"adjustable_quantity":null,"currency":"EUR",
+   "unit_amount":"1000","amount_subtotal":"2000","amount_discount":"0","amount_tax":"0","amount_total":"2000"}],
+   "amount_subtotal":"2000","amount_total":"2000","total_details":{"amount_discount":"0","amount_tax":"0","amount_shipping":"0"},
+   "discount":null,"allow_promotion_codes":false,"automatic_tax":{"enabled":false,"status":null},
+   "customer_details":{"email":"ada@example.com","name":null,"phone":null,"address":null,"tax_ids":[]},
+   "customer_email_locked":false,"billing_address_collection":"auto","shipping_address_collection":null,"shipping_details":null,
+   "phone_number_collection":{"enabled":false},"tax_id_collection":{"enabled":false},
+   "custom_fields":[{"key":"size","label":{"custom":"Size"},"type":"dropdown","optional":false,
+     "dropdown":{"options":[{"label":"S","value":"s"}],"value":null},"text":null,"numeric":null},
+     {"key":"ref","label":{"custom":"Ref"},"type":"text","optional":true,"dropdown":null,"text":{"minimum_length":null,"maximum_length":null,"value":null},"numeric":null}],
+   "consent_collection":null,"consent":null,"terms_of_service_url":null,"payment_intent":null,"setup_intent":null,
+   "success_url":null,"cancel_url":null,"confirmation_message":null,
+   "merchant":{"name":"Test Merchant","avatar_url":null,"logo_url":null,"description":null},
+   "branding":{"icon_url":null,"logo_url":null,"primary_color":"#1f6feb","accent_color":"#0b1f33","font":"system","border_style":"rounded"},
+   "faircoin":{"available":true,"unavailable_reason":null},"expires_at":4102444800\(extra)}
+  """
+  return (try? JSON.decode(CheckoutSessionPublic.self, from: text)) ?? fatal("fixture")
+}
+
+test("the draft opens with what the merchant prefilled") {
+  let draft = draftFromSession(session())
+  #expect(draft.email == "ada@example.com")
+  #expect(draft.taxIdType == "eu_vat")
+  #expect(draft.custom["size"] == "")
+}
+
+test("only what the payer filled in is sent; an empty field is absent") {
+  var draft = draftFromSession(session())
+  draft.name = "  Ada  "
+  draft.custom = ["size": "", "ref": "R-1"]
+  let sent = paramsFromDraft(draft, session())
+  #expect(JSON.stringify(sent.params["customer_details"] ?? JSONValue.null) == "{\"email\":\"ada@example.com\",\"name\":\"Ada\"}")
+  #expect(JSON.stringify(sent.params["custom_fields"] ?? JSONValue.null) == "[{\"key\":\"ref\",\"value\":\"R-1\"}]")
+  #expect(sent.customKeys == ["ref"])
+}
+
+test("a locked email is never sent") {
+  let locked = session(",\"customer_email_locked\":true")
+  let sent = paramsFromDraft(draftFromSession(locked), locked)
+  #expect(sent.params["customer_details"] == none)
+}
+
+test("an address sends its filled parts, the country upper-cased") {
+  var draft = AddressDraft()
+  draft.country = "es"
+  draft.postal_code = " 28001 "
+  #expect(JSON.stringify(addressParams(draft) ?? JSONValue.null) == "{\"postal_code\":\"28001\",\"country\":\"ES\"}")
+  #expect(addressParams(AddressDraft()) == none)
+}
+
+test("the billing address is asked when tax is on or the merchant requires it, minimal otherwise") {
+  #expect(!collectsBillingAddress(session()))
+  #expect(collectsBillingAddress(session(",\"billing_address_collection\":\"required\"")))
+  #expect(billingAddressIsMinimal(session()))
+  #expect(!billingAddressIsMinimal(session(",\"automatic_tax\":{\"enabled\":true,\"status\":null}")))
+}
+
+test("every field the form draws is named as the gateway names it") {
+  let names = detailsFieldNames(session())
+  #expect(names.contains("customer_details.email"))
+  #expect(names.contains("custom_fields.size"))
+  #expect(!names.contains("customer_details.phone"))
+}
+
+test("a numeric field keeps its digits, a tax id type reads as a person writes it") {
+  #expect(customFieldInput("numeric", "12a-3") == "123")
+  #expect(customFieldInput("text", "12a") == "12a")
+  #expect(taxIdTypeLabel("eu_vat") == "EU VAT")
+}

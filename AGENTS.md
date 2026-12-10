@@ -9,7 +9,7 @@ bun install                  # postinstall builds contracts, shared-types, sdk, 
 bun run dev:backend          # bun --watch src/server.ts
 bun run dev:frontend         # wallet, expo start --clear
 bun run dev:orbit            # merchant dashboard, expo start --web on :8082
-bun run --filter @peable.to/checkout dev   # checkout has no root shortcut
+cd packages/checkout && bloom dev web       # checkout is a Bloom web app (bloom check, bloom test)
 bun run test                 # every package (backend/frontend/orbit: bun test src)
 bun run --filter '*' typecheck
 bun run lint                 # Biome + expo lint (frontend, orbit); lint:fix / format write fixes
@@ -23,7 +23,7 @@ Backend tests need Postgres: `docker compose -f docker-compose.postgres.yml up -
 
 ## Map
 
-- `packages/`: `backend` (Express + Socket.IO), `frontend` (Expo wallet), `orbit` (Expo merchant dashboard), `checkout` (Vite hosted checkout), `contracts`, `shared-types`, `sdk`, `pay`, `cli`. Table with per-package rules: [packages](docs/agent-rules/packages.md).
+- `packages/`: `backend` (Express + Socket.IO), `frontend` (Expo wallet), `orbit` (Expo merchant dashboard), `checkout` (Bloom hosted checkout, with PeablePay in `pay/bloom`), `contracts`, `shared-types`, `sdk`, `pay`, `cli`. Table with per-package rules: [packages](docs/agent-rules/packages.md).
 - Rules per area live in [`docs/agent-rules/`](docs/agent-rules/); read the matching file before changing that area (index below).
 - Decisions: `docs/adr/`. Schema decisions (binding): `packages/backend/src/db/schema/CONVENTIONS.md`.
 
