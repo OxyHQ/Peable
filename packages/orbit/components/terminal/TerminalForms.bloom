@@ -1,0 +1,422 @@
+// Terminal's three forms (`LocationEditor`, `RegisterReader` and `CollectPayment` of `src/terminal`): each sends one write under one
+// idempotency key per attempt, kept while the outcome is unknown, so a retry adds one location, registers the reader once and charges
+// the card once. An answer that decided the write (a 4xx) lets the key go.
+
+import OrbitApi
+import OrbitPage
+import OrbitSession
+import TerminalKit
+
+/// Two fields side by side that wrap under each other on a narrow page (`flex-row flex-wrap gap-4`, each `flex-1 min-w-56`).
+struct FieldPair: View {
+  let first: View
+  let second: View
+
+  var body: some View {
+    HStack(alignment: .top, spacing: .lg) {
+      VStack(alignment: .leading, spacing: .none) { first }.grow().frame(minWidth: "224")
+      VStack(alignment: .leading, spacing: .none) { second }.grow().frame(minWidth: "224")
+    }
+    .wrap()
+    .frame(width: .full)
+  }
+}
+
+/// A form's buttons at its end edge: Close, then its primary action.
+struct FormButtons: View {
+  let primary: String
+  let busy: Bool
+  var primaryDisabled: Bool = false
+  let onClose: () -> Void
+  let onSubmit: () -> Void
+
+  var body: some View {
+    HStack(alignment: .center, spacing: .sm) {
+      Button(String(localized: "collect.close")).style(.outline).disabled(busy).onPress { onClose() }
+      Button(primary).style(.solid).loading(busy).disabled(primaryDisabled).onPress { onSubmit() }
+    }
+    .wrap()
+    .justify(.end)
+    .frame(width: .full)
+  }
+}
+
+/// A location form's field by name.
+func locationField(_ form: LocationForm, _ key: String) -> String {
+  switch key {
+  case "displayName": return form.displayName
+  case "line1": return form.line1
+  case "line2": return form.line2
+  case "city": return form.city
+  case "state": return form.state
+  case "postalCode": return form.postalCode
+  default: return form.country
+  }
+}
+
+/// The form with one field changed.
+func withLocationField(_ form: LocationForm, _ key: String, _ value: String) -> LocationForm {
+  var next = form
+  switch key {
+  case "displayName": next.displayName = value
+  case "line1": next.line1 = value
+  case "line2": next.line2 = value
+  case "city": next.city = value
+  case "state": next.state = value
+  case "postalCode": next.postalCode = value
+  default: next.country = value
+  }
+  return next
+}
+
+/// "Add location" (no `location`) or "Edit" (the location): a name and an address with its country (`LocationEditor`). A create is sent
+/// under one idempotency key per attempt; an edit sends the whole address.
+public struct LocationEditor: View {
+  public let scope: DashboardScope
+  public var location: TerminalLocation? = none
+  public let onDone: (TerminalLocation) -> Void
+  public let onClose: () -> Void
+  @State private var form: LocationForm = location.map { locationFormOf($0) } ?? LocationForm()
+  @State private var invalid: LocationFormError? = none
+  @State private var error: String? = none
+  /// Only a create keeps a key and its body: a retry after an unknown outcome adds one location, not two.
+  @State private var pendingKey: String? = none
+  @State private var pendingBody: JSONValue? = none
+  @State private var saving = false
+
+  func send(_ body: JSONValue, _ key: String?) {
+    saving = true
+    Task {
+      do {
+        let api = OrbitSession.shared.dashboard()
+        let saved: TerminalLocation
+        if let existing = location {
+          saved = try await api.updateTerminalLocation(scope, existing.id, body: body)
+        } else {
+          saved = try await api.createTerminalLocation(scope, body: body, idempotencyKey: key ?? newIdempotencyKey())
+        }
+        pendingKey = none
+        pendingBody = none
+        error = none
+        toast.success(String(localized: location == none ? "terminal.location.created" : "terminal.location.saved"))
+        onDone(saved)
+      } catch let failure {
+        error = String(localized: "terminal.location.failed", args: ["reason": terminalErrorMessage(failure)])
+        // An answer means the gateway decided; only an unknown outcome keeps the key.
+        if writeWasDecided(failure) {
+          pendingKey = none
+          pendingBody = none
+        }
+      }
+      saving = false
+    }
+  }
+
+  func submit() {
+    if let body = pendingBody {
+      send(body, pendingKey)
+      return
+    }
+    switch buildLocationBody(form) {
+    case let .invalid(field):
+      invalid = field
+    case let .ok(body):
+      invalid = none
+      if location == none {
+        let key = newIdempotencyKey()
+        pendingKey = key
+        pendingBody = body
+        send(body, key)
+      } else {
+        send(body, none)
+      }
+    }
+  }
+
+  func hint(_ field: LocationFormError) -> String? {
+    invalid == field ? String(localized: "terminal.location.error.\(field.rawValue)") : none
+  }
+
+  /// One line of the form, written back whole (the form is a value).
+  func binding(_ key: String) -> Binding<String> {
+    Binding(get: locationField(form, key), set: { value in form = withLocationField(form, key, value) })
+  }
+
+  public var body: some View {
+    let locked = pendingBody != none || saving
+    let title = location.map { String(localized: "terminal.location.formTitleEdit", args: ["name": $0.displayName]) } ?? String(localized: "terminal.location.formTitleNew")
+    TerminalFormCard(
+      title: title,
+      error: error,
+      content: VStack(alignment: .leading, spacing: .lg) {
+        FormField(
+          label: String(localized: "terminal.location.displayName"),
+          value: binding("displayName"),
+          hint: hint(.displayName) ?? String(localized: "terminal.location.displayNameHint"),
+          disabled: locked,
+          invalid: hint(.displayName) != none,
+          capitalize: .words,
+        )
+        FieldPair(
+          first: FormField(label: String(localized: "terminal.location.line1"), value: binding("line1"), hint: hint(.line), disabled: locked, invalid: hint(.line) != none, capitalize: .words),
+          second: FormField(label: String(localized: "terminal.location.line2"), value: binding("line2"), disabled: locked, capitalize: .words),
+        )
+        FieldPair(
+          first: FormField(label: String(localized: "terminal.location.city"), value: binding("city"), disabled: locked, capitalize: .words),
+          second: FormField(label: String(localized: "terminal.location.state"), value: binding("state"), disabled: locked, capitalize: .words),
+        )
+        FieldPair(
+          first: FormField(
+            label: String(localized: "terminal.location.postalCode"),
+            value: binding("postalCode"),
+            hint: hint(.postalCode),
+            disabled: locked,
+            invalid: hint(.postalCode) != none,
+            capitalize: .characters,
+          ),
+          second: FormField(
+            label: String(localized: "terminal.location.country"),
+            value: binding("country"),
+            hint: hint(.country) ?? String(localized: "terminal.location.countryHint"),
+            placeholder: "US",
+            disabled: locked,
+            invalid: hint(.country) != none,
+            capitalize: .characters,
+          ),
+        )
+        Text(String(localized: "terminal.location.addressHint")).font("caption-1").foreground(.muted)
+        FormButtons(
+          primary: pendingBody != none && !saving
+            ? String(localized: "terminal.location.retry")
+            : String(localized: location == none ? "terminal.location.create" : "terminal.location.save"),
+          busy: saving,
+          onClose: onClose,
+          onSubmit: { submit() },
+        )
+      },
+    )
+  }
+}
+
+/// "Register reader" (`RegisterReader`): the code the reader shows, the location it is at and an optional label, under one idempotency
+/// key per attempt.
+public struct RegisterReader: View {
+  public let scope: DashboardScope
+  public let locations: [TerminalLocation]
+  public let onRegistered: (TerminalReader) -> Void
+  public let onClose: () -> Void
+  @State private var form: ReaderForm = ReaderForm(location: locations.count == 1 ? locations[0].id : "")
+  @State private var invalid: ReaderFormError? = none
+  @State private var error: String? = none
+  @State private var pendingKey: String? = none
+  @State private var pendingBody: JSONValue? = none
+  @State private var registering = false
+
+  func send(_ body: JSONValue, _ key: String) {
+    registering = true
+    Task {
+      do {
+        let reader = try await OrbitSession.shared.dashboard().registerTerminalReader(scope, body: body, idempotencyKey: key)
+        pendingKey = none
+        pendingBody = none
+        error = none
+        toast.success(String(localized: "terminal.reader.registered"))
+        onRegistered(reader)
+      } catch let failure {
+        error = String(localized: "terminal.reader.failed", args: ["reason": terminalErrorMessage(failure)])
+        if writeWasDecided(failure) {
+          pendingKey = none
+          pendingBody = none
+        }
+      }
+      registering = false
+    }
+  }
+
+  func submit() {
+    if let body = pendingBody, let key = pendingKey {
+      send(body, key)
+      return
+    }
+    switch buildReaderBody(form, scope.environment) {
+    case let .invalid(field):
+      invalid = field
+    case let .ok(body):
+      invalid = none
+      let key = newIdempotencyKey()
+      pendingKey = key
+      pendingBody = body
+      send(body, key)
+    }
+  }
+
+  func hint(_ field: ReaderFormError) -> String? {
+    invalid == field ? String(localized: "terminal.reader.error.\(field.rawValue)") : none
+  }
+
+  public var body: some View {
+    let locked = pendingBody != none || registering
+    let test = isTestMode(scope.environment)
+    let codeHint = hint(.registrationCode) ?? hint(.simulatedInLive)
+    TerminalFormCard(
+      title: String(localized: "terminal.reader.formTitle"),
+      error: error,
+      content: VStack(alignment: .leading, spacing: .lg) {
+        if locations.isEmpty {
+          Admonition { Text(String(localized: "terminal.reader.noLocations")) }.style(.info).frame(width: .full)
+        }
+        FieldPair(
+          first: FormField(
+            label: String(localized: "terminal.reader.code"),
+            value: Binding(get: form.registrationCode, set: { v in form = ReaderForm(registrationCode: v, location: form.location, label: form.label) }),
+            hint: codeHint ?? String(localized: test ? "terminal.reader.codeHintTest" : "terminal.reader.codeHint"),
+            placeholder: test ? "simulated-wpe" : none,
+            disabled: locked,
+            invalid: codeHint != none,
+          ),
+          second: VStack(alignment: .leading, spacing: "2xs") {
+            Choice(
+              label: String(localized: "terminal.reader.location"),
+              value: form.location.isEmpty ? none : form.location,
+              options: locations.map { ChoiceOption(value: $0.id, label: $0.displayName) },
+              onChange: { v in form = ReaderForm(registrationCode: form.registrationCode, location: v, label: form.label) },
+              placeholder: String(localized: "terminal.reader.locationPlaceholder"),
+              disabled: locked || locations.isEmpty,
+            )
+            if let message = hint(.location) { Text(message).font("caption-1").foreground(.errorText) }
+          },
+        )
+        FormField(
+          label: String(localized: "terminal.reader.label"),
+          value: Binding(get: form.label, set: { v in form = ReaderForm(registrationCode: form.registrationCode, location: form.location, label: v) }),
+          hint: hint(.label) ?? String(localized: "terminal.reader.labelHint"),
+          disabled: locked,
+          invalid: hint(.label) != none,
+          capitalize: .sentences,
+        )
+        FormButtons(
+          primary: pendingBody != none && !registering ? String(localized: "terminal.reader.retry") : String(localized: "terminal.reader.register"),
+          busy: registering,
+          primaryDisabled: locations.isEmpty,
+          onClose: onClose,
+          onSubmit: { submit() },
+        )
+      },
+    )
+  }
+}
+
+/// "Collect a payment" (`CollectPayment`): an amount in a fiat currency, an optional description, and whether to authorize only.
+public struct CollectPayment: View {
+  public let scope: DashboardScope
+  public let readerId: String
+  public let defaultCurrency: String
+  public let onStarted: (CollectOnReaderResult) -> Void
+  public let onClose: () -> Void
+  @State private var form: CollectForm = CollectForm(currency: defaultCurrency)
+  @State private var invalid: CollectFormError? = none
+  @State private var error: String? = none
+  @State private var pendingKey: String? = none
+  @State private var pendingBody: JSONValue? = none
+  @State private var collecting = false
+
+  func send(_ body: JSONValue, _ key: String) {
+    collecting = true
+    Task {
+      do {
+        let result = try await OrbitSession.shared.dashboard().collectOnReader(scope, readerId, body: body, idempotencyKey: key)
+        pendingKey = none
+        pendingBody = none
+        error = none
+        onStarted(result)
+      } catch let failure {
+        error = String(localized: "collect.failed", args: ["reason": terminalErrorMessage(failure)])
+        if writeWasDecided(failure) {
+          pendingKey = none
+          pendingBody = none
+        }
+      }
+      collecting = false
+    }
+  }
+
+  func submit() {
+    if let body = pendingBody, let key = pendingKey {
+      send(body, key)
+      return
+    }
+    switch buildCollectBody(form) {
+    case let .invalid(field):
+      invalid = field
+    case let .ok(body):
+      invalid = none
+      let key = newIdempotencyKey()
+      pendingKey = key
+      pendingBody = body
+      send(body, key)
+    }
+  }
+
+  func hint(_ field: CollectFormError) -> String? {
+    invalid == field ? String(localized: "collect.error.\(field.rawValue)") : none
+  }
+
+  public var body: some View {
+    let locked = pendingBody != none || collecting
+    TerminalFormCard(
+      title: String(localized: "collect.title"),
+      description: String(localized: "collect.description"),
+      error: error,
+      content: VStack(alignment: .leading, spacing: .lg) {
+        HStack(alignment: .top, spacing: .lg) {
+          VStack(alignment: .leading, spacing: .none) {
+            FormField(
+              label: String(localized: "collect.amount"),
+              value: Binding(get: form.amount, set: { v in form = CollectForm(amount: v, currency: form.currency, description: form.description, manualCapture: form.manualCapture) }),
+              hint: hint(.amount) ?? String(localized: "collect.amountHint", args: ["currency": form.currency]),
+              placeholder: "12.50",
+              disabled: locked,
+              invalid: hint(.amount) != none,
+              keyboard: .decimal,
+            )
+          }
+          .grow()
+          .frame(minWidth: "224")
+          VStack(alignment: .leading, spacing: "2xs") {
+            Choice(
+              label: String(localized: "collect.currency"),
+              value: form.currency,
+              options: READER_CURRENCIES.map { ChoiceOption(value: $0, label: $0) },
+              onChange: { v in form = CollectForm(amount: form.amount, currency: v, description: form.description, manualCapture: form.manualCapture) },
+              disabled: locked,
+            )
+            if let message = hint(.currency) { Text(message).font("caption-1").foreground(.errorText) }
+          }
+          .frame(width: "160")
+        }
+        .wrap()
+        .frame(width: .full)
+        FormField(
+          label: String(localized: "collect.descriptionField"),
+          value: Binding(get: form.description, set: { v in form = CollectForm(amount: form.amount, currency: form.currency, description: v, manualCapture: form.manualCapture) }),
+          hint: hint(.description) ?? String(localized: "collect.descriptionHint"),
+          disabled: locked,
+          invalid: hint(.description) != none,
+          capitalize: .sentences,
+        )
+        ToggleField(
+          label: String(localized: "collect.manual"),
+          value: Binding(get: form.manualCapture, set: { v in form = CollectForm(amount: form.amount, currency: form.currency, description: form.description, manualCapture: v) }),
+          hint: String(localized: "collect.manualHint"),
+          disabled: locked,
+        )
+        FormButtons(
+          primary: pendingBody != none && !collecting ? String(localized: "collect.retry") : String(localized: "collect.start"),
+          busy: collecting,
+          onClose: onClose,
+          onSubmit: { submit() },
+        )
+      },
+    )
+  }
+}

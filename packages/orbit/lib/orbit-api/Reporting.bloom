@@ -135,13 +135,6 @@ public struct ReportScheduleRequest: Equatable {
   }
 }
 
-/// A fresh `Idempotency-Key` (a UUID v4's form): the form keeps it across retries of the same request, so an unknown outcome retried never
-/// makes a second run or schedule.
-public func newIdempotencyKey() -> String {
-  let hex = SecureRandom.hex(byteCount: 16)
-  return "\(hex[0..<8])-\(hex[8..<12])-4\(hex[13..<16])-a\(hex[17..<20])-\(hex[20..<32])"
-}
-
 extension DashboardApi {
   /// The client for a write: the person's, with the form's `Idempotency-Key`.
   func keyed(_ idempotencyKey: String) -> HTTPClient {

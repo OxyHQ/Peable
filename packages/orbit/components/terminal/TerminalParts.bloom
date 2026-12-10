@@ -1,0 +1,194 @@
+// Terminal's shared parts (`src/terminal/TerminalParts.tsx`): what a failed write says, a reader's status and location in words, and the
+// readers' and locations' tables.
+
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import TerminalKit
+
+/// What a failed Terminal write says (`terminalErrorMessage`): Terminal off in this mode, a location still holding readers, a busy or
+/// offline reader, the live gate, a refused registration code, or the gateway's own message. Never a bare failure.
+public func terminalErrorMessage(_ error: Error) -> String {
+  if let refusal = terminalRefusal(error) { return String(localized: "terminal.\(refusal.rawValue)") }
+  return describeError(error, fallback: String(localized: "error.generic"))
+}
+
+/// Whether the person may change Terminal (`can('money')`).
+///
+/// TODO(orbit: dashboard permissions): the original judges `billing:manage` on the application's `callerMembership.permissions`
+/// (`useDashboardPermissions`), which the ported scope does not read yet (`OxyApplication` has no `callerMembership`). Until it does,
+/// every write is offered and the gateway's `permission_required` refusal is what a person without it reads.
+public func terminalCanWrite() -> Bool { true }
+
+/// One of Orbit's status tones as Bloom's badge tint.
+public func toneTint(_ tone: StatusTone) -> Tone {
+  switch tone {
+  case .success: return .success
+  case .info: return .info
+  case .danger: return .danger
+  case .warning: return .warning
+  case .neutral: return .neutral
+  }
+}
+
+/// A reader's status as a badge (`ReaderStatusBadge`): online, offline, or not seen yet.
+public struct ReaderStatusBadge: View {
+  public let status: String?
+
+  public var body: some View {
+    let label = status.map { labelFor("readerStatus", $0) } ?? String(localized: "readerStatus.unknown")
+    Badge(label).style(.subtle).tint(toneTint(readerStatusTone(status))).size(.labelSmall)
+  }
+}
+
+/// The words for one value of a vocabulary: the catalog's, or the raw value when no catalog has it.
+func labelFor(_ prefix: String, _ value: String) -> String {
+  let key = "\(prefix).\(value)"
+  let label = String(localized: key)
+  return label == key ? value : label
+}
+
+/// The location id to name map the readers table and a reader's page read names from.
+public func locationNames(_ locations: [TerminalLocation]) -> [String: String] {
+  var names: [String: String] = [:]
+  for location in locations { names[location.id] = location.displayName }
+  return names
+}
+
+/// A reader's location as words (`locationName`): its name, or what Orbit knows of it.
+public func locationName(_ reader: TerminalReader, _ names: [String: String]) -> String {
+  if let expanded = reader.location, let name = expanded["display_name"]?.string { return name }
+  guard let id = readerLocationId(reader) else { return String(localized: "terminal.noLocation") }
+  return names[id] ?? String(localized: "terminal.unknownLocation", args: ["id": id])
+}
+
+/// An instant in the table's short form, or a dash when there is none (`Timestamp`).
+public func timestampText(_ seconds: Int?, _ locale: String) -> String {
+  guard let at = seconds else { return "—" }
+  return formatShortInstant(at, locale: locale)
+}
+
+// The original's column floors (180, 130) and table floors (800, 680) are not on Bloom's space scale, so each is the nearest rung
+// (192, 128, 768, 672). TODO(bloom: a Table or TableColumn `.minWidth` of any width, as the original's).
+
+/// Readers (`ReadersTable`): label, status, device, location, last seen; a row opens the reader.
+public struct ReadersTable: View {
+  public let readers: [TerminalReader]
+  public let names: [String: String]
+  /// What the table shows with no rows.
+  public let empty: View
+  @Environment(\.locale) private var locale
+
+  public var body: some View {
+    Table {
+      TableHeader {
+        TableColumn(String(localized: "terminal.column.label")).share(3).minWidth("192")
+        TableColumn(String(localized: "list.column.status")).share(2).minWidth("120")
+        TableColumn(String(localized: "terminal.column.deviceType")).share(2).minWidth("160")
+        TableColumn(String(localized: "terminal.column.location")).share(3).minWidth("192")
+        TableColumn(String(localized: "terminal.column.lastSeen")).share(2).minWidth("128")
+      }
+      TableBody {
+        for reader in readers {
+          TableRow {
+            TableCell(Text(reader.label).font("body-2").weight(.medium).lines(1)).share(3).minWidth("192")
+            TableCell(ReaderStatusBadge(status: reader.status)).share(2).minWidth("120")
+            TableCell(Text(reader.deviceType).font("body-2").font("mono").lines(1)).share(2).minWidth("160")
+            TableCell(Text(locationName(reader, names)).font("body-2").lines(1)).share(3).minWidth("192")
+            TableCell(Text(timestampText(reader.lastSeenAt, locale.identifier)).font("body-2").foreground(.muted)).share(2).minWidth("128")
+          }
+          .onPress { push(href: "/terminal/readers/\(reader.id)") }
+          .label("\(String(localized: "reader.title")) \(reader.label)")
+          .id(reader.id)
+        }
+      }
+      .emptyState(empty)
+    }
+    .size(.sm)
+    .minWidth("768")
+    .label(String(localized: "terminal.readers"))
+  }
+}
+
+/// Locations (`LocationsTable`): name, address, and Edit and Delete for whoever may change them.
+public struct LocationsTable: View {
+  public let locations: [TerminalLocation]
+  public let canWrite: Bool
+  /// The location being deleted, if any.
+  public let busyId: String?
+  public let onEdit: (TerminalLocation) -> Void
+  public let onDelete: (TerminalLocation) -> Void
+  /// What the table shows with no rows.
+  public let empty: View
+
+  public var body: some View {
+    Table {
+      TableHeader {
+        TableColumn(String(localized: "terminal.column.name")).share(3).minWidth("192")
+        TableColumn(String(localized: "terminal.column.address")).share(5).minWidth("260")
+        TableColumn("").share(2).minWidth("192")
+      }
+      TableBody {
+        for location in locations {
+          TableRow {
+            TableCell(
+              VStack(alignment: .leading, spacing: "2xs") {
+                Text(location.displayName).font("body-2").weight(.medium).lines(1)
+                Text(location.id).font("caption-1").font("mono").foreground(.muted).lines(1).selectable()
+              },
+            )
+            .share(3)
+            .minWidth("192")
+            TableCell(Text(addressLine(location.address)).font("body-2").lines(2)).share(5).minWidth("260")
+            TableCell(
+              HStack(alignment: .center, spacing: .sm) {
+                Button(String(localized: "terminal.location.edit")).style(.outline).size(.sm).disabled(!canWrite).onPress { onEdit(location) }
+                Button(String(localized: "terminal.location.delete"))
+                  .style(.outline)
+                  .tint(.danger)
+                  .size(.sm)
+                  .disabled(!canWrite || busyId != none)
+                  .loading(busyId == location.id)
+                  .onPress { onDelete(location) }
+              }
+              .wrap()
+              .justify(.end),
+            )
+            .share(2)
+            .minWidth("192")
+          }
+          .id(location.id)
+        }
+      }
+      .emptyState(empty)
+    }
+    .size(.sm)
+    .minWidth("672")
+    .label(String(localized: "terminal.locations"))
+  }
+}
+
+/// A form's frame (the original's `rounded-lg border p-4`): its title, its error, its fields and its buttons.
+public struct TerminalFormCard: View {
+  public let title: String
+  public var description: String? = none
+  public var error: String? = none
+  public let content: View
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: .lg) {
+      VStack(alignment: .leading, spacing: "2xs") {
+        Text(title).font("body").weight(.medium)
+        if let text = description { Text(text).font("caption-1").foreground(.muted) }
+      }
+      if let message = error {
+        Admonition { Text(message) }.style(.error).frame(width: .full).role(.alert)
+      }
+      content
+    }
+    .padding(.lg)
+    .border(.border, .hairline)
+    .corner(.lg)
+    .frame(width: .full)
+  }
+}

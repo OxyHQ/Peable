@@ -18,6 +18,21 @@ public func dashboardPath(_ scope: DashboardScope, _ rest: String) -> String {
   "/v1/dashboard/applications/\(scope.applicationId)\(rest)"
 }
 
+/// A key for one attempt of a write (`Idempotency-Key`): a version 4 UUID from the platform's secure random source, kept by the form
+/// while the outcome is unknown, so a retry of an unknown outcome never makes a second object.
+public func newIdempotencyKey() -> String {
+  var bytes = SecureRandom.bytes(16)
+  bytes[6] = (bytes[6] % 16) + 64
+  bytes[8] = (bytes[8] % 64) + 128
+  let digits = "0123456789abcdef".characters
+  var hex = ""
+  for (index, byte) in bytes.enumerated() {
+    if index == 4 || index == 6 || index == 8 || index == 10 { hex += "-" }
+    hex += digits[byte / 16] + digits[byte % 16]
+  }
+  return hex
+}
+
 /// A page of a list: `limit` and, after the first page, `starting_after` (the last row's id).
 func pageQuery(_ limit: Int, _ startingAfter: String?) -> [String: String] {
   var query: [String: String] = ["limit": "\(limit)"]

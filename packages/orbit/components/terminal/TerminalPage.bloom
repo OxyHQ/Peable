@@ -1,0 +1,305 @@
+// Terminal (`app/(orbit)/terminal/index.tsx`): the merchant's readers and locations, registering a reader, adding, editing and deleting a
+// location. Every write refreshes both lists and the location choices (the original invalidates `terminalKeys.all`): here one generation
+// number the lists' loads are keyed by.
+
+import OrbitApi
+import OrbitPage
+import OrbitSession
+import TerminalKit
+
+/// The location form that is open: a new one, or an existing one's edit.
+public enum LocationEditing: Equatable {
+  case new
+  case edit(TerminalLocation)
+}
+
+/// The page's header actions (`TerminalScreen`'s): Add location, then Register reader.
+public struct TerminalActions: View {
+  @Binding public var registering: Bool
+  @Binding public var editing: LocationEditing?
+
+  public var body: some View {
+    HStack(alignment: .center, spacing: .sm) {
+    Button(String(localized: "terminal.addLocation")).style(.outline).disabled(!terminalCanWrite()).onPress { editing = .new }
+    Button(String(localized: "terminal.registerReader")).style(.solid).disabled(!terminalCanWrite()).onPress { registering = true }
+    }
+    .wrap()
+  }
+}
+
+/// The readers (`Readers`): a page at a time, each row opening the reader.
+struct ReadersSection: View {
+  let scope: DashboardScope
+  let names: [String: String]
+  let generation: Int
+  let onRegister: () -> Void
+  @State private var rows: [TerminalReader] = []
+  @State private var hasMore = false
+  @State private var loading = true
+  @State private var loadingMore = false
+  @State private var failure: ErrorState? = none
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      let page = try await OrbitSession.shared.dashboard().terminalReaders(scope, limit: TERMINAL_PAGE_SIZE)
+      rows = page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func more() async {
+    guard let last = rows.last else { return }
+    loadingMore = true
+    do {
+      let page = try await OrbitSession.shared.dashboard().terminalReaders(scope, limit: TERMINAL_PAGE_SIZE, startingAfter: last.id)
+      rows = rows + page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loadingMore = false
+  }
+
+  func empty() -> View {
+    if terminalCanWrite() {
+      ListEmpty(
+        title: String(localized: "terminal.readers.emptyTitle"),
+        description: String(localized: "terminal.readers.emptyBody"),
+        actionLabel: String(localized: "terminal.registerReader"),
+        onAction: onRegister,
+      )
+    } else {
+      ListEmpty(title: String(localized: "terminal.readers.emptyTitle"), description: String(localized: "terminal.readers.emptyBody"))
+    }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .lg) {
+      if loading {
+        PageSkeleton(kind: .table, label: String(localized: "terminal.readers"))
+      } else if let state = failure, rows.isEmpty {
+        StateView(state: state, onRetry: { Task { await load() } })
+      } else {
+        ReadersTable(readers: rows, names: names, empty: empty())
+        ListFooter(count: rows.count, hasMore: hasMore, loading: loadingMore, onMore: { Task { await more() } })
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(generation)") { await load() }
+  }
+}
+
+/// The locations (`Locations`): a page at a time, with Edit and Delete; deleting asks first.
+struct LocationsSection: View {
+  let scope: DashboardScope
+  let generation: Int
+  let onAdd: () -> Void
+  let onEdit: (TerminalLocation) -> Void
+  let onChanged: () -> Void
+  @State private var rows: [TerminalLocation] = []
+  @State private var hasMore = false
+  @State private var loading = true
+  @State private var loadingMore = false
+  @State private var failure: ErrorState? = none
+  @State private var deleting: String? = none
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      let page = try await OrbitSession.shared.dashboard().terminalLocations(scope, limit: TERMINAL_PAGE_SIZE)
+      rows = page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func more() async {
+    guard let last = rows.last else { return }
+    loadingMore = true
+    do {
+      let page = try await OrbitSession.shared.dashboard().terminalLocations(scope, limit: TERMINAL_PAGE_SIZE, startingAfter: last.id)
+      rows = rows + page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loadingMore = false
+  }
+
+  func remove(_ location: TerminalLocation) {
+    deleting = location.id
+    Task {
+      do {
+        try await OrbitSession.shared.dashboard().deleteTerminalLocation(scope, location.id)
+        toast.success(String(localized: "terminal.location.deleted"))
+      } catch {
+        toast.error(String(localized: "terminal.location.deleteFailed", args: ["reason": terminalErrorMessage(error)]))
+      }
+      deleting = none
+      onChanged()
+    }
+  }
+
+  /// Asks first (`AlertDialog`, destructive): deleting a location removes it here and at the provider.
+  func removeAfterAsking(_ location: TerminalLocation) {
+    Task {
+      let sure = await confirm(
+        title: String(localized: "terminal.location.confirmDelete.title", args: ["name": location.displayName]),
+        message: String(localized: "terminal.location.confirmDelete.body"),
+        confirmLabel: String(localized: "terminal.location.confirmDelete.action"),
+        cancelLabel: String(localized: "reader.confirm.keep"),
+        destructive: true,
+      )
+      if sure { remove(location) }
+    }
+  }
+
+  func empty() -> View {
+    if terminalCanWrite() {
+      ListEmpty(
+        title: String(localized: "terminal.locations.emptyTitle"),
+        description: String(localized: "terminal.locations.emptyBody"),
+        actionLabel: String(localized: "terminal.addLocation"),
+        onAction: onAdd,
+      )
+    } else {
+      ListEmpty(title: String(localized: "terminal.locations.emptyTitle"), description: String(localized: "terminal.locations.emptyBody"))
+    }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .lg) {
+      if loading {
+        PageSkeleton(kind: .table, label: String(localized: "terminal.locations"))
+      } else if let state = failure, rows.isEmpty {
+        StateView(state: state, onRetry: { Task { await load() } })
+      } else {
+        LocationsTable(
+          locations: rows,
+          canWrite: terminalCanWrite(),
+          busyId: deleting,
+          onEdit: onEdit,
+          onDelete: { location in removeAfterAsking(location) },
+          empty: empty(),
+        )
+        ListFooter(count: rows.count, hasMore: hasMore, loading: loadingMore, onMore: { Task { await more() } })
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(generation)") { await load() }
+  }
+}
+
+/// A form's bones while its choices load (`PageSkeleton variant="form"`): three fields and a button.
+struct FormSkeleton: View {
+  let label: String
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .lg) {
+      for row in [0, 1, 2] {
+        VStack(alignment: .leading, spacing: "6") {
+          Skeleton("rect").frame(width: "120", height: "11")
+          Skeleton("rect").frame(width: .full, height: "36").corner(.md)
+        }
+        .id("field-\(row)")
+      }
+      Skeleton("rect").frame(width: "140", height: "36").corner(.md).alignSelf(.end)
+    }
+    .padding(.lg)
+    .border(.border, .hairline)
+    .corner(.lg)
+    .frame(width: .full)
+    .label(label)
+  }
+}
+
+/// The page (`TerminalPage`): the open form, then Readers, then Locations.
+public struct TerminalPage: View {
+  public let scope: DashboardScope
+  @Binding public var registering: Bool
+  @Binding public var editing: LocationEditing?
+  @State private var generation = 0
+  @State private var locations: [TerminalLocation] = []
+  @State private var locationsLoading = true
+  @State private var locationsFailure: ErrorState? = none
+
+  /// The first hundred locations (`useLocationOptions`): the reader form's choices and the names the readers table shows.
+  func loadLocations() async {
+    locationsLoading = true
+    locationsFailure = none
+    do {
+      locations = try await OrbitSession.shared.dashboard().terminalLocations(scope, limit: LOCATION_OPTIONS_LIMIT).data
+    } catch {
+      locationsFailure = errorState(error)
+    }
+    locationsLoading = false
+  }
+
+  /// A write landed: every list and the choices are read again.
+  func changed() { generation += 1 }
+
+  func editedLocation() -> TerminalLocation? {
+    guard let open = editing else { return none }
+    if case let .edit(location) = open { return location }
+    return none
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      if registering {
+        if let state = locationsFailure {
+          StateView(state: state, onRetry: { Task { await loadLocations() } })
+        } else if locationsLoading {
+          FormSkeleton(label: String(localized: "terminal.reader.formTitle"))
+        } else {
+          RegisterReader(
+            scope: scope,
+            locations: locations,
+            onRegistered: { reader in
+              registering = false
+              changed()
+              push(href: "/terminal/readers/\(reader.id)")
+            },
+            onClose: { registering = false },
+          )
+        }
+      }
+      if editing != none {
+        LocationEditor(
+          scope: scope,
+          location: editedLocation(),
+          onDone: { _ in
+            editing = none
+            changed()
+          },
+          onClose: { editing = none },
+        )
+        .id(editedLocation()?.id ?? "new")
+      }
+      PageSection(
+        title: String(localized: "terminal.readers"),
+        description: String(localized: "terminal.readers.description"),
+        content: ReadersSection(scope: scope, names: locationNames(locations), generation: generation, onRegister: { registering = true }),
+      )
+      PageSection(
+        title: String(localized: "terminal.locations"),
+        description: String(localized: "terminal.locations.description"),
+        content: LocationsSection(
+          scope: scope,
+          generation: generation,
+          onAdd: { editing = .new },
+          onEdit: { location in editing = .edit(location) },
+          onChanged: { changed() },
+        ),
+      )
+    }
+    .frame(width: .full)
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(generation)") { await loadLocations() }
+  }
+}

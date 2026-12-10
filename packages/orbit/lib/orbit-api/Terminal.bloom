@@ -1,0 +1,144 @@
+// Terminal (ADR 0024) as the gateway serves it to Orbit (`dashboardApi.terminal` of `src/api/dashboard.ts`): the merchant's locations, the
+// card readers registered to them, and collecting a payment on one. Reads are `read`; every write is `money`. A write while Terminal is
+// off in this mode is 503 `terminal_unavailable`. The objects are `@peable.to/contracts`' `terminal.location` and `terminal.reader`, in
+// the wire's own form.
+
+/// A location's address: the country always, the other lines only where they were given.
+public struct TerminalAddress: Codable, Equatable {
+  public let line1: String?
+  public let line2: String?
+  public let city: String?
+  public let state: String?
+  @CodingKey("postal_code") public let postalCode: String?
+  public let country: String?
+}
+
+/// A place where readers are (`tml_…`).
+public struct TerminalLocation: Codable, Equatable {
+  public let id: String
+  @CodingKey("display_name") public let displayName: String
+  public let address: TerminalAddress
+  public var livemode: Bool = false
+}
+
+public struct TerminalLocationList: Codable, Equatable {
+  public let data: [TerminalLocation]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// The payment a reader's action collects.
+public struct ReaderProcessPaymentIntent: Codable, Equatable {
+  @CodingKey("payment_intent") public let paymentIntent: String
+}
+
+/// The reader's current (or last) action (`process_payment_intent`): how its attempt on the device stands or ended.
+public struct TerminalReaderAction: Codable, Equatable {
+  public let type: String
+  /// `in_progress`, `succeeded` or `failed`.
+  public let status: String
+  @CodingKey("failure_code") public let failureCode: String?
+  /// Orbit's own sentence for `failure_code`, never the provider's prose.
+  @CodingKey("failure_message") public let failureMessage: String?
+  @CodingKey("process_payment_intent") public let processPaymentIntent: ReaderProcessPaymentIntent
+}
+
+/// A card reader (`tmr_…`).
+public struct TerminalReader: Codable, Equatable {
+  public let id: String
+  public let label: String
+  @CodingKey("device_type") public let deviceType: String
+  @CodingKey("serial_number") public let serialNumber: String
+  /// `online` or `offline`; `none` before the provider has seen it.
+  public let status: String?
+  @CodingKey("last_seen_at") public let lastSeenAt: Int?
+  /// The location's id (`tml_…`), the location itself when expanded, or none.
+  public let location: JSONValue?
+  public let action: TerminalReaderAction?
+  public var livemode: Bool = false
+}
+
+public struct TerminalReaderList: Codable, Equatable {
+  public let data: [TerminalReader]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// "Collect a payment"'s answer: the reader, now collecting, and the `card_present` payment it collects.
+public struct CollectOnReaderResult: Codable, Equatable {
+  public let reader: TerminalReader
+  @CodingKey("payment_intent") public let paymentIntent: PaymentIntent
+}
+
+/// A page of a Terminal list: `limit`, and the cursor after the last row shown.
+func terminalPageQuery(_ limit: Int, _ startingAfter: String?) -> [String: String] {
+  var query: [String: String] = ["limit": "\(limit)"]
+  if let after = startingAfter { query = query.setting("starting_after", after) }
+  return query
+}
+
+extension DashboardApi {
+  /// `method path` with a JSON body as the person, under `idempotencyKey` when the caller keeps one across retries (ADR 0014 D3).
+  func terminalSend(_ scope: DashboardScope, _ method: HTTPMethod, _ rest: String, body: JSONValue? = none, idempotencyKey: String? = none) async throws -> HTTPResponse {
+    let client = idempotencyKey.map { key in transport.client.adding(header: "Idempotency-Key", value: key) } ?? transport.client
+    return try await client.send(method, dashboardPath(scope, rest), query: scoped(scope), json: body)
+  }
+
+  /// A page of the merchant's locations.
+  public func terminalLocations(_ scope: DashboardScope, limit: Int, startingAfter: String? = none) async throws -> TerminalLocationList {
+    try await transport.get(dashboardPath(scope, "/terminal/locations"), query: scoped(scope, terminalPageQuery(limit, startingAfter)), as: TerminalLocationList.self)
+  }
+
+  /// A new location. One key per attempt: a retry after an unknown outcome makes one location, not two.
+  public func createTerminalLocation(_ scope: DashboardScope, body: JSONValue, idempotencyKey: String) async throws -> TerminalLocation {
+    try await terminalSend(scope, .post, "/terminal/locations", body: body, idempotencyKey: idempotencyKey).decode(TerminalLocation.self)
+  }
+
+  /// A location's new name and whole address.
+  public func updateTerminalLocation(_ scope: DashboardScope, _ id: String, body: JSONValue) async throws -> TerminalLocation {
+    try await terminalSend(scope, .post, "/terminal/locations/\(id)", body: body).decode(TerminalLocation.self)
+  }
+
+  /// Deletes a location: 409 `terminal_location_in_use` while readers are registered there.
+  public func deleteTerminalLocation(_ scope: DashboardScope, _ id: String) async throws {
+    let _ = try await terminalSend(scope, .delete, "/terminal/locations/\(id)")
+  }
+
+  /// A page of the merchant's readers.
+  public func terminalReaders(_ scope: DashboardScope, limit: Int, startingAfter: String? = none) async throws -> TerminalReaderList {
+    try await transport.get(dashboardPath(scope, "/terminal/readers"), query: scoped(scope, terminalPageQuery(limit, startingAfter)), as: TerminalReaderList.self)
+  }
+
+  /// One reader, reconciled with the provider: its status and a running action are refreshed.
+  public func terminalReader(_ scope: DashboardScope, _ id: String) async throws -> TerminalReader {
+    try await transport.get(dashboardPath(scope, "/terminal/readers/\(id)"), query: scoped(scope), as: TerminalReader.self)
+  }
+
+  /// Registers a reader. One key per attempt: a retry after an unknown outcome registers it once.
+  public func registerTerminalReader(_ scope: DashboardScope, body: JSONValue, idempotencyKey: String) async throws -> TerminalReader {
+    try await terminalSend(scope, .post, "/terminal/readers", body: body, idempotencyKey: idempotencyKey).decode(TerminalReader.self)
+  }
+
+  /// A reader's new label.
+  public func updateTerminalReader(_ scope: DashboardScope, _ id: String, label: String) async throws -> TerminalReader {
+    try await terminalSend(scope, .post, "/terminal/readers/\(id)", body: jsonObject(["label": String.encode(label)])).decode(TerminalReader.self)
+  }
+
+  /// Deletes a reader: 409 `terminal_reader_busy` while it is collecting.
+  public func deleteTerminalReader(_ scope: DashboardScope, _ id: String) async throws {
+    let _ = try await terminalSend(scope, .delete, "/terminal/readers/\(id)")
+  }
+
+  /// Creates a `card_present` payment and starts it on the reader. One key per attempt: a retry after an unknown outcome charges once.
+  public func collectOnReader(_ scope: DashboardScope, _ id: String, body: JSONValue, idempotencyKey: String) async throws -> CollectOnReaderResult {
+    try await terminalSend(scope, .post, "/terminal/readers/\(id)/collect", body: body, idempotencyKey: idempotencyKey).decode(CollectOnReaderResult.self)
+  }
+
+  /// Stops the reader's running collection.
+  public func cancelReaderAction(_ scope: DashboardScope, _ id: String) async throws -> TerminalReader {
+    try await terminalSend(scope, .post, "/terminal/readers/\(id)/cancel_action", body: jsonObject([:])).decode(TerminalReader.self)
+  }
+
+  /// Test mode only (403 `test_mode_only` in live): the simulated reader is tapped with a test card.
+  public func presentReaderPaymentMethod(_ scope: DashboardScope, _ id: String) async throws -> TerminalReader {
+    try await terminalSend(scope, .post, "/test_helpers/terminal/readers/\(id)/present_payment_method", body: jsonObject([:])).decode(TerminalReader.self)
+  }
+}

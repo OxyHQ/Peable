@@ -1,0 +1,17 @@
+import OrbitPage
+import Terminal
+
+/// Terminal (`/terminal`): the readers and locations, registering a reader and adding a location from the header.
+struct TerminalScreen: View {
+  @State private var registering = false
+  @State private var editing: LocationEditing? = none
+
+  var body: some View {
+    OrbitScreen(
+      title: String(localized: "terminal.title"),
+      description: String(localized: "terminal.description"),
+      actions: TerminalActions(registering: $registering, editing: $editing),
+      content: { scope in TerminalPage(scope: scope, registering: $registering, editing: $editing) },
+    )
+  }
+}

@@ -1,0 +1,11 @@
+import OrbitPage
+import Terminal
+
+/// One reader (`/terminal/readers/<tmr_…>`).
+struct ReaderScreen: View {
+  let id: String
+
+  var body: some View {
+    OrbitScreen(title: String(localized: "reader.title"), content: { scope in ReaderDetail(scope: scope, id: id) })
+  }
+}

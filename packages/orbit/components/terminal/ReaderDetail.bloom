@@ -1,0 +1,374 @@
+// A reader (`app/(orbit)/terminal/readers/[id].tsx`): its header and facts, a simulated reader's note, collecting a payment on it and where
+// that collection stands, and in the side panel its details, its label and deleting it. While it collects, the reader is read again every
+// two seconds so the page follows the card; once it is done, the payment it collected is read again every two seconds while its outcome
+// has not arrived, at most thirty times.
+
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+import TerminalKit
+
+/// An outcome's Admonition style (`ADMONITION_TYPE`).
+func admonitionStyleOf(_ tone: StatusTone) -> AdmonitionStyle {
+  switch tone {
+  case .success: return .tip
+  case .danger: return .error
+  case .warning: return .warning
+  case .info, .neutral: return .info
+  }
+}
+
+/// What an outcome says (`outcomeText`): its title and body, or none before the reader has collected anything.
+func outcomeText(_ outcome: CollectionOutcome, _ intent: PaymentIntent?) -> (title: String, text: String)? {
+  let amount = intent.map { formatAmount($0.amount, $0.currency) } ?? ""
+  switch outcome {
+  case .idle:
+    return none
+  case .collecting:
+    return (
+      title: String(localized: "collect.outcome.collecting.title"),
+      text: intent != none ? String(localized: "collect.outcome.collecting.body", args: ["amount": amount]) : String(localized: "collect.outcome.collectingNoAmount"),
+    )
+  case let .declined(message):
+    return (
+      title: String(localized: "collect.outcome.declined.title"),
+      text: String(localized: "collect.outcome.declined.body", args: ["message": message ?? String(localized: "collect.outcome.declinedFallback")]),
+    )
+  case let .failed(message):
+    return (
+      title: String(localized: "collect.outcome.failed.title"),
+      text: String(localized: "collect.outcome.failed.body", args: ["message": message ?? String(localized: "collect.outcome.unknownFailure")]),
+    )
+  case .succeeded:
+    return (title: String(localized: "collect.outcome.succeeded.title"), text: String(localized: "collect.outcome.succeeded.body", args: ["amount": amount]))
+  case .authorized:
+    return (title: String(localized: "collect.outcome.authorized.title"), text: String(localized: "collect.outcome.authorized.body", args: ["amount": amount]))
+  case .settling:
+    return (title: String(localized: "collect.outcome.settling.title"), text: String(localized: "collect.outcome.settling.body"))
+  case .stopped:
+    return (title: String(localized: "collect.outcome.stopped.title"), text: String(localized: "collect.outcome.stopped.body"))
+  case .canceled:
+    return (title: String(localized: "collect.outcome.canceled.title"), text: String(localized: "collect.outcome.canceled.body"))
+  }
+}
+
+/// The reader's current or last collection (`Collection`): where it stands, and what can be done about it.
+struct Collection: View {
+  let scope: DashboardScope
+  let reader: TerminalReader
+  let country: String?
+  let onReader: (TerminalReader) -> Void
+  @State private var open = false
+  @State private var payment: PaymentIntent? = none
+  @State private var paymentFailure: String? = none
+  @State private var reads = 0
+  @State private var cancelling = false
+  @State private var simulating = false
+
+  func paymentId() -> String? { actionPaymentIntent(reader) }
+
+  func readPayment(_ id: String) async {
+    do {
+      payment = try await OrbitSession.shared.dashboard().paymentIntent(scope, id)
+      paymentFailure = none
+    } catch {
+      paymentFailure = describeError(error, fallback: String(localized: "error.generic"))
+    }
+    reads += 1
+  }
+
+  func cancel() {
+    cancelling = true
+    Task {
+      do {
+        let updated = try await OrbitSession.shared.dashboard().cancelReaderAction(scope, reader.id)
+        onReader(updated)
+        toast.success(String(localized: "collect.cancelled"))
+      } catch {
+        toast.error(String(localized: "collect.cancelFailed", args: ["reason": terminalErrorMessage(error)]))
+        if let fresh = try? await OrbitSession.shared.dashboard().terminalReader(scope, reader.id) { onReader(fresh) }
+      }
+      cancelling = false
+    }
+  }
+
+  func simulate() {
+    simulating = true
+    Task {
+      do {
+        let updated = try await OrbitSession.shared.dashboard().presentReaderPaymentMethod(scope, reader.id)
+        onReader(updated)
+        toast.success(String(localized: "collect.simulated"))
+      } catch {
+        toast.error(String(localized: "collect.simulateFailed", args: ["reason": terminalErrorMessage(error)]))
+        if let fresh = try? await OrbitSession.shared.dashboard().terminalReader(scope, reader.id) { onReader(fresh) }
+      }
+      simulating = false
+    }
+  }
+
+  var body: some View {
+    let outcome = readerOutcome(reader, payment)
+    let collecting = isCollecting(reader)
+    let allowed = terminalCanWrite()
+    let test = isTestMode(scope.environment)
+    PageSection(
+      title: String(localized: "collect.title"),
+      content: VStack(alignment: .leading, spacing: .lg) {
+        if let text = outcomeText(outcome, payment) {
+          Admonition {
+            Text(text.title).weight(.semibold)
+            Text(text.text)
+            if let reason = paymentFailure {
+              Text(String(localized: "collect.outcome.paymentFailed", args: ["reason": reason]))
+            }
+            if collecting && test {
+              Button(String(localized: "collect.simulate")).style(.solid).size(.sm).loading(simulating).disabled(!allowed || cancelling).onPress { simulate() }
+            }
+            if collecting {
+              Button(String(localized: "collect.cancel")).style(.outline).tint(.danger).size(.sm).loading(cancelling).disabled(!allowed || simulating).onPress { cancel() }
+            }
+            if let id = paymentId() {
+              Button(String(localized: "collect.openPayment")).style(.plain).size(.sm).link("/payments/\(id)").onPress { push(href: "/payments/\(id)") }
+            }
+          }
+          .style(admonitionStyleOf(outcomeTone(outcome)))
+          .frame(width: .full)
+        }
+        if open && !collecting {
+          CollectPayment(
+            scope: scope,
+            readerId: reader.id,
+            defaultCurrency: defaultCurrencyFor(country),
+            onStarted: { result in
+              open = false
+              payment = result.paymentIntent
+              reads = 0
+              onReader(result.reader)
+            },
+            onClose: { open = false },
+          )
+        }
+        if !open && !collecting {
+          HStack(alignment: .center, spacing: .sm) {
+            Button(outcome == .idle ? String(localized: "collect.open") : String(localized: "collect.again"))
+              .style(.solid)
+              .disabled(!allowed)
+              .onPress { open = true }
+          }
+        }
+      },
+    )
+    // The reader finished (or its payment changed): the payment is read again rather than trusted from before.
+    .task(id: "\(paymentId() ?? "")|\(reader.action?.status ?? "")") {
+      reads = 0
+      if let id = paymentId() { await readPayment(id) }
+    }
+    // While the reader is done but the payment's outcome has not arrived: every two seconds, at most `PAYMENT_POLL_LIMIT` reads.
+    .task(id: "settle-\(paymentId() ?? "")|\(paymentStillSettling(outcome))|\(reads)") {
+      guard let id = paymentId(), paymentStillSettling(outcome), reads > 0, reads < PAYMENT_POLL_LIMIT else { return }
+      do {
+        try await sleep(for: .milliseconds(READER_POLL_MS))
+      } catch {
+        return
+      }
+      await readPayment(id)
+    }
+  }
+}
+
+/// The reader's label, and deleting it (`Manage`).
+struct Manage: View {
+  let scope: DashboardScope
+  let reader: TerminalReader
+  let onReader: (TerminalReader) -> Void
+  @State private var label: String = reader.label
+  @State private var labelError: String? = none
+  @State private var saving = false
+  @State private var deleting = false
+
+  func saveLabel() {
+    guard let next = parseLabel(label) else {
+      labelError = String(localized: "reader.label.error")
+      return
+    }
+    saving = true
+    Task {
+      do {
+        let updated = try await OrbitSession.shared.dashboard().updateTerminalReader(scope, reader.id, label: next)
+        labelError = none
+        onReader(updated)
+        toast.success(String(localized: "reader.label.saved"))
+      } catch {
+        labelError = String(localized: "reader.label.failed", args: ["reason": terminalErrorMessage(error)])
+      }
+      saving = false
+    }
+  }
+
+  func deleteReader() {
+    deleting = true
+    Task {
+      do {
+        try await OrbitSession.shared.dashboard().deleteTerminalReader(scope, reader.id)
+        toast.success(String(localized: "reader.deleted"))
+        replace(href: "/terminal")
+      } catch {
+        toast.error(String(localized: "reader.deleteFailed", args: ["reason": terminalErrorMessage(error)]))
+        if let fresh = try? await OrbitSession.shared.dashboard().terminalReader(scope, reader.id) { onReader(fresh) }
+      }
+      deleting = false
+    }
+  }
+
+  /// Asks first (`AlertDialog`, destructive): the reader is unregistered here and at the provider.
+  func removeAfterAsking() {
+    Task {
+      let sure = await confirm(
+        title: String(localized: "reader.confirmDelete.title"),
+        message: String(localized: "reader.confirmDelete.body"),
+        confirmLabel: String(localized: "reader.confirmDelete.action"),
+        cancelLabel: String(localized: "reader.confirm.keep"),
+        destructive: true,
+      )
+      if sure { deleteReader() }
+    }
+  }
+
+  var body: some View {
+    let allowed = terminalCanWrite()
+    let busy = isCollecting(reader)
+    VStack(alignment: .leading, spacing: .md) {
+      FormField(
+        label: String(localized: "reader.label"),
+        value: $label,
+        hint: labelError,
+        disabled: !allowed || saving,
+        invalid: labelError != none,
+        capitalize: .sentences,
+      )
+      HStack(alignment: .center, spacing: .sm) {
+        Button(String(localized: "reader.label.save"))
+          .style(.outline)
+          .size(.sm)
+          .loading(saving)
+          .disabled(!allowed || label.trimmed() == reader.label)
+          .onPress { saveLabel() }
+        Button(String(localized: "reader.delete"))
+          .style(.outline)
+          .tint(.danger)
+          .size(.sm)
+          .loading(deleting)
+          .disabled(!allowed || busy)
+          .onPress { removeAfterAsking() }
+      }
+      .wrap()
+      if busy {
+        Text(String(localized: "terminal.readerBusy")).font("caption-1").foreground(.muted)
+      }
+    }
+    .padding(.top, .sm)
+    .frame(width: .full)
+  }
+}
+
+/// One reader's page (`ReaderLoader` and `ReaderDetail`).
+public struct ReaderDetail: View {
+  public let scope: DashboardScope
+  public let id: String
+  @State private var reader: TerminalReader? = none
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+  @State private var locations: [TerminalLocation] = []
+  @Environment(\.locale) private var locale
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      reader = try await OrbitSession.shared.dashboard().terminalReader(scope, id)
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func isNotFound(_ state: ErrorState) -> Bool {
+    if case .notFound(_, _) = state { return true }
+    return false
+  }
+
+  func country(_ reader: TerminalReader) -> String? {
+    guard let at = readerLocationId(reader) else { return none }
+    return locations.first(where: { $0.id == at })?.address.country
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      if loading {
+        PageSkeleton(kind: .detail, label: String(localized: "reader.title"))
+      } else if let state = failure {
+        // A 404 for this object: it does not exist in this mode.
+        if isNotFound(state) {
+          NotFoundState(title: String(localized: "reader.notFound"))
+        } else {
+          StateView(state: state, onRetry: { Task { await load() } })
+        }
+      } else if let found = reader {
+        let names = locationNames(locations)
+        let where = locationName(found, names)
+        let simulated = isTestMode(scope.environment) && found.deviceType.hasPrefix("simulated")
+        DetailHeader(
+          headline: found.label,
+          status: ReaderStatusBadge(status: found.status),
+          id: found.id,
+          facts: [
+            Fact(label: String(localized: "reader.field.deviceType"), value: found.deviceType),
+            Fact(label: String(localized: "reader.field.location"), value: where),
+            Fact(label: String(localized: "reader.field.lastSeen"), value: timestampText(found.lastSeenAt, locale.identifier)),
+          ],
+        )
+        if simulated {
+          Admonition { Text(String(localized: "reader.simulatedNote")) }.style(.info).frame(width: .full)
+        }
+        DetailLayout(
+          main: Collection(scope: scope, reader: found, country: country(found), onReader: { next in reader = next }),
+          aside: PageSection(
+            title: String(localized: "reader.details"),
+            content: VStack(alignment: .leading, spacing: .none) {
+              Field(label: String(localized: "reader.field.id"), value: found.id, mono: true, stacked: true)
+              Field(label: String(localized: "reader.field.deviceType"), value: found.deviceType, mono: true, stacked: true)
+              Field(label: String(localized: "reader.field.serial"), value: found.serialNumber, mono: true, stacked: true)
+              Field(label: String(localized: "reader.field.location"), value: where, stacked: true)
+              VStack(alignment: .leading, spacing: "2xs") {
+                Text(String(localized: "reader.field.status")).font("caption-1").weight(.medium).foreground(.muted)
+                ReaderStatusBadge(status: found.status)
+              }
+              .padding(.vertical, .sm)
+              .border(.border, .hairline, .bottom)
+              .frame(width: .full)
+              Manage(scope: scope, reader: found, onReader: { next in reader = next }).id(found.label)
+            },
+          ),
+        )
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(id)") { await load() }
+    // The location choices: the reader's location name and the currency its country most likely takes.
+    .task(id: "locations-\(scope.applicationId)|\(scope.environment.rawValue)") {
+      locations = (try? await OrbitSession.shared.dashboard().terminalLocations(scope, limit: LOCATION_OPTIONS_LIMIT).data) ?? []
+    }
+    // While the reader collects: read again every two seconds, so the page follows the card.
+    .task(id: "poll-\(id)|\(reader.map { isCollecting($0) } ?? false)") {
+      while let current = reader, isCollecting(current) {
+        do {
+          try await sleep(for: .milliseconds(READER_POLL_MS))
+        } catch {
+          return
+        }
+        if let fresh = try? await OrbitSession.shared.dashboard().terminalReader(scope, id) { reader = fresh }
+      }
+    }
+  }
+}
