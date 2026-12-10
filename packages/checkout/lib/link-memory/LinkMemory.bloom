@@ -1,15 +1,10 @@
 // What a payment link page remembers between visits (`src/lib/linkSession.ts` and `contributionSession.ts` on `main`): the
 // open session a reload lands back on, and a contribution's operation key, written BEFORE its request so a retry after a
-// lost answer is the same contribution and never a second one.
-//
-// The original kept both in the tab's `sessionStorage`. Bloom has no tab-scoped store, so they are in the page's
-// `KeyValueStore`, which outlives the tab: a session is still asked of the gateway before it is reused (an expired one is
-// forgotten), and a contribution keeps its key until its session is reached, the safer side for money (never a second
-// contribution).
-//
-// TODO(bloom: a tab-scoped store, the web's sessionStorage).
+// lost answer is the same contribution and never a second one. Both live in the tab's `sessionStorage`, as the original's
+// did (Bloom's `SessionStore`): a reload keeps them, another tab and a later visit never see them. A session is still asked
+// of the gateway before it is reused (an expired one is forgotten).
 
-let store = KeyValueStore(name: "peable.checkout")
+let store = SessionStore(name: "peable.checkout")
 
 /// An open session of a link: its id and its own secret.
 public struct OpenSessionRef: Codable, Equatable {

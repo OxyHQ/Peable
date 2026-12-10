@@ -2,8 +2,8 @@
   "$schema": "https://unpkg.com/@oxy.so/bloom-language-compiler/schema/bloom.schema.json",
   // Peable's payer side as Bloom views and models, for any Bloom app (docs/bloom-migration.md): the wire types
   // (lib/peable-wire, `import PeableWire`), money as base-unit strings, never a Double (lib/peable-money), the checkout
-  // client of `@peable.to/sdk/checkout` (lib/checkout-client), the gateway's realtime (lib/SocketIO), the amount a payer
-  // types (lib/fair-amount, from `@peable.to/pay/ui`) and the FairCoin hand-off, a `peable://pay` link and its QR
+  // client of `@peable.to/sdk/checkout` (lib/checkout-client, its realtime on Bloom's `SocketIOClient`), the amount a
+  // payer types (lib/fair-amount, from `@peable.to/pay/ui`) and the FairCoin hand-off, a `peable://pay` link and its QR
   // (components/pay-handoff). A library: each folder of components/ and lib/ is a module, its tests beside it.
   // Signing stays out: no key, seed or signature is ever made here.
   "name": "PeablePay",

@@ -1,16 +1,15 @@
 import MerchantBrand
 
-func presetName(_ hex: String) -> String { "\(brandPreset(hex))" }
-
-test("a colour's hue family is its preset") {
-  #expect(presetName("#1f6feb") == presetName("#0000ff"))
-  #expect(presetName("#dc2626") == presetName("#ff0000"))
-  #expect(presetName("#808080") == presetName("#333333"))
-  #expect(presetName("not a colour") == presetName("#c46ede") || presetName("not a colour") != "")
+test("a merchant's colour is its seed, anything else is none") {
+  #expect(brandSeed("#1F6FEB") == "#1f6feb")
+  #expect(brandSeed("#abc") == "#aabbcc")
+  #expect(brandSeed("#12345") == none)
+  #expect(brandSeed("#gggggg") == none)
+  #expect(brandSeed("not a colour") == none)
 }
 
-test("a hex colour is read, anything else is not") {
-  #expect(parseHexColor("#1f6feb").map { "\($0.0),\($0.1),\($0.2)" } == "31,111,235")
-  #expect(parseHexColor("#12345") == none)
-  #expect(parseHexColor("#gggggg") == none)
+test("the host's restyle names its colour in its variables") {
+  #expect(appearanceSeed(JSON.parse("{\"variables\":{\"colorPrimary\":\"#c46ede\"}}")) == "#c46ede")
+  #expect(appearanceSeed(JSON.parse("{\"variables\":{\"colorPrimary\":\"url(x)\"}}")) == none)
+  #expect(appearanceSeed(JSON.parse("{\"theme\":\"night\"}")) == none)
 }

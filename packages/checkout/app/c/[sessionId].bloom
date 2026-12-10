@@ -24,7 +24,7 @@ struct SessionScreen: View {
 
   var body: some View {
     let page = pageLocale()
-    CheckoutPage(locale: page, preset: session.map { brandPreset($0.branding.primary_color) }) {
+    CheckoutPage(locale: page, brand: session.flatMap { brandSeed($0.branding.primary_color) }) {
       if secret() == none {
         PendingLine(text: t("missingParams", page))
       } else if let failed = failure {

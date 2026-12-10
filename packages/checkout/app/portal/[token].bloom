@@ -184,7 +184,7 @@ private struct PortalPage: View {
               ?? t("noCardOnFile", locale),
           )
           if editingCard {
-            // TODO(bloom: a host for a third party's web content): a card is saved in the provider's own fields.
+            // TODO(peable: the provider's fields page): a card is saved in the provider's own fields (`CardUnavailable`).
             ErrorNotice(text: t("cardUpdateUnavailable", locale))
             Button(t("cancel", locale)).style(.plain).onPress { editingCard = false }
           } else {

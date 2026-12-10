@@ -26,7 +26,7 @@ struct LinkScreen: View {
 
   var body: some View {
     let page = pageLocale()
-    CheckoutPage(locale: page, preset: link.map { brandPreset($0.branding.primary_color) }) {
+    CheckoutPage(locale: page, brand: link.flatMap { brandSeed($0.branding.primary_color) }) {
       if let failed = failure {
         PendingLine(text: t(loadFailureKey(failed), page))
       } else if let loaded = link {
@@ -59,8 +59,10 @@ private struct LinkPage: View {
 
   /// Opens the session's page, handing it the secret its fragment would carry (`#cs=`).
   func openSession(_ id: String, _ secret: String) {
+    // The secret in the address's fragment, as a link to the session carries it (a reload keeps it), and in memory for the
+    // page's first draw.
     handOff("/c/\(id)", "cs", secret)
-    replace(href: "/c/\(percentEncoded(id))")
+    replace(href: "/c/\(percentEncoded(id))#cs=\(percentEncoded(secret))")
   }
 
   func begin() {

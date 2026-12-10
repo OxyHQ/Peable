@@ -23,9 +23,9 @@ public func checkoutClient() -> PeableCheckoutClient { PeableCheckoutClient(gate
 public let WALLET_DEEPLINK_SCHEME = "peable"
 
 /// A value of the page's URL fragment (`#cs=…`, `#client_secret=…`, `#locale=…`): the secret travels there so it reaches
-/// no server or CDN log (`Browser.fragment`). A page this app opened itself (a link's new session, an invoice's payment)
-/// may instead have been handed it (`handOff`): Bloom's router keeps no fragment on an in-app push, so the secret is
-/// passed in memory rather than written into the address.
+/// no server or CDN log (`Browser.fragment`). A page this app opens itself (a link's new session, an invoice's payment) is
+/// pushed with the secret in its fragment, which Bloom's router keeps (so a reload has it), and is handed it in memory too
+/// (`handOff`), for its first draw.
 @MainActor
 public func fragmentValue(_ name: String, path: String) -> String? {
   if let fragment = Browser.fragment {

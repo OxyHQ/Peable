@@ -9,7 +9,6 @@ import PayHandoff
 import PaymentStatus
 import PeableMoney
 import PeableWire
-import SocketIO
 
 /// The gateway's realtime path for payers (`PAYER_SOCKET_PATH`): answered from any origin, without credentials.
 public let PAYER_SOCKET_PATH = "/payer-socket.io"
@@ -113,10 +112,12 @@ public struct CheckoutView: View {
 
 /// The card rail.
 ///
-/// TODO(bloom: a host for a third party's web content): the card fields, the wallets and their confirmation are the
-/// provider's own iframes (`mountCardElements` of `@peable.to/sdk/checkout`), which Bloom cannot host yet (no iframe on
-/// the web, no WebView on Android). Until it can, the page says this payment cannot be completed here, and the session
-/// page offers FairCoin instead where the order allows it.
+/// TODO(peable: the provider's fields page): the card fields, the wallets and their confirmation are the provider's own
+/// iframes (`mountCardElements` of `@peable.to/sdk/checkout`), mounted by the provider's script, which a Bloom page never
+/// runs. Bloom hosts a third party's page now (`WebContent`: a sandboxed iframe, `allow="payment"`, and a message line
+/// both ways); what is missing is Peable's own small page on the checkout's origin that mounts the provider's fields and
+/// speaks that line (`confirm`, `resize`, the outcome), reviewed with the card rail. Until it exists, the page says this
+/// payment cannot be completed here, and the session page offers FairCoin instead where the order allows it.
 public struct CardUnavailable: View {
   @Environment(\.locale) private var pageLocale
 

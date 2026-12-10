@@ -29,7 +29,7 @@ struct InvoiceScreen: View {
         let payment = try await checkoutClient().payPublicInvoice(token, method: method)
         // The payment page reads its secret from its fragment (`#client_secret=`); this page hands it over.
         handOff("/i/\(payment.payment_intent)", "client_secret", payment.client_secret)
-        push(href: "/i/\(percentEncoded(payment.payment_intent))")
+        push(href: "/i/\(percentEncoded(payment.payment_intent))#client_secret=\(percentEncoded(payment.client_secret))")
       } catch {
         paying = false
         payError = failureText(error, fallback: t("invoicePayFailed", pageLocale()), locale: pageLocale())

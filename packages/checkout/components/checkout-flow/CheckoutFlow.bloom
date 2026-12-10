@@ -80,6 +80,8 @@ public struct CheckoutSessionView: View {
   @State private var pricingSeq = PricingSequence()
   @State private var lastPriced = ""
   @State private var ended: SessionStep? = none
+  /// Leaving for the merchant's `success_url` (`redirectTo`): the page says so instead of its result.
+  @State private var redirecting = false
   @Environment(\.locale) private var pageLocale
 
   func client() -> PeableCheckoutClient { checkoutClient() }
@@ -211,8 +213,13 @@ public struct CheckoutSessionView: View {
     ended = step
     if step == .expired {
       onExpired?(session)
-    } else {
-      onComplete?(session)
+      return
+    }
+    onComplete?(session)
+    // The embedded frame never navigates itself: the host is told, and acts.
+    if embedded { return }
+    if let next = session.success_url, let url = URL.parse(next), Browser.open(url, target: .sameTab) {
+      redirecting = true
     }
   }
 
@@ -231,18 +238,15 @@ public struct CheckoutSessionView: View {
       switch step {
       case .complete:
         VStack(spacing: .xs) {
-          Text(t("sessionCompleteTitle", locale)).font(.title2).weight(.semibold).role(.header)
-          Text(
-            session.mode == "setup"
-              ? t("sessionCompleteSetup", locale)
-              : (session.payment_status == "unpaid" ? t("sessionCompleteUnpaid", locale) : t("sessionCompletePaid", locale)),
-          )
-          .textAlign(.center)
-          if let message = session.confirmation_message { Text(message).textAlign(.center) }
-          // TODO(bloom: leaving the app in this tab): the original sends the payer on to the merchant's `success_url`
-          // (`window.location.assign`); Bloom opens an outside address in a new tab only, so the page offers the link.
-          if !embedded, let next = session.success_url {
-            Button(t("continue", locale)).style(.solid).size(.lg).link(next)
+          Text(redirecting ? t("redirecting", locale) : t("sessionCompleteTitle", locale)).font(.title2).weight(.semibold).role(.header)
+          if !redirecting {
+            Text(
+              session.mode == "setup"
+                ? t("sessionCompleteSetup", locale)
+                : (session.payment_status == "unpaid" ? t("sessionCompleteUnpaid", locale) : t("sessionCompletePaid", locale)),
+            )
+            .textAlign(.center)
+            if let message = session.confirmation_message { Text(message).textAlign(.center) }
           }
         }
         .align(.center)
@@ -303,7 +307,7 @@ public struct CheckoutSessionView: View {
             } else {
               SectionHeading(text: t("paymentHeading", locale))
               if session.setup_intent != none {
-                // TODO(bloom: a host for a third party's web content): a setup is confirmed in the provider's own fields.
+                // TODO(peable: the provider's fields page): a setup is confirmed in the provider's own fields (`CardUnavailable`).
                 CardUnavailable()
               } else if let paying = session.payment_intent {
                 CheckoutView(initial: paying, submitLabel: label, onIntentChange: { _ in Task { await refresh() } })

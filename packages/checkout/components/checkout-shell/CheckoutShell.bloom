@@ -16,10 +16,11 @@ let LOGO_MAX_HEIGHT = 40.0
 let ICON_SIDE = 36.0
 
 /// The page: its content centred in one column, in the page's language and colour. The colour is set here, at the page's
-/// root, and cascades to everything inside: the merchant's (`brandPreset`) once their order is read, Peable's own before.
+/// root, and cascades to everything inside: the merchant's colour (`brand`, a seed from `brandSeed`) once their order is read,
+/// over Peable's own preset, which is the page's before.
 public struct CheckoutPage: View {
   public let locale: String
-  public var preset: ColorPreset? = none
+  public var brand: String? = none
   public let content: View
 
   public var body: some View {
@@ -31,7 +32,8 @@ public struct CheckoutPage: View {
     .align(.center)
     .padding(.md)
     .frame(width: .full, minHeight: .full)
-    .colorPreset(preset ?? .oxy)
+    .colorPreset(.oxy)
+    .seed(brand)
     .documentLanguage(locale)
   }
 }
