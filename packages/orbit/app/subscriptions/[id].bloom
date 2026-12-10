@@ -1,0 +1,11 @@
+import Billing
+import OrbitPage
+
+/// One subscription (`/subscriptions/<sub_…>`).
+struct SubscriptionScreen: View {
+  let id: String
+
+  var body: some View {
+    OrbitScreen(title: String(localized: "subscription.title"), content: { scope in SubscriptionDetail(scope: scope, id: id) })
+  }
+}

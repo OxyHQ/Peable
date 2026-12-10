@@ -1,11 +1,12 @@
 // The money tables (`src/money/PayoutsTable.tsx`, `src/money/BalanceTransactionsTable.tsx`): Bloom's `Table`, its columns shared by the
-// header and the rows so the two cannot disagree. Android draws them from `MoneyTables.android.bloom` until Compose draws `Table`.
+// header and the rows so the two cannot disagree.
 // The widths are the original's on Bloom's space scale (130 → 128, 150 → 140; the tables' 940 and 1160 → 768, the columns' own
 // narrowest widths keeping the rest): TODO(bloom: a length off the space scale for Table.minWidth and TableColumn.minWidth).
 
 import MoneyKit
 import OrbitApi
 import OrbitFormat
+import OrbitPage
 
 /// The payouts, each row opening its payout.
 public struct PayoutsTable: View {

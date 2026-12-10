@@ -1,0 +1,349 @@
+// The billing engine's objects and routes as Orbit reads and writes them (ADR 0018; `src/api/dashboard.ts`'s `customers`, `subscriptions`,
+// `invoices`, `billingSettings` and `features`): every call under `/v1/dashboard/applications/:applicationId/*`, scoped by the application
+// and Test or Live, as the signed-in person. Amounts are base-unit strings (a customer balance, an invoice total and a proration are SIGNED),
+// instants Unix seconds, and a reference that may come expanded (`customer`, `latest_invoice`) is kept as JSON and read with `referenceId`.
+
+/// A customer (`cus_…`).
+public struct Customer: Codable, Equatable {
+  public let id: String
+  public let email: String?
+  public let name: String?
+  @CodingKey("preferred_locales") public var preferredLocales: [String] = []
+  /// SIGNED base units in `currency`: negative is credit the customer holds, positive is owed.
+  public var balance: String = "0"
+  public let currency: String?
+  @CodingKey("test_clock") public let testClock: String?
+  public let created: Int
+}
+
+public struct CustomerList: Codable, Equatable {
+  public let data: [Customer]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// One movement of a customer's balance (`cbtxn_…`).
+public struct CustomerBalanceTransaction: Codable, Equatable {
+  public let id: String
+  public let type: String
+  /// SIGNED: negative credits the customer, positive debits.
+  public let amount: String
+  public let currency: String
+  /// SIGNED: the balance after it.
+  @CodingKey("ending_balance") public let endingBalance: String
+  public let created: Int
+}
+
+public struct CustomerBalanceTransactionList: Codable, Equatable {
+  public let data: [CustomerBalanceTransaction]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// What a customer is entitled to now (ADR 0018 §6).
+public struct ActiveEntitlement: Codable, Equatable {
+  public let id: String
+  public let feature: String
+  @CodingKey("lookup_key") public let lookupKey: String
+}
+
+public struct ActiveEntitlementList: Codable, Equatable {
+  public let data: [ActiveEntitlement]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// A price's recurrence.
+public struct PriceRecurring: Codable, Equatable {
+  public let interval: String
+}
+
+/// A price as a subscription item embeds it.
+public struct BillingPrice: Codable, Equatable {
+  public let id: String
+  public let currency: String
+  /// Base units per unit; `none` on a tiered price.
+  @CodingKey("unit_amount") public let unitAmount: String?
+  public let recurring: PriceRecurring?
+}
+
+/// One line of a subscription: a price and a quantity.
+public struct SubscriptionItem: Codable, Equatable {
+  public let id: String
+  public let price: BillingPrice
+  public var quantity: Int = 1
+}
+
+public struct SubscriptionItemList: Codable, Equatable {
+  public var data: [SubscriptionItem] = []
+}
+
+/// A subscription's paused collection.
+public struct PauseCollection: Codable, Equatable {
+  public let behavior: String
+  @CodingKey("resumes_at") public let resumesAt: Int?
+}
+
+/// A native subscription (`sub_…`).
+public struct Subscription: Codable, Equatable {
+  public let id: String
+  public let customer: JSONValue?
+  public let status: String
+  public let currency: String
+  public var items: SubscriptionItemList = SubscriptionItemList()
+  @CodingKey("collection_method") public var collectionMethod: String = "charge_automatically"
+  @CodingKey("current_period_start") public let currentPeriodStart: Int
+  @CodingKey("current_period_end") public let currentPeriodEnd: Int
+  @CodingKey("trial_end") public let trialEnd: Int?
+  @CodingKey("cancel_at_period_end") public var cancelAtPeriodEnd: Bool = false
+  @CodingKey("cancel_at") public let cancelAt: Int?
+  @CodingKey("ended_at") public let endedAt: Int?
+  @CodingKey("pause_collection") public let pauseCollection: PauseCollection?
+  /// `in_…`, or the Invoice once the read expanded it (`expand[]=latest_invoice`).
+  @CodingKey("latest_invoice") public let latestInvoice: JSONValue?
+  @CodingKey("test_clock") public let testClock: String?
+  public let created: Int
+}
+
+public struct SubscriptionList: Codable, Equatable {
+  public let data: [Subscription]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// A line's period.
+public struct InvoicePeriod: Codable, Equatable {
+  public let start: Int
+  public let end: Int
+}
+
+/// One line of an invoice.
+public struct InvoiceLine: Codable, Equatable {
+  public let id: String
+  /// SIGNED.
+  public let amount: String
+  public let currency: String
+  public let description: String?
+  public let period: InvoicePeriod
+  public var proration: Bool = false
+}
+
+public struct InvoiceLineList: Codable, Equatable {
+  public var data: [InvoiceLine] = []
+}
+
+/// One discount's share of an invoice.
+public struct DiscountAmount: Codable, Equatable {
+  /// SIGNED.
+  public let amount: String
+}
+
+public struct InvoiceAutomaticTax: Codable, Equatable {
+  public var enabled: Bool = false
+  public let status: String?
+}
+
+public struct InvoiceStatusTransitions: Codable, Equatable {
+  @CodingKey("finalized_at") public let finalizedAt: Int?
+  @CodingKey("paid_at") public let paidAt: Int?
+  @CodingKey("voided_at") public let voidedAt: Int?
+  @CodingKey("marked_uncollectible_at") public let markedUncollectibleAt: Int?
+}
+
+public struct InvoiceFinalizationError: Codable, Equatable {
+  public let message: String
+}
+
+/// A native invoice (`in_…`). A tax still being priced leaves `tax` and the totals after it `none`.
+public struct Invoice: Codable, Equatable {
+  public let id: String
+  public let number: String?
+  public let customer: JSONValue?
+  @CodingKey("customer_email") public let customerEmail: String?
+  @CodingKey("customer_name") public let customerName: String?
+  public let subscription: JSONValue?
+  public let status: String
+  public let currency: String
+  @CodingKey("billing_reason") public var billingReason: String = "manual"
+  @CodingKey("collection_method") public var collectionMethod: String = "charge_automatically"
+  public var lines: InvoiceLineList = InvoiceLineList()
+  public let subtotal: String?
+  @CodingKey("total_discount_amounts") public var totalDiscountAmounts: [DiscountAmount] = []
+  public let tax: String?
+  public let total: String
+  @CodingKey("starting_balance") public let startingBalance: String?
+  @CodingKey("amount_due") public let amountDue: String?
+  @CodingKey("amount_paid") public var amountPaid: String = "0"
+  @CodingKey("amount_remaining") public let amountRemaining: String?
+  @CodingKey("attempt_count") public var attemptCount: Int = 0
+  @CodingKey("next_payment_attempt") public let nextPaymentAttempt: Int?
+  @CodingKey("due_date") public let dueDate: Int?
+  @CodingKey("period_start") public let periodStart: Int
+  @CodingKey("period_end") public let periodEnd: Int
+  @CodingKey("automatic_tax") public var automaticTax: InvoiceAutomaticTax = InvoiceAutomaticTax(enabled: false, status: none)
+  @CodingKey("hosted_invoice_url") public let hostedInvoiceUrl: String?
+  @CodingKey("invoice_pdf") public let invoicePdf: String?
+  @CodingKey("last_finalization_error") public let lastFinalizationError: InvoiceFinalizationError?
+  @CodingKey("status_transitions") public let statusTransitions: InvoiceStatusTransitions
+  public let created: Int
+}
+
+public struct InvoiceList: Codable, Equatable {
+  public let data: [Invoice]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// What happens when the payments of a subscription keep failing.
+public struct BillingDunning: Codable, Equatable {
+  @CodingKey("retry_schedule_days") public var retryScheduleDays: [Int] = []
+  @CodingKey("final_action") public let finalAction: String
+  @CodingKey("invoice_action") public let invoiceAction: String
+}
+
+public struct BillingEmails: Codable, Equatable {
+  @CodingKey("invoice_finalized") public var invoiceFinalized: Bool = true
+  @CodingKey("payment_failed") public var paymentFailed: Bool = true
+}
+
+/// Numbering and dunning (ADR 0018 §6). Every field has a default; the row exists on first read.
+public struct BillingSettings: Codable, Equatable {
+  @CodingKey("invoice_prefix") public let invoicePrefix: String
+  @CodingKey("next_invoice_sequence") public let nextInvoiceSequence: Int
+  @CodingKey("default_days_until_due") public let defaultDaysUntilDue: Int
+  public let dunning: BillingDunning
+  public let emails: BillingEmails
+  public let updated: Int
+}
+
+/// An entitlement feature (`feat_…`): what an app checks access by.
+public struct EntitlementFeature: Codable, Equatable {
+  public let id: String
+  @CodingKey("lookup_key") public let lookupKey: String
+  public let name: String
+  public var active: Bool = true
+}
+
+public struct EntitlementFeatureList: Codable, Equatable {
+  public let data: [EntitlementFeature]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// A JSON array of `items` (the standard library keeps its constructor private; `Array.encode` is its public face).
+public func billingArray(_ items: [JSONValue]) -> JSONValue { Array.encode(items, { $0 }) }
+
+/// The page size of every billing list (`BILLING_PAGE_SIZE`).
+public let BILLING_PAGE_SIZE = 25
+
+/// A billing list's query: the page size, a cursor and the filters that are set.
+func billingQuery(_ filters: [String: String], startingAfter: String?, limit: Int = BILLING_PAGE_SIZE) -> [String: String] {
+  var query = filters.setting("limit", "\(limit)")
+  if let after = startingAfter { query = query.setting("starting_after", after) }
+  return query
+}
+
+extension DashboardApi {
+  /// `method path` with a JSON body, as the person, the answer decoded as a `T`.
+  func billingWrite<T>(_ method: HTTPMethod, _ scope: DashboardScope, _ rest: String, body: JSONValue, as codec: Codec<T>) async throws -> T {
+    let response = try await transport.client.send(method, dashboardPath(scope, rest), query: scoped(scope), json: body)
+    return try response.decode(codec)
+  }
+
+  /// A page of customers, newest first; `email` narrows it to one address.
+  public func customers(_ scope: DashboardScope, email: String = "", startingAfter: String? = none) async throws -> CustomerList {
+    let filters: [String: String] = email.isEmpty ? [:] : ["email": email]
+    return try await transport.get(dashboardPath(scope, "/customers"), query: scoped(scope, billingQuery(filters, startingAfter: startingAfter)), as: CustomerList.self)
+  }
+
+  /// One customer.
+  public func customer(_ scope: DashboardScope, _ id: String) async throws -> Customer {
+    try await transport.get(dashboardPath(scope, "/customers/\(id)"), query: scoped(scope), as: Customer.self)
+  }
+
+  /// `POST /customers/:id`: the customer's preferred languages (`billing:manage`).
+  public func updateCustomerLocales(_ scope: DashboardScope, _ id: String, locales: [String]) async throws -> Customer {
+    let body = jsonObject(["preferred_locales": billingArray(locales.map { String.encode($0) })])
+    return try await billingWrite(.post, scope, "/customers/\(id)", body: body, as: Customer.self)
+  }
+
+  /// The first page of a customer's balance transactions.
+  public func customerBalanceTransactions(_ scope: DashboardScope, _ id: String) async throws -> CustomerBalanceTransactionList {
+    try await transport.get(
+      dashboardPath(scope, "/customers/\(id)/balance_transactions"),
+      query: scoped(scope, ["limit": "\(BILLING_PAGE_SIZE)"]),
+      as: CustomerBalanceTransactionList.self,
+    )
+  }
+
+  /// What the customer is entitled to now: a complete set, never paged.
+  public func activeEntitlements(_ scope: DashboardScope, customer: String) async throws -> ActiveEntitlementList {
+    try await transport.get(dashboardPath(scope, "/entitlements/active_entitlements"), query: scoped(scope, ["customer": customer]), as: ActiveEntitlementList.self)
+  }
+
+  /// A page of subscriptions. No `status` is Stripe's default view (everything but cancelled); `all` includes them.
+  public func subscriptions(_ scope: DashboardScope, status: String? = none, customer: String? = none, startingAfter: String? = none) async throws -> SubscriptionList {
+    var filters: [String: String] = [:]
+    if let status = status { filters = filters.setting("status", status) }
+    if let customer = customer { filters = filters.setting("customer", customer) }
+    return try await transport.get(dashboardPath(scope, "/subscriptions"), query: scoped(scope, billingQuery(filters, startingAfter: startingAfter)), as: SubscriptionList.self)
+  }
+
+  /// One subscription, its latest invoice expanded.
+  public func subscription(_ scope: DashboardScope, _ id: String) async throws -> Subscription {
+    try await transport.get(dashboardPath(scope, "/subscriptions/\(id)"), query: scoped(scope, ["expand[]": "latest_invoice"]), as: Subscription.self)
+  }
+
+  /// `POST /subscriptions/:id` with `body` (cancel at period end, keep, pause or resume collection).
+  public func updateSubscription(_ scope: DashboardScope, _ id: String, body: JSONValue) async throws -> Subscription {
+    try await billingWrite(.post, scope, "/subscriptions/\(id)", body: body, as: Subscription.self)
+  }
+
+  /// Cancel now (`DELETE`), crediting the unused time when `prorate`.
+  public func cancelSubscription(_ scope: DashboardScope, _ id: String, prorate: Bool) async throws -> Subscription {
+    try await billingWrite(.delete, scope, "/subscriptions/\(id)", body: jsonObject(["prorate": Bool.encode(prorate)]), as: Subscription.self)
+  }
+
+  /// A `paused` subscription (a trial that ended with no payment method) becomes active.
+  public func resumeSubscription(_ scope: DashboardScope, _ id: String) async throws -> Subscription {
+    try await billingWrite(.post, scope, "/subscriptions/\(id)/resume", body: jsonObject([:]), as: Subscription.self)
+  }
+
+  /// A page of invoices; `status` and `customer` narrow it.
+  public func invoices(_ scope: DashboardScope, status: String? = none, customer: String? = none, startingAfter: String? = none) async throws -> InvoiceList {
+    var filters: [String: String] = [:]
+    if let status = status { filters = filters.setting("status", status) }
+    if let customer = customer { filters = filters.setting("customer", customer) }
+    return try await transport.get(dashboardPath(scope, "/invoices"), query: scoped(scope, billingQuery(filters, startingAfter: startingAfter)), as: InvoiceList.self)
+  }
+
+  /// One invoice.
+  public func invoice(_ scope: DashboardScope, _ id: String) async throws -> Invoice {
+    try await transport.get(dashboardPath(scope, "/invoices/\(id)"), query: scoped(scope), as: Invoice.self)
+  }
+
+  /// `finalize`, `void`, `send` (email to the customer) or `mark_uncollectible`.
+  public func actOnInvoice(_ scope: DashboardScope, _ id: String, action: String) async throws -> Invoice {
+    try await billingWrite(.post, scope, "/invoices/\(id)/\(action)", body: jsonObject([:]), as: Invoice.self)
+  }
+
+  /// The billing settings.
+  public func billingSettings(_ scope: DashboardScope) async throws -> BillingSettings {
+    try await transport.get(dashboardPath(scope, "/billing_settings"), query: scoped(scope), as: BillingSettings.self)
+  }
+
+  /// `POST /billing_settings` with only what changed.
+  public func updateBillingSettings(_ scope: DashboardScope, body: JSONValue) async throws -> BillingSettings {
+    try await billingWrite(.post, scope, "/billing_settings", body: body, as: BillingSettings.self)
+  }
+
+  /// Every feature (a merchant has few: one page of the maximum).
+  public func entitlementFeatures(_ scope: DashboardScope) async throws -> EntitlementFeatureList {
+    try await transport.get(dashboardPath(scope, "/entitlements/features"), query: scoped(scope, ["limit": "100"]), as: EntitlementFeatureList.self)
+  }
+
+  /// A new feature.
+  public func createEntitlementFeature(_ scope: DashboardScope, lookupKey: String, name: String) async throws -> EntitlementFeature {
+    let body = jsonObject(["lookup_key": String.encode(lookupKey), "name": String.encode(name)])
+    return try await billingWrite(.post, scope, "/entitlements/features", body: body, as: EntitlementFeature.self)
+  }
+
+  /// Archive (`active: false`) or restore a feature.
+  public func setEntitlementFeatureActive(_ scope: DashboardScope, _ id: String, active: Bool) async throws -> EntitlementFeature {
+    try await billingWrite(.post, scope, "/entitlements/features/\(id)", body: jsonObject(["active": Bool.encode(active)]), as: EntitlementFeature.self)
+  }
+}

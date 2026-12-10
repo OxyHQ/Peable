@@ -1,0 +1,188 @@
+// The billing engine's shared pieces (`src/billing/BillingParts.tsx`): the status badges, Stripe's tables of subscriptions and invoices
+// (a whole row opens its object), a payer-facing page opened outside Orbit, a small list with its empty line, and a detail field whose
+// value is a view (a link).
+
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+
+// A field's label column (`w-44`) and its value's narrowest (`min-w-48`). The tables' widths are the space scale's nearest: the
+// original's 130 and 180 columns are 128 and 192, its 760 and 820 tables 768 (TODO(bloom: `.minWidth` of a table and its columns takes
+// only space tokens)).
+let FIELD_LABEL: Double = 176.0
+let FIELD_VALUE: Double = 192.0
+
+public struct SubscriptionStatusBadge: View {
+  public let status: String
+
+  public var body: some View {
+    Badge(subscriptionStatusLabel(status)).style(.subtle).tint(subscriptionStatusTone(status)).size(.labelSmall)
+  }
+}
+
+public struct InvoiceStatusBadge: View {
+  public let status: String
+
+  public var body: some View {
+    Badge(invoiceStatusLabel(status)).style(.subtle).tint(invoiceStatusTone(status)).size(.labelSmall)
+  }
+}
+
+/// A payer-facing page (the hosted invoice, its PDF): a public URL with no Orbit credential in it, opened in the browser (`ExternalLink`).
+public struct ExternalLink: View {
+  public let url: String?
+  public let label: String
+
+  public var body: some View {
+    if let address = url {
+      Button(label).style(.outline).size(.sm).onPress { openExternal(address) }
+    }
+  }
+}
+
+/// A small list with its empty line (`RowList`).
+public struct RowList: View {
+  public let isEmpty: Bool
+  public let empty: String
+  public let items: View
+
+  public var body: some View {
+    if isEmpty {
+      Text(empty).font("body-2").foreground(.muted)
+    } else {
+      VStack(alignment: .leading, spacing: .none) { items }.frame(width: .full)
+    }
+  }
+}
+
+/// One attribute whose value is a view (a link, a badge and a link): `Field`'s two layouts, a row in the page, stacked in a detail's side
+/// panel (the original's `Field` with a node value).
+public struct FieldView: View {
+  public let label: String
+  public var stacked: Bool = false
+  public let value: View
+
+  public var body: some View {
+    if stacked {
+      VStack(alignment: .leading, spacing: "2xs") {
+        Text(label).font("caption-1").weight(.medium).foreground(.muted)
+        value
+      }
+      .padding(.vertical, .sm)
+      .border(.border, .hairline, .bottom)
+      .frame(width: .full)
+    } else {
+      HStack(alignment: .top, spacing: .lg) {
+        Text(label).font("body-2").weight(.medium).foreground(.muted).frame(width: FIELD_LABEL)
+        VStack(alignment: .leading, spacing: .none) { value }.grow().frame(minWidth: FIELD_VALUE)
+      }
+      .wrap()
+      .padding(.vertical, .sm)
+      .border(.border, .hairline, .bottom)
+      .frame(width: .full)
+    }
+  }
+}
+
+/// An in-app link to an Orbit page, as the original's small `LinkButton`.
+public struct PageLink: View {
+  public let label: String
+  public let href: String
+
+  public var body: some View {
+    Button(label).style(.plain).size(.sm).link(href).onPress { push(href: href) }
+  }
+}
+
+/// Subscriptions, Stripe's table: what it charges, status, customer, current period end, created; a row opens it (`SubscriptionsTable`).
+public struct SubscriptionsTable: View {
+  public let subscriptions: [Subscription]
+  /// What the table shows with no rows.
+  public let empty: View
+
+  public var body: some View {
+    Table(
+      TableHeader(
+        TableColumn(String(localized: "list.column.product")).share(3).minWidth("192"),
+        TableColumn(String(localized: "list.column.status")).share(2).minWidth("128"),
+        TableColumn(String(localized: "list.column.customer")).share(2).minWidth("160"),
+        TableColumn(String(localized: "list.column.periodEnd")).share(2).minWidth("140"),
+        TableColumn(String(localized: "list.column.created")).share(2).minWidth("140"),
+      ),
+      TableBody {
+        for subscription in subscriptions {
+          TableRow(
+            TableCell(
+              VStack(alignment: .leading, spacing: .none) {
+                Text(subscriptionSummary(subscription)).font("body-2").weight(.medium).lines(1)
+                Text(subscription.id).font("caption-1").font("mono").foreground(.muted).lines(1)
+              },
+            )
+            .share(3)
+            .minWidth("192"),
+            TableCell(
+              HStack(alignment: .center, spacing: "2xs") {
+                SubscriptionStatusBadge(status: subscription.status)
+                if subscription.cancelAtPeriodEnd {
+                  Badge(String(localized: "subscription.endsAtPeriodEnd")).style(.subtle).tint(.warning).size(.labelSmall)
+                }
+              }
+              .wrap(),
+            )
+            .share(2)
+            .minWidth("128"),
+            TableCell(Text(referenceId(subscription.customer) ?? "—").font("body-2").font("mono").lines(1)).share(2).minWidth("160"),
+            TableCell(Timestamp(seconds: subscription.currentPeriodEnd, muted: true)).share(2).minWidth("140"),
+            TableCell(Timestamp(seconds: subscription.created, muted: true)).share(2).minWidth("140"),
+          )
+          .onPress { push(href: "/subscriptions/\(subscription.id)") }
+          .label("\(String(localized: "subscription.title")) \(subscription.id)")
+          .id(subscription.id)
+        }
+      }
+      .emptyState(empty),
+    )
+    .size(.sm)
+    .minWidth("768")
+    .label(String(localized: "subscriptions.title"))
+  }
+}
+
+/// Invoices, Stripe's table: the total on the right, status, number, customer, due, created; a row opens it (`InvoicesTable`).
+public struct InvoicesTable: View {
+  public let invoices: [Invoice]
+  /// What the table shows with no rows.
+  public let empty: View
+
+  public var body: some View {
+    Table(
+      TableHeader(
+        TableColumn(String(localized: "list.column.total")).share(2).minWidth("120").align(.end),
+        TableColumn(String(localized: "list.column.status")).share(2).minWidth("120"),
+        TableColumn(String(localized: "list.column.number")).share(2).minWidth("140"),
+        TableColumn(String(localized: "list.column.customer")).share(2).minWidth("160"),
+        TableColumn(String(localized: "list.column.due")).share(2).minWidth("128"),
+        TableColumn(String(localized: "list.column.created")).share(2).minWidth("128"),
+      ),
+      TableBody {
+        for invoice in invoices {
+          TableRow(
+            TableCell(AmountText(text: formatSignedAmount(invoice.total, invoice.currency), strong: true)).share(2).minWidth("120").align(.end),
+            TableCell(InvoiceStatusBadge(status: invoice.status)).share(2).minWidth("120"),
+            TableCell(Text(invoice.number ?? String(localized: "invoice.draftNumber")).font("body-2").font("mono").lines(1)).share(2).minWidth("140"),
+            TableCell(Text(referenceId(invoice.customer) ?? "—").font("body-2").font("mono").lines(1)).share(2).minWidth("160"),
+            TableCell(Timestamp(seconds: invoice.dueDate, muted: true)).share(2).minWidth("128"),
+            TableCell(Timestamp(seconds: invoice.created, muted: true)).share(2).minWidth("128"),
+          )
+          .onPress { push(href: "/invoices/\(invoice.id)") }
+          .label("\(String(localized: "invoice.title")) \(invoice.number ?? invoice.id)")
+          .id(invoice.id)
+        }
+      }
+      .emptyState(empty),
+    )
+    .size(.sm)
+    .minWidth("768")
+    .label(String(localized: "invoices.title"))
+  }
+}

@@ -1,0 +1,152 @@
+import Billing
+import OrbitApi
+import OrbitFormat
+
+// amount.test.ts
+
+test("formats charges and credits exactly, sign kept") {
+  #expect(formatSignedAmount("1999", "EUR") == "19.99 EUR")
+  #expect(formatSignedAmount("-500", "EUR") == "-5.00 EUR")
+  #expect(formatSignedAmount("0", "USD") == "0.00 USD")
+  #expect(formatSignedAmount("-150000000", "FAIR") == "-1.50 FAIR")
+}
+
+test("shows anything the gateway would not send as raw text") {
+  #expect(formatSignedAmount("-0", "EUR") == String(localized: "money.baseUnits", args: ["amount": "-0", "currency": "EUR"]))
+  #expect(formatSignedAmount("1.5", "EUR") == String(localized: "money.baseUnits", args: ["amount": "1.5", "currency": "EUR"]))
+}
+
+test("reads a negative balance as credit the customer holds, a positive one as owed") {
+  #expect(describeBalance("-1250", "EUR") == BalanceReading(kind: BalanceKind.credit, amount: "12.50 EUR"))
+  #expect(describeBalance("300", "USD") == BalanceReading(kind: BalanceKind.owed, amount: "3.00 USD"))
+}
+
+test("has nothing to say for a zero or currency-less balance") {
+  #expect(describeBalance("0", "EUR") == BalanceReading(kind: BalanceKind.nothing, amount: none))
+  #expect(describeBalance("0", none) == BalanceReading(kind: BalanceKind.nothing, amount: none))
+  #expect(describeBalance("-0", "EUR") == BalanceReading(kind: BalanceKind.nothing, amount: none))
+}
+
+// status.test.ts
+
+test("the restated status lists are the gateway's, each status once") {
+  #expect(ORBIT_SUBSCRIPTION_STATUSES.sorted() == ["active", "canceled", "incomplete", "incomplete_expired", "past_due", "paused", "trialing", "unpaid"])
+  #expect(ORBIT_INVOICE_STATUSES.sorted() == ["draft", "open", "paid", "uncollectible", "void"])
+}
+
+// The labels' catalog keys (`subscriptionStatus.*`, `invoiceStatus.*`, `invoice.action|done.*`, `subscription.action.*`) are in
+// locales/en.json and es.json; `bloom test` runs without the catalogs, so only the tones are checked here.
+test("paints every status") {
+  #expect(subscriptionStatusTone("active") == "success")
+  #expect(subscriptionStatusTone("past_due") == "warning")
+  #expect(invoiceStatusTone("paid") == "success")
+  #expect(invoiceStatusTone("uncollectible") == "danger")
+}
+
+test("offers only what the gateway accepts from each invoice status") {
+  #expect(invoiceActions(status: "draft", collectionMethod: "charge_automatically", amountPaid: "0") == ["finalize"])
+  #expect(invoiceActions(status: "open", collectionMethod: "charge_automatically", amountPaid: "0") == ["void", "mark_uncollectible"])
+  #expect(invoiceActions(status: "open", collectionMethod: "send_invoice", amountPaid: "0") == ["send", "void", "mark_uncollectible"])
+  #expect(invoiceActions(status: "uncollectible", collectionMethod: "charge_automatically", amountPaid: "0") == ["void"])
+  #expect(invoiceActions(status: "paid", collectionMethod: "charge_automatically", amountPaid: "0") == [])
+  #expect(invoiceActions(status: "void", collectionMethod: "charge_automatically", amountPaid: "0") == [])
+}
+
+test("never offers to void an invoice part of which was paid") {
+  #expect(invoiceActions(status: "open", collectionMethod: "charge_automatically", amountPaid: "100") == ["mark_uncollectible"])
+  #expect(invoiceActions(status: "uncollectible", collectionMethod: "charge_automatically", amountPaid: "100") == [])
+}
+
+test("offers nothing once a subscription has ended") {
+  #expect(subscriptionEnded("canceled"))
+  #expect(subscriptionEnded("incomplete_expired"))
+  #expect(subscriptionActions(status: "canceled", cancelAtPeriodEnd: false, collectionPaused: false) == [])
+}
+
+test("toggles cancel-at-period-end and collection pausing") {
+  #expect(subscriptionActions(status: "active", cancelAtPeriodEnd: false, collectionPaused: false) == ["cancel_at_period_end", "pause_collection", "cancel_now"])
+  #expect(subscriptionActions(status: "active", cancelAtPeriodEnd: true, collectionPaused: true) == ["keep", "resume_collection", "cancel_now"])
+}
+
+test("resumes a paused subscription") {
+  #expect(subscriptionActions(status: "paused", cancelAtPeriodEnd: false, collectionPaused: false) == ["resume", "cancel_now"])
+}
+
+// settingsForm.test.ts
+
+func settings() -> BillingSettings {
+  BillingSettings(
+    invoicePrefix: "ABCD1234",
+    nextInvoiceSequence: 7,
+    defaultDaysUntilDue: 30,
+    dunning: BillingDunning(retryScheduleDays: [1, 3, 5, 7], finalAction: "cancel", invoiceAction: "mark_uncollectible"),
+    emails: BillingEmails(invoiceFinalized: true, paymentFailed: true),
+    updated: 1,
+  )
+}
+
+test("the restated options are the gateway's") {
+  #expect(DUNNING_FINAL_ACTION_OPTIONS.sorted() == ["cancel", "past_due", "unpaid"])
+  #expect(DUNNING_INVOICE_ACTION_OPTIONS.sorted() == ["leave_open", "mark_uncollectible"])
+}
+
+test("reads retry days separated by commas or spaces") {
+  #expect(parseRetrySchedule("1, 3, 5, 7") == [1, 3, 5, 7])
+  #expect(parseRetrySchedule(" 2 4 ") == [2, 4])
+  #expect(parseRetrySchedule("") == [])
+}
+
+test("refuses a zero, a fraction, a day out of range or too many retries") {
+  #expect(parseRetrySchedule("0") == none)
+  #expect(parseRetrySchedule("1.5") == none)
+  #expect(parseRetrySchedule("61") == none)
+  #expect(parseRetrySchedule("1 1 1 1 1 1 1 1 1") == none)
+  #expect(parseRetrySchedule("three") == none)
+}
+
+test("sums the retry window") {
+  #expect(scheduleWindowDays([1, 3, 5, 7]) == 16)
+}
+
+test("sends nothing when nothing changed") {
+  #expect(buildSettingsBody(settingsFormOf(settings()), settings()) == SettingsBodyResult.ok(jsonObject([:])))
+}
+
+test("sends only what moved, the prefix upper-cased") {
+  var form = settingsFormOf(settings())
+  form.invoicePrefix = "acme"
+  form.retrySchedule = "2, 4"
+  form.finalAction = "unpaid"
+  form.emailPaymentFailed = false
+  let expected = jsonObject([
+    "invoice_prefix": String.encode("ACME"),
+    "dunning": jsonObject(["retry_schedule_days": billingArray([Int.encode(2), Int.encode(4)]), "final_action": String.encode("unpaid")]),
+    "emails": jsonObject(["payment_failed": Bool.encode(false)]),
+  ])
+  #expect(buildSettingsBody(form, settings()) == SettingsBodyResult.ok(expected))
+}
+
+test("names the field at fault") {
+  var prefix = settingsFormOf(settings())
+  prefix.invoicePrefix = "a-b"
+  #expect(buildSettingsBody(prefix, settings()) == SettingsBodyResult.invalid(SettingsFormError.invoicePrefix))
+  var days = settingsFormOf(settings())
+  days.defaultDaysUntilDue = "400"
+  #expect(buildSettingsBody(days, settings()) == SettingsBodyResult.invalid(SettingsFormError.defaultDaysUntilDue))
+  var schedule = settingsFormOf(settings())
+  schedule.retrySchedule = "0"
+  #expect(buildSettingsBody(schedule, settings()) == SettingsBodyResult.invalid(SettingsFormError.retrySchedule))
+}
+
+test("trims and checks a feature's lookup key and name") {
+  #expect(buildFeatureBody(lookupKey: " mention_plus ", name: " Mention Plus ") == FeatureFormResult.ok(lookupKey: "mention_plus", name: "Mention Plus"))
+  #expect(buildFeatureBody(lookupKey: "has space", name: "x") == FeatureFormResult.invalid(FeatureFormError.lookupKey))
+  #expect(buildFeatureBody(lookupKey: "ok", name: " ") == FeatureFormResult.invalid(FeatureFormError.name))
+}
+
+// CustomerLanguage.tsx
+
+test("a language replaces the list, none clears it") {
+  #expect(preferredLocalesFor("fr") == ["fr"])
+  #expect(preferredLocalesFor(NO_CUSTOMER_LANGUAGE) == [])
+}

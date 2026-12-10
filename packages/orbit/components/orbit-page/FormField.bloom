@@ -9,6 +9,14 @@ public enum FormKeyboard: Equatable {
   case url
 }
 
+/// How a text field capitalizes what is typed (the original's `autoCapitalize`): none by default.
+public enum FormCapitalize: Equatable {
+  case plain
+  case sentences
+  case words
+  case characters
+}
+
 public struct FormField: View {
   public let label: String
   @Binding public var value: String
@@ -19,6 +27,8 @@ public struct FormField: View {
   public var secure: Bool = false
   public var multiline: Bool = false
   public var keyboard: FormKeyboard = .text
+  /// A plain text field's capitalization (the other keyboards never capitalize).
+  public var capitalize: FormCapitalize = .plain
 
   func input() -> View {
     if secure {
@@ -34,7 +44,17 @@ public struct FormField: View {
       case .url:
         TextField($value, label).placeholder(placeholder).invalid(invalid).disabled(disabled).multiline(multiline).autocorrect(false).autocapitalize("none").keyboard("url")
       case .text:
-        TextField($value, label).placeholder(placeholder).invalid(invalid).disabled(disabled).multiline(multiline).autocorrect(false).autocapitalize("none")
+        // Each capitalization is written out: Compose reads `.autocapitalize` only as a literal.
+        switch capitalize {
+        case .sentences:
+          TextField($value, label).placeholder(placeholder).invalid(invalid).disabled(disabled).multiline(multiline).autocorrect(false).autocapitalize("sentences")
+        case .words:
+          TextField($value, label).placeholder(placeholder).invalid(invalid).disabled(disabled).multiline(multiline).autocorrect(false).autocapitalize("words")
+        case .characters:
+          TextField($value, label).placeholder(placeholder).invalid(invalid).disabled(disabled).multiline(multiline).autocorrect(false).autocapitalize("characters")
+        case .plain:
+          TextField($value, label).placeholder(placeholder).invalid(invalid).disabled(disabled).multiline(multiline).autocorrect(false).autocapitalize("none")
+        }
       }
     }
   }
@@ -44,7 +64,7 @@ public struct FormField: View {
       Text(label).font("caption-1").weight(.medium).foreground(.muted)
       input()
       if let hint = hint {
-        Text(hint).font("caption-1").foreground(invalid ? .error : .muted)
+        Text(hint).font("caption-1").foreground(invalid ? .errorText : .muted)
       }
     }
     .frame(width: .full)

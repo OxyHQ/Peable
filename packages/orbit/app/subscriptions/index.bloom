@@ -1,0 +1,16 @@
+import Billing
+import OrbitPage
+
+/// Subscriptions (`/subscriptions`): Stripe's default view (everything but the cancelled), all, or one status.
+struct SubscriptionsScreen: View {
+  @State private var filter: String? = none
+
+  var body: some View {
+    OrbitScreen(
+      title: String(localized: "subscriptions.title"),
+      description: String(localized: "subscriptions.description"),
+      filters: SubscriptionFilter(filter: $filter),
+      content: { scope in SubscriptionList(scope: scope, filter: filter) },
+    )
+  }
+}
