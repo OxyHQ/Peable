@@ -1,0 +1,114 @@
+// Money as the gateway sends it: a base-unit amount is a String of digits in the currency's SMALLEST unit (m⊜ for
+// FairCoin, cents for a fiat currency), and every function here works on that string with exact string arithmetic.
+// No amount is ever a Double: the one Double below is the display number `Intl.NumberFormat` takes for a fiat price,
+// built from the exact decimal string, as the hosted checkout's `formatAmount` does (packages/checkout/src/lib/money.ts
+// on `main`). Ported from `@peable.to/contracts/vocabulary/money.ts` and `@fairco.in/core`'s `format-amount`.
+
+/// The currencies the gateway denominates a payment in, and their decimal places (ISO 4217's minor units; FairCoin's 8
+/// is a consensus constant). `CURRENCY_DECIMALS` of the contracts' vocabulary.
+public let CURRENCY_DECIMALS: [String: Int] = [
+  "FAIR": 8,
+  "EUR": 2,
+  "USD": 2,
+  "GBP": 2,
+  "CHF": 2,
+  "SEK": 2,
+  "NOK": 2,
+  "DKK": 2,
+  "PLN": 2,
+  "CZK": 2,
+  "CAD": 2,
+  "AUD": 2,
+  "JPY": 0,
+]
+
+/// FairCoin's decimal places: 10^8 m⊜ per FAIR.
+public let FAIR_DECIMALS = 8
+
+/// Whether `currency` is one the gateway knows.
+public func isCurrencyCode(_ currency: String) -> Bool { CURRENCY_DECIMALS[currency] != none }
+
+/// The decimal places of `currency`'s smallest unit; 2 for a code the gateway does not know (the billing pages' fallback).
+public func decimalsFor(_ currency: String) -> Int { CURRENCY_DECIMALS[currency] ?? 2 }
+
+/// A canonical non-negative base-unit amount: digits, no sign, no leading zeros but `0` (`BASE_UNIT_PATTERN`).
+public func isBaseUnitString(_ text: String) -> Bool {
+  if text == "0" { return true }
+  if text.isEmpty || text.hasPrefix("0") { return false }
+  return text.characters.allSatisfy { $0.isNumber && "0123456789".contains($0) }
+}
+
+/// Whether a base-unit amount is zero (`"0"`, or `"-0"`).
+public func isZeroAmount(_ amount: String) -> Bool {
+  let digits = amount.hasPrefix("-") ? amount.dropFirst() : amount
+  return digits.characters.allSatisfy { $0 == "0" }
+}
+
+/// `"000120"` → `"120"`, `"000"` → `"0"`.
+public func trimLeadingZeros(_ digits: String) -> String {
+  var chars = digits.characters
+  while chars.count > 1 && chars.first == "0" { chars = chars.dropFirst(1) }
+  return chars.joined("")
+}
+
+/// A signed base-unit amount as a decimal string with every one of `decimals` places: `("1999", 2)` → `"19.99"`,
+/// `("-500", 2)` → `"-5.00"`, `("1", 8)` → `"0.00000001"`, `("7", 0)` → `"7"`.
+public func decimalString(_ amount: String, decimals: Int) -> String {
+  let negative = amount.hasPrefix("-")
+  let digits = trimLeadingZeros(negative ? amount.dropFirst() : amount)
+  let padded = digits.paddingStart(to: decimals + 1, with: "0")
+  let whole = padded.prefix(padded.count - decimals)
+  let fraction = decimals > 0 ? ".\(padded.suffix(decimals))" : ""
+  return "\(negative ? "-" : "")\(whole)\(fraction)"
+}
+
+/// `"1234567"` → `"1,234,567"`: the separators `formatFair` writes (always commas, as `@fairco.in/core` does).
+public func withThousandsSeparators(_ digits: String) -> String {
+  let chars = digits.characters
+  var out: [String] = []
+  for (index, char) in chars.enumerated() {
+    let fromEnd = chars.count - index
+    if index > 0 && fromEnd % 3 == 0 { out.append(",") }
+    out.append(char)
+  }
+  return out.joined("")
+}
+
+/// m⊜ as a trimmed FAIR string with thousands separators (`@fairco.in/core`'s `formatFair`): `100000000` → `"1"`,
+/// `150000000` → `"1.5"`, `123456780000` → `"1,234.5678"`, `1` → `"0.00000001"`, `0` → `"0"`.
+public func formatFair(_ units: String) -> String {
+  let exact = decimalString(units, decimals: FAIR_DECIMALS)
+  let negative = exact.hasPrefix("-")
+  let body = negative ? exact.dropFirst() : exact
+  let parts = body.components(separatedBy: ".")
+  let whole = withThousandsSeparators(parts.first ?? "0")
+  var fraction = parts.element(at: 1) ?? ""
+  while fraction.hasSuffix("0") { fraction = fraction.dropLast() }
+  let result = fraction.isEmpty ? whole : "\(whole).\(fraction)"
+  return negative ? "-\(result)" : result
+}
+
+/// m⊜ with all eight places (`@fairco.in/core`'s `formatUnits`): `150000000` → `"1.50000000"`.
+public func formatUnits(_ units: String) -> String { decimalString(units, decimals: FAIR_DECIMALS) }
+
+/// A base-unit amount in the page's locale (the hosted checkout's `formatAmount`): `"1999"` EUR in `en` is `€19.99`;
+/// FAIR keeps its own formatting (`1.5 FAIR`).
+public func formatAmount(_ amount: String, currency: String, locale: String) -> String {
+  if currency == "FAIR" { return "\(formatFair(amount)) FAIR" }
+  let decimals = decimalsFor(currency)
+  // The display number only: the exact decimal string, as `Number(...)` of it is what Intl formats on `main`.
+  let value = Double(decimalString(amount, decimals: decimals)) ?? 0.0
+  return value.formatted(fractionDigits: decimals...decimals, currency: currency, locale: locale)
+}
+
+/// A signed base-unit amount with every decimal place and its code (the billing pages' `formatBillingAmount`):
+/// `"1999"` EUR → `"19.99 EUR"`, `"-500"` → `"-5.00 EUR"`, `"100000000"` FAIR → `"1.00000000 FAIR"`.
+public func formatBillingAmount(_ amount: String, currency: String) -> String {
+  "\(decimalString(amount, decimals: decimalsFor(currency))) \(currency)"
+}
+
+/// A Unix-seconds instant as its UTC calendar date (`2027-01-15`), or an em dash when absent.
+public func formatDate(_ seconds: Int?) -> String {
+  guard let at = seconds else { return "—" }
+  return Date(timeIntervalSince1970: Double(at)).iso8601.prefix(10)
+}

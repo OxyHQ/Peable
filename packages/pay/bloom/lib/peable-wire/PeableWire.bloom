@@ -1,0 +1,437 @@
+// The payer side of the gateway's wire, as Bloom reads it: the objects the hosted checkout, the SDK's payer client and
+// any Bloom app that takes a payment decode. Ported from `@peable.to/contracts` (`resources/checkout/*`,
+// `resources/payments/paymentIntents.ts`, `resources/billingEngine/public.ts`) for the fields a payer surface reads.
+//
+// The wire is the contracts' and does not change here: snake_case names, every amount a base-unit String (never a
+// number), every instant Unix seconds. Closed value sets (a status, a mode) are Strings, so an added value never fails a
+// decode that reads nothing of it; each struct says which values the contracts name.
+
+/// An address (`common/address.ts`).
+public struct WireAddress: Codable, Equatable {
+  public let line1: String?
+  public let line2: String?
+  public let city: String?
+  public let state: String?
+  public let postal_code: String?
+  public let country: String?
+}
+
+/// Who the payer pays (`merchantDisplaySchema`). Every URL was resolved by the gateway; a withheld file is `none`.
+public struct MerchantDisplay: Codable, Equatable {
+  public let name: String
+  public let avatar_url: String?
+  public let logo_url: String?
+  public let description: String?
+}
+
+/// The merchant's branding (`checkoutBrandingSchema`): `font` is `system`…, `border_style` `rounded`, `sharp` or `pill`.
+public struct CheckoutBranding: Codable, Equatable {
+  public let icon_url: String?
+  public let logo_url: String?
+  public let primary_color: String
+  public let accent_color: String
+  public let font: String
+  public let border_style: String
+}
+
+/// A line's quantity the payer may change, between `minimum` (0) and `maximum` (99) when unsaid.
+public struct AdjustableQuantity: Codable, Equatable {
+  public let enabled: Bool
+  public let minimum: Int?
+  public let maximum: Int?
+}
+
+/// One line of an order (`checkoutLineItemSchema`).
+public struct CheckoutLineItem: Codable, Equatable {
+  public let id: String
+  public let description: String
+  public let images: [String]
+  public let quantity: Int
+  public let adjustable_quantity: AdjustableQuantity?
+  public let currency: String
+  public let unit_amount: String?
+  public let amount_subtotal: String
+  public let amount_discount: String
+  public let amount_tax: String
+  public let amount_total: String
+}
+
+/// A tax id the payer gave: `type` one of `CHECKOUT_TAX_ID_TYPES` (`eu_vat`…).
+public struct CheckoutTaxId: Codable, Equatable {
+  public let type: String
+  public let value: String
+}
+
+/// What the payer entered, prefilled from the merchant's customer.
+public struct CheckoutCustomerDetails: Codable, Equatable {
+  public let email: String?
+  public let name: String?
+  public let phone: String?
+  public let address: WireAddress?
+  public let tax_ids: [CheckoutTaxId]
+}
+
+public struct CheckoutShippingDetails: Codable, Equatable {
+  public let name: String
+  public let address: WireAddress
+}
+
+public struct CustomFieldLabel: Codable, Equatable {
+  public let custom: String
+}
+
+public struct CustomFieldOption: Codable, Equatable {
+  public let label: String
+  public let value: String
+}
+
+public struct CustomFieldDropdown: Codable, Equatable {
+  public let options: [CustomFieldOption]
+  public let value: String?
+}
+
+public struct CustomFieldText: Codable, Equatable {
+  public let minimum_length: Int?
+  public let maximum_length: Int?
+  public let value: String?
+}
+
+/// A field the merchant asked for (`checkoutCustomFieldSchema`): `type` is `dropdown`, `text` or `numeric`.
+public struct CheckoutCustomField: Codable, Equatable {
+  public let key: String
+  public let label: CustomFieldLabel
+  public let type: String
+  public let optional: Bool
+  public let dropdown: CustomFieldDropdown?
+  public let text: CustomFieldText?
+  public let numeric: CustomFieldText?
+}
+
+public struct CheckoutTotalDetails: Codable, Equatable {
+  public let amount_discount: String
+  public let amount_tax: String
+  public let amount_shipping: String
+}
+
+/// `status`: `complete`, `requires_location_inputs`, `failed`, or none while tax is off.
+public struct CheckoutAutomaticTax: Codable, Equatable {
+  public let enabled: Bool
+  public let status: String?
+}
+
+public struct CheckoutPublicDiscount: Codable, Equatable {
+  public let promotion_code: String?
+  public let coupon_name: String?
+  public let amount_off: String?
+}
+
+public struct EnabledFlag: Codable, Equatable {
+  public let enabled: Bool
+}
+
+public struct ShippingCollection: Codable, Equatable {
+  public let allowed_countries: [String]
+}
+
+/// `terms_of_service`: `none` or `required`.
+public struct ConsentCollection: Codable, Equatable {
+  public let terms_of_service: String
+}
+
+/// `terms_of_service`: `accepted`, or none.
+public struct CheckoutConsent: Codable, Equatable {
+  public let terms_of_service: String?
+}
+
+/// Whether FairCoin can be chosen now (ADR 0021): it is always shown, disabled with its reason when it cannot.
+/// `unavailable_reason` is one of `FAIRCOIN_UNAVAILABLE_REASONS`.
+public struct FaircoinAvailability: Codable, Equatable {
+  public let available: Bool
+  public let unavailable_reason: String?
+}
+
+/// A setup-mode session's SetupIntent: `status` of `SETUP_INTENT_STATUSES`.
+public struct PublicSetupIntent: Codable, Equatable {
+  public let id: String
+  public let client_secret: String
+  public let status: String
+}
+
+/// The FAIR amount a fiat order was quoted at (ADR 0021): until `expires_at`.
+public struct FaircoinQuote: Codable, Equatable {
+  public let amount: String
+  public let currency: String
+  public let rate: String
+  public let expires_at: Int
+}
+
+/// One output of a FairCoin payment's transaction (ADR 0021 D6).
+public struct FaircoinOutput: Codable, Equatable {
+  public let address: String
+  public let amount: String
+}
+
+/// A FairCoin payment's chain side (`paymentIntentFaircoinSchema`).
+public struct PaymentIntentFaircoin: Codable, Equatable {
+  public let network: String
+  public let address: String?
+  public let outputs: [FaircoinOutput]
+  public let txid: String?
+  public let confirmations: Int
+  public let required_confirmations: Int
+  public let quote: FaircoinQuote?
+}
+
+public struct PaymentError: Codable, Equatable {
+  public let message: String?
+  public let code: String?
+}
+
+/// A payment (ADR 0019, Stripe's vocabulary). `status`: `requires_payment_method`, `requires_confirmation`,
+/// `requires_action`, `processing`, `requires_capture`, `succeeded`, `canceled`. `rail`: `faircoin` or `card`.
+/// `cancellation_reason` of `PAYMENT_INTENT_CANCELLATION_REASONS` (`abandoned`, `underpaid`…).
+public struct PaymentIntent: Codable, Equatable {
+  public let id: String
+  public let livemode: Bool
+  public let status: String
+  public let rail: String
+  public let payment_method_types: [String]
+  public let amount: String
+  public let currency: String
+  public let last_payment_error: PaymentError?
+  public let cancellation_reason: String?
+  public let faircoin: PaymentIntentFaircoin?
+  public let client_secret: String
+  public let expires_at: Int?
+}
+
+/// One checkout session as its payer sees it (`checkoutSessionPublicSchema`). `mode`: `payment`, `subscription` or
+/// `setup`; `status`: `open`, `complete` or `expired`; `payment_status`: `paid`, `unpaid`, `no_payment_required`;
+/// `submit_type`: `auto`, `pay`, `book`, `donate`; `contact_collection`: absent (email) or `merchant_account`.
+public struct CheckoutSessionPublic: Codable, Equatable {
+  public let id: String
+  public let livemode: Bool
+  public let mode: String
+  public let status: String
+  public let payment_status: String
+  public let locale: String?
+  public let submit_type: String
+  public let contact_collection: String?
+  public let currency: String
+  public let rail: String
+  public let network: String?
+  public let payment_method_types: [String]
+  public let line_items: [CheckoutLineItem]
+  public let amount_subtotal: String
+  public let amount_total: String
+  public let total_details: CheckoutTotalDetails
+  public let discount: CheckoutPublicDiscount?
+  public let allow_promotion_codes: Bool
+  public let automatic_tax: CheckoutAutomaticTax
+  public let customer_details: CheckoutCustomerDetails
+  public let customer_email_locked: Bool
+  public let billing_address_collection: String
+  public let shipping_address_collection: ShippingCollection?
+  public let shipping_details: CheckoutShippingDetails?
+  public let phone_number_collection: EnabledFlag
+  public let tax_id_collection: EnabledFlag
+  public let custom_fields: [CheckoutCustomField]
+  public let consent_collection: ConsentCollection?
+  public let consent: CheckoutConsent?
+  public let terms_of_service_url: String?
+  public let payment_intent: PaymentIntent?
+  public let setup_intent: PublicSetupIntent?
+  public let success_url: String?
+  public let cancel_url: String?
+  public let confirmation_message: String?
+  public let merchant: MerchantDisplay
+  public let branding: CheckoutBranding
+  public let faircoin: FaircoinAvailability?
+  public let expires_at: Int
+}
+
+/// A contribution link's terms: `amount_mode` is `fixed` or `free`.
+public struct LinkContribution: Codable, Equatable {
+  public let amount_mode: String
+  public let purpose: String
+}
+
+/// A payment link as its visitor sees it (`publicPaymentLinkSchema`).
+public struct PublicPaymentLink: Codable, Equatable {
+  public let id: String
+  public let livemode: Bool
+  public let active: Bool
+  public let currency: String
+  public let line_items: [CheckoutLineItem]
+  public let contribution: LinkContribution?
+  public let contribution_amount: String?
+  public let merchant: MerchantDisplay
+  public let branding: CheckoutBranding
+  public let locale: String?
+}
+
+/// `POST /v1/payment_links/{id}/checkout_sessions`' answer: the session and the secret that opens it.
+public struct PaymentLinkSessionStart: Codable, Equatable {
+  public let id: String
+  public let client_secret: String
+}
+
+/// The merchant as an invoice's or a portal's payer sees it.
+public struct PublicMerchant: Codable, Equatable {
+  public let name: String?
+  public let avatar_url: String?
+}
+
+public struct InvoicePeriod: Codable, Equatable {
+  public let start: Int
+  public let end: Int
+}
+
+public struct PublicInvoiceLine: Codable, Equatable {
+  public let description: String?
+  public let quantity: Int?
+  public let amount: String
+  public let period: InvoicePeriod
+  public let proration: Bool
+}
+
+/// A finalized invoice as its payer sees it (`publicInvoiceSchema`). `status`: `draft`, `open`, `paid`, `void`,
+/// `uncollectible`.
+public struct PublicInvoice: Codable, Equatable {
+  public let livemode: Bool
+  public let number: String?
+  public let status: String
+  public let currency: String
+  public let merchant: PublicMerchant
+  public let customer_name: String?
+  public let customer_email: String?
+  public let description: String?
+  public let lines: [PublicInvoiceLine]
+  public let subtotal: String
+  public let total_discount: String
+  public let tax: String?
+  public let total: String
+  public let amount_paid: String
+  public let amount_remaining: String
+  public let due_date: Int?
+  public let created: Int
+  public let finalized_at: Int?
+  public let paid_at: Int?
+  public let payment_method_types: [String]
+  public let faircoin: FaircoinAvailability
+  public let invoice_pdf: String
+}
+
+/// The payment that pays an invoice, opened at `/i/<payment_intent>#client_secret=…`.
+public struct PublicInvoicePayment: Codable, Equatable {
+  public let payment_intent: String
+  public let client_secret: String
+}
+
+public struct PortalSubscriptionItem: Codable, Equatable {
+  public let id: String
+  public let price: String
+  public let product_name: String
+  public let quantity: Int
+  public let unit_amount: String?
+  public let interval: String?
+}
+
+public struct PortalSubscription: Codable, Equatable {
+  public let id: String
+  public let status: String
+  public let currency: String
+  public let current_period_end: Int
+  public let cancel_at_period_end: Bool
+  public let cancel_at: Int?
+  public let trial_end: Int?
+  public let items: [PortalSubscriptionItem]
+}
+
+public struct PortalCard: Codable, Equatable {
+  public let brand: String
+  public let last4: String
+  public let exp_month: Int
+  public let exp_year: Int
+}
+
+public struct PortalPaymentMethod: Codable, Equatable {
+  public let id: String
+  public let card: PortalCard?
+}
+
+public struct PortalCustomer: Codable, Equatable {
+  public let id: String
+  public let email: String?
+  public let name: String?
+  public let phone: String?
+  public let address: WireAddress?
+  public let default_payment_method: PortalPaymentMethod?
+}
+
+public struct PortalInvoice: Codable, Equatable {
+  public let id: String
+  public let number: String?
+  public let status: String
+  public let currency: String
+  public let total: String
+  public let created: Int
+  public let hosted_invoice_url: String?
+  public let invoice_pdf: String?
+}
+
+public struct PortalPrice: Codable, Equatable {
+  public let id: String
+  public let unit_amount: String?
+  public let currency: String
+  public let interval: String?
+}
+
+public struct PortalPlan: Codable, Equatable {
+  public let product: String
+  public let product_name: String
+  public let prices: [PortalPrice]
+}
+
+public struct PortalBusinessProfile: Codable, Equatable {
+  public let headline: String?
+  public let privacy_policy_url: String?
+  public let terms_of_service_url: String?
+}
+
+/// `mode`: `immediately` or `at_period_end`.
+public struct PortalCancelFeature: Codable, Equatable {
+  public let enabled: Bool
+  public let mode: String?
+}
+
+/// `allowed_updates` of `email`, `name`, `phone`, `address`.
+public struct PortalCustomerUpdateFeature: Codable, Equatable {
+  public let enabled: Bool
+  public let allowed_updates: [String]
+}
+
+public struct PortalFeatures: Codable, Equatable {
+  public let customer_update: PortalCustomerUpdateFeature
+  public let invoice_history: EnabledFlag
+  public let payment_method_update: EnabledFlag
+  public let subscription_cancel: PortalCancelFeature
+  public let subscription_update: EnabledFlag
+}
+
+/// The customer portal's view of its one customer (`publicPortalSessionSchema`).
+public struct PublicPortalSession: Codable, Equatable {
+  public let livemode: Bool
+  public let merchant: PublicMerchant
+  public let business_profile: PortalBusinessProfile
+  public let features: PortalFeatures
+  public let return_url: String?
+  public let expires_at: Int
+  public let customer: PortalCustomer
+  public let subscriptions: [PortalSubscription]
+  public let invoices: [PortalInvoice]
+  public let plans: [PortalPlan]
+}
+
+/// Statuses nothing can follow: no read or channel is kept for a payment that can no longer change.
+public func isTerminalPaymentStatus(_ status: String) -> Bool { status == "succeeded" || status == "canceled" }

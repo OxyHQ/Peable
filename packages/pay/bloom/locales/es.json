@@ -1,0 +1,6 @@
+{
+  "amount": {
+    "invalid": "Eso no parece un importe",
+    "tooSmall": "Escribe un importe mayor que cero"
+  }
+}

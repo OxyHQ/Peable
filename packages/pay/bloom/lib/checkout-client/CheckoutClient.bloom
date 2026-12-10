@@ -1,0 +1,182 @@
+// The payer-side client of the Peable gateway: `@peable.to/sdk/checkout`'s `createPeableCheckout` (and the hosted
+// checkout's `billingClient.ts`) over Bloom's `HTTPClient`. Anonymous on purpose: a payer route never carries an Oxy
+// session. A client secret is a capability and travels in the `X-Peable-Client-Secret` HEADER, never in a URL, so it
+// reaches no server or CDN log. A refusal becomes a `PeableError` with what the page decides by: its `code`, its HTTP
+// `status` (none when the gateway was not reached) and the field it names (`param`).
+
+import PeableWire
+
+/// The gateway the payer pages talk to.
+public let PEABLE_GATEWAY_URL = "https://api.peable.to"
+
+/// A refused or failed payer call. `status` is none when the gateway was never reached (offline, a timeout).
+public struct PeableError: Error, Equatable {
+  public let status: Int?
+  public let code: String?
+  public let param: String?
+  public let message: String
+}
+
+/// The `PeableError` any error is: an `HTTPError` read as the gateway's envelope (ADR 0014:
+/// `{ "error": { "type", "code", "message", "param" } }`, or a flat `{ "error": code, "message" }`), a `PeableError`
+/// as it is, anything else a call that never reached the gateway.
+public func peableErrorOf(_ error: Error) -> PeableError {
+  do {
+    throw error
+  } catch let known as PeableError {
+    return known
+  } catch let http as HTTPError {
+    return peableErrorFrom(status: http.status, body: http.body)
+  } catch {
+    return PeableError(status: none, code: none, param: none, message: error.localizedDescription)
+  }
+}
+
+/// The envelope of a refusal's body, as the SDK's `errorFromResponse` reads it.
+public func peableErrorFrom(status: Int, body: String) -> PeableError {
+  let fallback = "Peable request failed with status \(status)"
+  let json = (try? JSON.decode(JSONValue.self, from: body)) ?? JSONValue.null
+  let nested = jsonMemberOf(json, "error")
+  if jsonIsObject(nested) {
+    let param = jsonMemberOf(nested, "param").string
+    return PeableError(
+      status: status,
+      code: jsonMemberOf(nested, "code").string,
+      param: (param?.isEmpty ?? true) ? none : param,
+      message: jsonMemberOf(nested, "message").string ?? fallback,
+    )
+  }
+  return PeableError(
+    status: status,
+    code: nested.string,
+    param: none,
+    message: jsonMemberOf(json, "message").string ?? fallback,
+  )
+}
+
+/// The payer client of one gateway.
+public struct PeableCheckoutClient: Equatable {
+  public let gatewayURL: String
+
+  public init(gatewayURL: String = PEABLE_GATEWAY_URL) {
+    self.gatewayURL = gatewayURL.hasSuffix("/") ? gatewayURL.dropLast() : gatewayURL
+  }
+
+  func http(secret: String? = none, idempotencyKey: String? = none) -> HTTPClient {
+    var client = HTTPClient(baseURL: URL.parse(gatewayURL) ?? fatal("not a gateway URL: \(gatewayURL)"))
+    if let value = secret { client = client.adding(header: "X-Peable-Client-Secret", value: value) }
+    if let key = idempotencyKey { client = client.adding(header: "Idempotency-Key", value: key) }
+    return client
+  }
+
+  /// One call, its refusal as a `PeableError`.
+  func call<T>(
+    _ codec: Codec<T>,
+    _ method: HTTPMethod,
+    _ path: String,
+    secret: String? = none,
+    body: JSONValue? = none,
+    idempotencyKey: String? = none,
+  ) async throws -> T {
+    do {
+      let response = try await http(secret: secret, idempotencyKey: idempotencyKey).send(method, path, json: body)
+      return try response.decode(codec)
+    } catch {
+      throw peableErrorOf(error)
+    }
+  }
+
+  // ---- Payments -------------------------------------------------------------------
+
+  /// `GET /v1/payment_intents/:id`: the payment as the gateway says it is now.
+  public func paymentIntent(_ id: String, secret: String) async throws -> PaymentIntent {
+    try await call(PaymentIntent.self, .get, "v1/payment_intents/\(percentEncoded(id))", secret: secret)
+  }
+
+  /// `POST /v1/payment_intents/:id/submit_tx`: the transaction the payer broadcast.
+  public func submitTx(_ id: String, secret: String, txid: String) async throws -> PaymentIntent {
+    try await call(
+      PaymentIntent.self,
+      .post,
+      "v1/payment_intents/\(percentEncoded(id))/submit_tx",
+      body: jsonObject(["client_secret": String.encode(secret), "txid": String.encode(txid)]),
+    )
+  }
+
+  // ---- Checkout sessions ----------------------------------------------------------
+
+  func sessionPath(_ id: String) -> String { "v1/checkout_sessions/\(percentEncoded(id))/public" }
+
+  /// `GET /v1/checkout_sessions/:id/public`.
+  public func checkoutSession(_ id: String, secret: String) async throws -> CheckoutSessionPublic {
+    try await call(CheckoutSessionPublic.self, .get, sessionPath(id), secret: secret)
+  }
+
+  /// `POST /v1/checkout_sessions/:id/public`: what the payer changed (`UpdateCheckoutSessionPublicParams`).
+  public func updateCheckoutSession(_ id: String, secret: String, params: JSONValue) async throws -> CheckoutSessionPublic {
+    try await call(CheckoutSessionPublic.self, .post, sessionPath(id), secret: secret, body: params)
+  }
+
+  /// `POST /v1/checkout_sessions/:id/public/confirm`: the order locked, its payment (or setup) created.
+  public func confirmCheckoutSession(_ id: String, secret: String, params: JSONValue) async throws -> CheckoutSessionPublic {
+    try await call(CheckoutSessionPublic.self, .post, "\(sessionPath(id))/confirm", secret: secret, body: params)
+  }
+
+  // ---- Payment links --------------------------------------------------------------
+
+  /// `GET /v1/payment_links/:id/public`.
+  public func paymentLink(_ id: String) async throws -> PublicPaymentLink {
+    try await call(PublicPaymentLink.self, .get, "v1/payment_links/\(percentEncoded(id))/public")
+  }
+
+  /// `POST /v1/payment_links/:id/checkout_sessions`: a checkout session started from the link. A contribution passes its
+  /// operation key, so a retry after a lost answer is the same contribution.
+  public func startPaymentLinkSession(_ id: String, params: JSONValue, idempotencyKey: String? = none) async throws -> PaymentLinkSessionStart {
+    try await call(
+      PaymentLinkSessionStart.self,
+      .post,
+      "v1/payment_links/\(percentEncoded(id))/checkout_sessions",
+      body: params,
+      idempotencyKey: idempotencyKey,
+    )
+  }
+
+  // ---- Billing (ADR 0018): a token in the path is the payer's bearer ---------------
+
+  func invoicePath(_ token: String) -> String { "v1/invoices/public/\(percentEncoded(token))" }
+  func portalPath(_ token: String) -> String { "v1/billing_portal/public/\(percentEncoded(token))" }
+
+  /// `GET /v1/invoices/public/:token`.
+  public func publicInvoice(_ token: String) async throws -> PublicInvoice {
+    try await call(PublicInvoice.self, .get, invoicePath(token))
+  }
+
+  /// `POST /v1/invoices/public/:token/pay`: the payment that pays it (the same one while it can still be paid).
+  public func payPublicInvoice(_ token: String, method: String? = none) async throws -> PublicInvoicePayment {
+    let body = method.map { jsonObject(["payment_method_type": String.encode($0)]) } ?? jsonObject([:])
+    return try await call(PublicInvoicePayment.self, .post, "\(invoicePath(token))/pay", body: body)
+  }
+
+  /// `GET /v1/billing_portal/public/:token`.
+  public func portal(_ token: String) async throws -> PublicPortalSession {
+    try await call(PublicPortalSession.self, .get, portalPath(token))
+  }
+
+  /// A portal action (`cancel`, `renew`, `change_plan`, `customer`): the gateway answers the session as it now stands.
+  public func portalAction(_ token: String, action: String, body: JSONValue) async throws -> PublicPortalSession {
+    try await call(PublicPortalSession.self, .post, "\(portalPath(token))/\(action)", body: body)
+  }
+}
+
+/// `customer_details[address][line1]` and `customer_details.address.line1` are one field: the gateway names params in
+/// bracket notation, the pages key their fields dotted.
+public func normalizeParam(_ param: String) -> String {
+  var out = param.replacingOccurrences(of: "][", with: ".").replacingOccurrences(of: "[", with: ".").replacingOccurrences(of: "]", with: "")
+  if out.hasPrefix(".") { out = out.dropFirst() }
+  return out
+}
+
+/// Whether a refusal is the gateway's rate limit.
+public func isRateLimited(_ error: PeableError) -> Bool {
+  error.status == 429 || error.code == "rate_limit" || error.code == "rate_limited"
+}

@@ -1,0 +1,6 @@
+{
+  "amount": {
+    "invalid": "That doesn't look like an amount",
+    "tooSmall": "Enter an amount above zero"
+  }
+}
