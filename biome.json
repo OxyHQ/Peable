@@ -46,7 +46,7 @@
   },
   "overrides": [
     {
-      "includes": ["packages/frontend/**", "packages/orbit/**"],
+      "includes": ["packages/frontend/**"],
       "linter": {
         "rules": {
           "style": {
@@ -67,9 +67,7 @@
         "packages/frontend/**/*.js",
         "packages/frontend/**/*.jsx",
         "packages/frontend/**/*.mjs",
-        "packages/frontend/**/*.cjs",
-        "packages/orbit/**/*.js",
-        "packages/orbit/**/*.cjs"
+        "packages/frontend/**/*.cjs"
       ],
       "linter": { "rules": { "correctness": { "noUndeclaredVariables": "error" } } }
     }
