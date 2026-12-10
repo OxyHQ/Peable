@@ -1,0 +1,45 @@
+// The one input every Orbit form uses (`src/ui/FormField.tsx`): Bloom's text field under its label, with an optional hint that turns to
+// the error ink when the field is refused.
+
+/// A labelled text field with an optional hint.
+public struct FormField: View {
+  public let label: String
+  @Binding public var text: String
+  public var hint: String? = none
+  public var placeholder: String? = none
+  public var disabled: Bool = false
+  public var invalid: Bool = false
+  public var secure: Bool = false
+  public var multiline: Bool = false
+  /// `none`, `sentences`, `words` or `characters` (the original's `autoCapitalize`, `none` by default).
+  public var autocapitalize: Autocapitalize = "none"
+  /// `default`, `email-address`, `number-pad`… (the original's `keyboardType`).
+  public var keyboard: Keyboard = "default"
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "6") {
+      Text(label).font("caption-1").weight(.medium)
+      if secure {
+        SecureField($text, label)
+          .revealable()
+          .placeholder(placeholder ?? "")
+          .invalid(invalid)
+          .disabled(disabled)
+          .autocorrect(false)
+      } else {
+        TextField($text, label)
+          .placeholder(placeholder ?? "")
+          .invalid(invalid)
+          .disabled(disabled)
+          .multiline(multiline)
+          .autocapitalize(autocapitalize)
+          .autocorrect(false)
+          .keyboard(keyboard)
+      }
+      if let hint = hint {
+        Text(hint).font("caption-1").foreground(invalid ? .errorText : .muted)
+      }
+    }
+    .frame(width: .full)
+  }
+}

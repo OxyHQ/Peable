@@ -1,0 +1,40 @@
+// A labelled select over plain `{value, label}` options (`src/ui/Choice.tsx`): Bloom's `Picker` under a muted caption.
+
+/// One option of a `Choice`.
+public struct ChoiceOption: Equatable {
+  public let value: String
+  public let label: String
+}
+
+/// A labelled Bloom select; `onChange` hears each choice.
+public struct Choice: View {
+  public let label: String
+  public let value: String?
+  public let options: [ChoiceOption]
+  public let onChange: (String) -> Void
+  public var placeholder: String? = none
+  public var disabled: Bool = false
+  /// The small control (`size="sm"`).
+  public var small: Bool = false
+  @State private var selected: String? = value
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "6") {
+      Text(label).font("caption-1").weight(.medium).foreground(.muted)
+      Picker($selected) {
+        for option in options {
+          Option(option.value, option.label).id(option.value)
+        }
+      }
+      .placeholder(placeholder ?? label)
+      .size(small ? .sm : .md)
+      .disabled(disabled)
+      .label(label)
+    }
+    .frame(width: .full)
+    .onChange(of: selected) { _, next in
+      if let chosen = next, chosen != value { onChange(chosen) }
+    }
+    .onChange(of: value) { _, next in selected = next }
+  }
+}
