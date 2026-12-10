@@ -1,0 +1,38 @@
+// Where the checkout's gateway is, and the one client every page calls it through (`src/lib/config.ts` on `main`).
+// Production is always `https://api.peable.to`; a development build (`bloom dev web`) talks to a local mock gateway.
+
+import CheckoutClient
+
+/// The local stand-in a development build talks to: a mock gateway on this machine serving fixtures, so no real payment
+/// is ever made while a page is built.
+public let DEV_GATEWAY_URL = "http://localhost:4361"
+
+/// The gateway of this build: `https://api.peable.to` in a release, the local stand-in in a development build.
+public func gatewayURL() -> String {
+  #if DEBUG
+  return DEV_GATEWAY_URL
+  #else
+  return PEABLE_GATEWAY_URL
+  #endif
+}
+
+/// The client of this build's gateway.
+public func checkoutClient() -> PeableCheckoutClient { PeableCheckoutClient(gatewayURL: gatewayURL()) }
+
+/// The custom scheme the wallet registers for the "open in wallet" link.
+public let WALLET_DEEPLINK_SCHEME = "peable"
+
+/// A value of the page's URL fragment (`#cs=…`, `#client_secret=…`): the secret travels there so it reaches no server or
+/// CDN log.
+///
+/// TODO(bloom: the page's fragment): Bloom gives a page no way to read `location.hash` (the route takes the path and the
+/// query only, and an app module may not reach the DOM), so a release build has none and a payer's link shows "missing
+/// parameters" until Bloom exposes it. A development build reads the value from the query instead (`?cs=`), for the local
+/// mock gateway only.
+public func fragmentValue(_ name: String, devQuery: String?) -> String? {
+  #if DEBUG
+  return devQuery
+  #else
+  return none
+  #endif
+}

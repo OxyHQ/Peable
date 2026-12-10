@@ -1,0 +1,51 @@
+import CheckoutClient
+import CheckoutConfig
+import CheckoutErrors
+import CheckoutFlow
+import CheckoutShell
+import CheckoutText
+import MerchantBrand
+import PeableWire
+
+/// `/c/<session>#cs=<secret>`: the hosted checkout (`SessionRoute`). The secret travels in the URL FRAGMENT, never the
+/// query, so it reaches no server or CDN log; the page sends it to the gateway in the `X-Peable-Client-Secret` header.
+struct SessionScreen: View {
+  let sessionId: String
+  /// `?locale=`: the hosted page's language override.
+  let locale: String?
+  /// A development build's stand-in for the fragment's `cs` (`fragmentValue`); a release reads none from the query.
+  let cs: String?
+  @State private var session: CheckoutSessionPublic? = none
+  @State private var failure: LoadFailure? = none
+
+  func secret() -> String? { fragmentValue("cs", devQuery: cs) }
+
+  func pageLocale() -> String {
+    resolveLocale(override: locale, merchant: session?.locale, browser: browserLanguages())
+  }
+
+  var body: some View {
+    let page = pageLocale()
+    CheckoutPage(locale: page, preset: session.map { brandPreset($0.branding.primary_color) }) {
+      if secret() == none {
+        PendingLine(text: t("missingParams", page))
+      } else if let failed = failure {
+        PendingLine(text: t(loadFailureKey(failed), page))
+      } else if let loaded = session, let key = secret() {
+        CheckoutSessionView(initialSession: loaded, clientSecret: key)
+      } else {
+        CheckoutSkeleton(label: t("loading", page))
+      }
+    }
+    .task(id: pageLocale()) { applyCheckoutLocale(pageLocale()) }
+    .task(id: sessionId) {
+      guard let key = secret() else { return }
+      do {
+        let loaded = try await checkoutClient().checkoutSession(sessionId, secret: key)
+        session = loaded
+      } catch {
+        failure = loadFailureOf(error)
+      }
+    }
+  }
+}

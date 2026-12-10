@@ -1,0 +1,24 @@
+import LinkMemory
+
+test("an operation key is a version 4 UUID") {
+  let key = randomUUID()
+  let parts = key.components(separatedBy: "-")
+  #expect(parts.map { $0.count } == [8, 4, 4, 4, 12])
+  #expect(parts[2].hasPrefix("4"))
+  #expect("89ab".contains(parts[3].prefix(1)))
+  #expect(randomUUID() != key)
+}
+
+test("a contribution keeps its operation until it is reached, a retry is the same one") {
+  let first = beginContribution("link_test_retry", amount: "500000000")
+  let again = beginContribution("link_test_retry", amount: "999")
+  #expect(first == again)
+  #expect(contributionOperation("link_test_retry")?.amount == "500000000")
+}
+
+test("a session is remembered and forgotten") {
+  rememberSession("link_test", OpenSessionRef(id: "cs_1", clientSecret: "cs_1_secret"))
+  #expect(rememberedSession("link_test")?.id == "cs_1")
+  forgetSession("link_test")
+  #expect(rememberedSession("link_test") == none)
+}

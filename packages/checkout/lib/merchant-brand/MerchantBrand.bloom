@@ -1,0 +1,51 @@
+// The merchant's branding as the page's theme. The original set the merchant's colours as CSS custom properties on the
+// shell; Bloom's theme is a colour preset, set once at the page's root and cascading from there, so the merchant's
+// primary colour is read as the preset of its hue family.
+//
+// TODO(bloom: a theme from a seed colour): Bloom takes a named preset only, so a merchant's exact colour is approximated
+// by its hue's preset until a theme can be made from a hex seed.
+
+/// The preset of a `#rrggbb` colour's hue family: a grey for a colour without hue, `oxy` (Peable's own purple, the
+/// original's default) for no readable colour.
+public func brandPreset(_ hex: String) -> ColorPreset {
+  guard let rgb = parseHexColor(hex) else { return .oxy }
+  let r = Double(rgb.0) / 255.0
+  let g = Double(rgb.1) / 255.0
+  let b = Double(rgb.2) / 255.0
+  let high = max(r, max(g, b))
+  let low = min(r, min(g, b))
+  let chroma = high - low
+  if chroma < 0.12 { return .gray }
+  var hue: Double = 0
+  if high == r {
+    hue = (g - b) / chroma
+    if hue < 0 { hue += 6 }
+  } else if high == g {
+    hue = (b - r) / chroma + 2
+  } else {
+    hue = (r - g) / chroma + 4
+  }
+  let degrees = hue * 60
+  if degrees < 15 || degrees >= 345 { return .red }
+  if degrees < 40 { return .orange }
+  if degrees < 65 { return .yellow }
+  if degrees < 150 { return .green }
+  if degrees < 185 { return .teal }
+  if degrees < 210 { return .sky }
+  if degrees < 255 { return .blue }
+  if degrees < 290 { return .purple }
+  return .pink
+}
+
+/// `#1f6feb` → (31, 111, 235); none for anything else.
+public func parseHexColor(_ hex: String) -> (Int, Int, Int)? {
+  let digits = hex.hasPrefix("#") ? hex.dropFirst() : hex
+  if digits.count != 6 { return none }
+  let alphabet = "0123456789abcdef"
+  var values: [Int] = []
+  for char in digits.lowercased().characters {
+    guard let at = alphabet.firstIndex(of: char) else { return none }
+    values.append(at)
+  }
+  return (values[0] * 16 + values[1], values[2] * 16 + values[3], values[4] * 16 + values[5])
+}

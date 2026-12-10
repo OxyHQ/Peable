@@ -1,0 +1,215 @@
+// What the payer types into a checkout session, kept on the page until it is sent with the order
+// (`src/components/DetailsForm.tsx`'s model on `main`). Validation is the gateway's: a refusal comes back naming its
+// field (`param`), and the form shows it there.
+
+import PeableWire
+
+/// An address as the form edits it: every part a string, empty when not typed.
+public struct AddressDraft: Equatable {
+  public var line1: String = ""
+  public var line2: String = ""
+  public var city: String = ""
+  public var state: String = ""
+  public var postal_code: String = ""
+  public var country: String = ""
+
+  public init() {}
+
+  public init(_ address: WireAddress?) {
+    line1 = address?.line1 ?? ""
+    line2 = address?.line2 ?? ""
+    city = address?.city ?? ""
+    state = address?.state ?? ""
+    postal_code = address?.postal_code ?? ""
+    country = address?.country ?? ""
+  }
+
+  /// One part by its wire name (`line1`, `postal_code`…).
+  public func part(_ name: String) -> String {
+    switch name {
+    case "line1": return line1
+    case "line2": return line2
+    case "city": return city
+    case "state": return state
+    case "postal_code": return postal_code
+    default: return country
+    }
+  }
+
+  /// The draft with one part changed.
+  public func setting(_ name: String, _ value: String) -> AddressDraft {
+    var next = self
+    switch name {
+    case "line1": next.line1 = value
+    case "line2": next.line2 = value
+    case "city": next.city = value
+    case "state": next.state = value
+    case "postal_code": next.postal_code = value
+    default: next.country = value
+    }
+    return next
+  }
+}
+
+/// The address parts, in the wire's order.
+public let ADDRESS_PARTS: [String] = ["line1", "line2", "city", "state", "postal_code", "country"]
+
+/// Everything the payer can type.
+public struct DetailsDraft: Equatable {
+  public var email: String = ""
+  public var name: String = ""
+  public var phone: String = ""
+  public var address: AddressDraft = AddressDraft()
+  public var shippingName: String = ""
+  public var shipping: AddressDraft = AddressDraft()
+  public var taxIdType: String = "eu_vat"
+  public var taxIdValue: String = ""
+  public var custom: [String: String] = [:]
+  public var terms: Bool = false
+
+  public init() {}
+}
+
+/// The tax id types a payer may name (`CHECKOUT_TAX_ID_TYPES`).
+public let CHECKOUT_TAX_ID_TYPES: [String] = ["eu_vat", "gb_vat", "ch_vat", "no_vat", "us_ein", "ca_bn"]
+
+/// The draft a session opens with: what the merchant prefilled and what the payer already sent.
+public func draftFromSession(_ session: CheckoutSessionPublic) -> DetailsDraft {
+  let details = session.customer_details
+  var draft = DetailsDraft()
+  draft.email = details.email ?? ""
+  draft.name = details.name ?? ""
+  draft.phone = details.phone ?? ""
+  draft.address = AddressDraft(details.address)
+  draft.shippingName = session.shipping_details?.name ?? ""
+  draft.shipping = AddressDraft(session.shipping_details?.address)
+  if let taxId = details.tax_ids.first {
+    draft.taxIdType = taxId.type
+    draft.taxIdValue = taxId.value
+  }
+  var custom: [String: String] = [:]
+  for field in session.custom_fields {
+    custom[field.key] = field.dropdown?.value ?? field.text?.value ?? field.numeric?.value ?? ""
+  }
+  draft.custom = custom
+  draft.terms = session.consent?.terms_of_service == "accepted"
+  return draft
+}
+
+/// Whether the session asks for a billing address.
+public func collectsBillingAddress(_ session: CheckoutSessionPublic) -> Bool {
+  session.billing_address_collection == "required" || session.automatic_tax.enabled
+}
+
+/// Whether the billing address is only what the merchant needs (a country): street and city are hidden only when tax is
+/// off AND collection is not `required`.
+public func billingAddressIsMinimal(_ session: CheckoutSessionPublic) -> Bool {
+  !session.automatic_tax.enabled && session.billing_address_collection != "required"
+}
+
+/// Whether the email field is shown: always, unless the merchant's own account carries the contact and there is none.
+public func asksForEmail(_ session: CheckoutSessionPublic) -> Bool {
+  session.contact_collection != "merchant_account" || session.customer_details.email != none
+}
+
+/// The countries whose sales tax follows a state or province.
+public let STATE_TAXED: [String] = ["US", "CA"]
+
+/// Reserved, exceptional and grouping codes a region list knows that are not countries.
+let NOT_COUNTRIES: [String] = ["AC", "CP", "DG", "EA", "EU", "EZ", "IC", "QO", "TA", "UN", "XA", "XB", "ZZ"]
+
+/// Every two-letter region `locale` can name, in code order: a payer picks theirs from a list.
+public func allRegionCodes(_ locale: String) -> [String] {
+  let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".characters
+  let names = Locale(identifier: locale)
+  var found: [String] = []
+  for a in letters {
+    for b in letters {
+      let code = "\(a)\(b)"
+      if NOT_COUNTRIES.contains(code) { continue }
+      if let name = names.localizedString(forRegionCode: code), name != code { found.append(code) }
+    }
+  }
+  return found
+}
+
+/// The address the gateway takes: the filled parts only, the country upper-cased; none when nothing is filled.
+public func addressParams(_ draft: AddressDraft) -> JSONValue? {
+  var entries: [String: JSONValue] = [:]
+  for part in ADDRESS_PARTS {
+    let value = draft.part(part).trimmed()
+    if !value.isEmpty { entries[part] = String.encode(part == "country" ? value.uppercased() : value) }
+  }
+  return entries.isEmpty ? none : jsonObject(entries)
+}
+
+/// The update a draft becomes, and the order the custom fields were sent in (to read an index-named refusal back). Only
+/// what the session collects and what the payer filled in: an empty field is absent, so the gateway's "required" names it.
+public func paramsFromDraft(_ draft: DetailsDraft, _ session: CheckoutSessionPublic) -> (params: [String: JSONValue], customKeys: [String]) {
+  var details: [String: JSONValue] = [:]
+  if !session.customer_email_locked && !draft.email.trimmed().isEmpty { details["email"] = String.encode(draft.email.trimmed()) }
+  if !draft.name.trimmed().isEmpty { details["name"] = String.encode(draft.name.trimmed()) }
+  if session.phone_number_collection.enabled && !draft.phone.trimmed().isEmpty { details["phone"] = String.encode(draft.phone.trimmed()) }
+  if collectsBillingAddress(session), let address = addressParams(draft.address) { details["address"] = address }
+  if session.tax_id_collection.enabled && !draft.taxIdValue.trimmed().isEmpty {
+    details["tax_ids"] = jsonOfArray([jsonObject(["type": String.encode(draft.taxIdType), "value": String.encode(draft.taxIdValue.trimmed())])])
+  }
+  var params: [String: JSONValue] = [:]
+  if !details.isEmpty { params["customer_details"] = jsonObject(details) }
+  if session.shipping_address_collection != none, let address = addressParams(draft.shipping), !draft.shippingName.trimmed().isEmpty {
+    params["shipping_details"] = jsonObject(["name": String.encode(draft.shippingName.trimmed()), "address": address])
+  }
+  var customKeys: [String] = []
+  var custom: [JSONValue] = []
+  for field in session.custom_fields {
+    let value = (draft.custom[field.key] ?? "").trimmed()
+    if value.isEmpty { continue }
+    customKeys.append(field.key)
+    custom.append(jsonObject(["key": String.encode(field.key), "value": String.encode(value)]))
+  }
+  if !custom.isEmpty { params["custom_fields"] = jsonOfArray(custom) }
+  if session.consent_collection?.terms_of_service == "required" && draft.terms {
+    params["consent"] = jsonObject(["terms_of_service": String.encode("accepted")])
+  }
+  return (params: params, customKeys: customKeys)
+}
+
+/// A JSON array of values.
+public func jsonOfArray(_ values: [JSONValue]) -> JSONValue { Array.encode(values) { $0 } }
+
+/// Every field name the form draws, as the gateway's dotted `param`.
+public func detailsFieldNames(_ session: CheckoutSessionPublic) -> [String] {
+  var names = ["customer_details.name"]
+  if asksForEmail(session) { names.append("customer_details.email") }
+  if session.phone_number_collection.enabled { names.append("customer_details.phone") }
+  if collectsBillingAddress(session) {
+    names.append("customer_details.address")
+    for part in ADDRESS_PARTS { names.append("customer_details.address.\(part)") }
+  }
+  if session.shipping_address_collection != none {
+    names.append("shipping_details")
+    names.append("shipping_details.name")
+    names.append("shipping_details.address")
+    for part in ADDRESS_PARTS { names.append("shipping_details.address.\(part)") }
+  }
+  if session.tax_id_collection.enabled {
+    names.append("customer_details.tax_ids")
+    names.append("customer_details.tax_ids.0.type")
+    names.append("customer_details.tax_ids.0.value")
+  }
+  for field in session.custom_fields { names.append("custom_fields.\(field.key)") }
+  if session.consent_collection?.terms_of_service == "required" { names.append("consent.terms_of_service") }
+  return names
+}
+
+/// A custom field's value as the payer may type it: a numeric field keeps its digits only.
+public func customFieldInput(_ type: String, _ text: String) -> String {
+  type == "numeric" ? text.characters.filter { "0123456789".contains($0) }.joined("") : text
+}
+
+/// A tax id type as the list shows it (`eu_vat` → `EU VAT`).
+public func taxIdTypeLabel(_ type: String) -> String {
+  let upper = type.uppercased()
+  guard let underscore = upper.firstIndex(of: "_") else { return upper }
+  return upper.prefix(underscore) + " " + upper.dropFirst(underscore + 1)
+}

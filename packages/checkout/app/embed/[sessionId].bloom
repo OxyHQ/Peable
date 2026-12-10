@@ -1,0 +1,64 @@
+import CheckoutClient
+import CheckoutConfig
+import CheckoutErrors
+import CheckoutFlow
+import CheckoutShell
+import CheckoutText
+import MerchantBrand
+import PeableWire
+
+/// `/embed/<session>#cs=…&origin=…&locale=`: the embedded checkout, framed by `PeableCheckout.mountCheckout` on the
+/// merchant's page (`EmbedRoute`). The checkout itself is the session page's, embedded: no back link of its own, and the
+/// end is the host's to act on.
+///
+/// TODO(bloom: talking to the page around a frame): the SDK's embed protocol (`ready`, `error`, `resize`, `complete` and
+/// `expired` posted to `window.parent` at the host's origin, the host's restyle read with its origin and window checked)
+/// needs `postMessage`, a `message` listener and a size observer, none of which a Bloom page has yet. The frame draws
+/// the checkout; the host hears nothing until Bloom can say it.
+struct EmbedScreen: View {
+  let sessionId: String
+  /// A development build's stand-ins for the fragment's `cs` and `locale` (`fragmentValue`).
+  let cs: String?
+  let locale: String?
+  @State private var session: CheckoutSessionPublic? = none
+  @State private var failure: LoadFailure? = none
+
+  func secret() -> String? { fragmentValue("cs", devQuery: cs) }
+
+  /// The fragment is the host's: its secret must be this session's (`<session>_secret_…`).
+  func valid() -> Bool { (secret() ?? "").hasPrefix("\(sessionId)_secret_") }
+
+  func pageLocale() -> String {
+    resolveLocale(override: fragmentValue("locale", devQuery: locale), merchant: session?.locale, browser: browserLanguages())
+  }
+
+  var body: some View {
+    let page = pageLocale()
+    VStack(alignment: .leading, spacing: .none) {
+      if !valid() {
+        PendingLine(text: t("missingParams", page))
+      } else if let failed = failure {
+        PendingLine(text: t(loadFailureKey(failed), page))
+      } else if let loaded = session, let key = secret() {
+        CheckoutSessionView(initialSession: loaded, clientSecret: key, embedded: true)
+      } else {
+        CheckoutSkeleton(label: t("loading", page))
+      }
+    }
+    .padding(.xs)
+    .frame(width: .full)
+    .colorPreset(session.map { brandPreset($0.branding.primary_color) } ?? .oxy)
+    .documentLanguage(page)
+    .task(id: page) { applyCheckoutLocale(pageLocale()) }
+    .task(id: sessionId) {
+      if !valid() { return }
+      guard let key = secret() else { return }
+      do {
+        let loaded = try await checkoutClient().checkoutSession(sessionId, secret: key)
+        session = loaded
+      } catch {
+        failure = loadFailureOf(error)
+      }
+    }
+  }
+}

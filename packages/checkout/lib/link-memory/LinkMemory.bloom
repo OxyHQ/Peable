@@ -1,0 +1,61 @@
+// What a payment link page remembers between visits (`src/lib/linkSession.ts` and `contributionSession.ts` on `main`): the
+// open session a reload lands back on, and a contribution's operation key, written BEFORE its request so a retry after a
+// lost answer is the same contribution and never a second one.
+//
+// The original kept both in the tab's `sessionStorage`. Bloom has no tab-scoped store, so they are in the page's
+// `KeyValueStore`, which outlives the tab: a session is still asked of the gateway before it is reused (an expired one is
+// forgotten), and a contribution keeps its key until its session is reached, the safer side for money (never a second
+// contribution).
+//
+// TODO(bloom: a tab-scoped store, the web's sessionStorage).
+
+let store = KeyValueStore(name: "peable.checkout")
+
+/// An open session of a link: its id and its own secret.
+public struct OpenSessionRef: Codable, Equatable {
+  public let id: String
+  public let clientSecret: String
+}
+
+/// A contribution begun: its operation key and its amount (base units, as a String).
+public struct ContributionOperation: Codable, Equatable {
+  public let key: String
+  public let amount: String
+}
+
+func sessionKey(_ linkId: String) -> String { "link-session:\(linkId)" }
+func contributionKey(_ linkId: String) -> String { "contribution:\(linkId)" }
+
+/// The session this page remembers for a link, or none (a corrupt entry is none).
+public func rememberedSession(_ linkId: String) -> OpenSessionRef? { store.value(OpenSessionRef.self, for: sessionKey(linkId)) }
+
+public func rememberSession(_ linkId: String, _ session: OpenSessionRef) { store.setValue(OpenSessionRef.self, session, for: sessionKey(linkId)) }
+
+public func forgetSession(_ linkId: String) { store.remove(sessionKey(linkId)) }
+
+/// The contribution begun on this link, if any.
+public func contributionOperation(_ linkId: String) -> ContributionOperation? {
+  store.value(ContributionOperation.self, for: contributionKey(linkId))
+}
+
+/// The contribution of this link: the one already begun, else a new one with a fresh operation key, written first.
+public func beginContribution(_ linkId: String, amount: String) -> ContributionOperation {
+  if let prior = contributionOperation(linkId) { return prior }
+  let operation = ContributionOperation(key: randomUUID(), amount: amount)
+  store.setValue(ContributionOperation.self, operation, for: contributionKey(linkId))
+  return operation
+}
+
+/// A version 4 UUID from the platform's secure random source (`crypto.randomUUID()`).
+public func randomUUID() -> String {
+  var bytes = SecureRandom.bytes(16)
+  bytes[6] = (bytes[6] % 16) + 64
+  bytes[8] = (bytes[8] % 64) + 128
+  let digits = "0123456789abcdef".characters
+  var hex = ""
+  for (index, byte) in bytes.enumerated() {
+    if index == 4 || index == 6 || index == 8 || index == 10 { hex += "-" }
+    hex += digits[byte / 16] + digits[byte % 16]
+  }
+  return hex
+}

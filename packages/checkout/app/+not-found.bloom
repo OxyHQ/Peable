@@ -1,0 +1,15 @@
+import CheckoutShell
+import CheckoutText
+
+/// Any address the checkout has no page for (`NotFoundRoute`).
+struct NotFoundScreen: View {
+  func pageLocale() -> String { resolveLocale(override: none, merchant: none, browser: browserLanguages()) }
+
+  var body: some View {
+    let page = pageLocale()
+    CheckoutPage(locale: page) {
+      PendingLine(text: t("notFound", page))
+    }
+    .onAppear { applyCheckoutLocale(pageLocale()) }
+  }
+}

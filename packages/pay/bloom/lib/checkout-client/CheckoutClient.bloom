@@ -61,6 +61,9 @@ public struct PeableCheckoutClient: Equatable {
   public init(gatewayURL: String = PEABLE_GATEWAY_URL) {
     self.gatewayURL = gatewayURL.hasSuffix("/") ? gatewayURL.dropLast() : gatewayURL
   }
+}
+
+extension PeableCheckoutClient {
 
   func http(secret: String? = none, idempotencyKey: String? = none) -> HTTPClient {
     var client = HTTPClient(baseURL: URL.parse(gatewayURL) ?? fatal("not a gateway URL: \(gatewayURL)"))

@@ -1,0 +1,248 @@
+// What the session collects from the payer (`src/components/DetailsForm.tsx` on `main`): contact, shipping, billing, the
+// tax id, the merchant's own fields and the terms. Validation is the gateway's: a refusal comes back naming its field
+// (`param`) and is shown at it (`errorFor`).
+
+import CheckoutDraft
+import CheckoutShell
+import CheckoutText
+import PeableWire
+
+/// The form.
+public struct DetailsForm: View {
+  public let session: CheckoutSessionPublic
+  @Binding public var draft: DetailsDraft
+  public let errorFor: (String) -> String?
+  public let disabled: Bool
+  @Environment(\.locale) private var pageLocale
+
+  func update(_ next: DetailsDraft) { draft = next }
+
+  public var body: some View {
+    let locale = pageLocale.identifier
+    VStack(alignment: .leading, spacing: .md) {
+      VStack(alignment: .leading, spacing: .sm) {
+        SectionHeading(text: t("contactInfo", locale))
+        if asksForEmail(session) {
+          FieldBlock(label: t("email", locale), error: errorFor("customer_details.email")) {
+            TextField(Binding(get: draft.email, set: { v in var next = draft; next.email = v; update(next) }), t("email", locale))
+              .placeholder(none)
+              .keyboard("email-address")
+              .contentType(.email)
+              .autocapitalize(.none)
+              .invalid(errorFor("customer_details.email") != none)
+              .disabled(disabled || session.customer_email_locked)
+          }
+        }
+        FieldBlock(label: t("name", locale), optional: !collectsBillingAddress(session), error: errorFor("customer_details.name")) {
+          TextField(Binding(get: draft.name, set: { v in var next = draft; next.name = v; update(next) }), t("name", locale))
+            .placeholder(none)
+            .contentType(.name)
+            .invalid(errorFor("customer_details.name") != none)
+            .disabled(disabled)
+        }
+        if session.phone_number_collection.enabled {
+          FieldBlock(label: t("phone", locale), error: errorFor("customer_details.phone")) {
+            TextField(Binding(get: draft.phone, set: { v in var next = draft; next.phone = v; update(next) }), t("phone", locale))
+              .placeholder(none)
+              .keyboard("phone-pad")
+              .contentType(.tel)
+              .invalid(errorFor("customer_details.phone") != none)
+              .disabled(disabled)
+          }
+        }
+      }
+
+      if let shipping = session.shipping_address_collection {
+        VStack(alignment: .leading, spacing: .sm) {
+          SectionHeading(text: t("shippingAddress", locale))
+          if let whole = errorFor("shipping_details") ?? errorFor("shipping_details.address") { FieldErrorLine(text: whole) }
+          FieldBlock(label: t("shippingName", locale), error: errorFor("shipping_details.name")) {
+            TextField(Binding(get: draft.shippingName, set: { v in var next = draft; next.shippingName = v; update(next) }), t("shippingName", locale))
+              .placeholder(none)
+              .contentType(.name)
+              .invalid(errorFor("shipping_details.name") != none)
+              .disabled(disabled)
+          }
+          AddressFields(
+            prefix: "shipping_details.address",
+            value: Binding(get: draft.shipping, set: { v in var next = draft; next.shipping = v; update(next) }),
+            errorFor: errorFor,
+            countries: shipping.allowed_countries,
+            minimal: false,
+            disabled: disabled,
+          )
+        }
+      }
+
+      if collectsBillingAddress(session) {
+        VStack(alignment: .leading, spacing: .sm) {
+          SectionHeading(text: t("billingAddress", locale))
+          if let whole = errorFor("customer_details.address") { FieldErrorLine(text: whole) }
+          AddressFields(
+            prefix: "customer_details.address",
+            value: Binding(get: draft.address, set: { v in var next = draft; next.address = v; update(next) }),
+            errorFor: errorFor,
+            countries: none,
+            minimal: billingAddressIsMinimal(session),
+            disabled: disabled,
+          )
+        }
+      }
+
+      if session.tax_id_collection.enabled {
+        HStack(alignment: .top, spacing: .sm) {
+          FieldBlock(label: t("taxIdType", locale), optional: true, error: errorFor("customer_details.tax_ids.0.type")) {
+            SelectField(
+              value: Binding(get: draft.taxIdType, set: { v in var next = draft; next.taxIdType = v; update(next) }),
+              choices: CHECKOUT_TAX_ID_TYPES.map { SelectChoice(value: $0, label: taxIdTypeLabel($0)) },
+              disabled: disabled,
+            )
+          }
+          .grow()
+          FieldBlock(
+            label: t("taxIdValue", locale),
+            optional: true,
+            error: errorFor("customer_details.tax_ids.0.value") ?? errorFor("customer_details.tax_ids"),
+          ) {
+            TextField(Binding(get: draft.taxIdValue, set: { v in var next = draft; next.taxIdValue = v; update(next) }), t("taxIdValue", locale))
+              .placeholder(none)
+              .disabled(disabled)
+          }
+          .grow()
+        }
+        .axis(.vertical)
+        .when(.sm) { v in v.axis(.horizontal) }
+      }
+
+      if !session.custom_fields.isEmpty {
+        VStack(alignment: .leading, spacing: .sm) {
+          for field in session.custom_fields {
+            CustomFieldInput(
+              field: field,
+              value: Binding(
+                get: draft.custom[field.key] ?? "",
+                set: { v in var next = draft; next.custom = draft.custom.setting(field.key, customFieldInput(field.type, v)); update(next) },
+              ),
+              error: errorFor("custom_fields.\(field.key)"),
+              disabled: disabled,
+            )
+            .id(field.key)
+          }
+        }
+      }
+
+      if session.consent_collection?.terms_of_service == "required" {
+        VStack(alignment: .leading, spacing: "2xs") {
+          HStack(spacing: .xs) {
+            Checkbox(Binding(get: draft.terms, set: { v in var next = draft; next.terms = v; update(next) }), t("consentPrefix", locale))
+              .disabled(disabled)
+            if let url = session.terms_of_service_url {
+              Text(t("termsLink", locale)).font(.sm).link(url)
+            } else {
+              Text(t("termsLink", locale)).font(.sm)
+            }
+          }
+          .wrap()
+          .align(.center)
+          if let message = errorFor("consent.terms_of_service") { FieldErrorLine(text: message) }
+        }
+      }
+    }
+    .frame(width: .full)
+  }
+}
+
+/// An address (`AddressFields`): the country (a list where the merchant restricts it or only tax needs it, else its
+/// two-letter code), the street, the postal code and city side by side from 480, and the state where it is asked.
+struct AddressFields: View {
+  let prefix: String
+  @Binding var value: AddressDraft
+  let errorFor: (String) -> String?
+  /// Restricts the country to a list (shipping); a free two-letter code otherwise.
+  let countries: [String]?
+  /// Only what tax needs: the country, and a state and postal code where tax follows them.
+  let minimal: Bool
+  let disabled: Bool
+  @Environment(\.locale) private var pageLocale
+
+  func binding(_ part: String) -> Binding<String> {
+    Binding(get: value.part(part), set: { v in value = value.setting(part, v) })
+  }
+
+  func text(_ part: String, _ label: String, optional: Bool = false) -> View {
+    FieldBlock(label: label, optional: optional, error: errorFor("\(prefix).\(part)")) {
+      TextField(binding(part), label)
+        .placeholder(none)
+        .invalid(errorFor("\(prefix).\(part)") != none)
+        .disabled(disabled)
+    }
+  }
+
+  var body: some View {
+    let locale = pageLocale.identifier
+    let names = Locale(identifier: locale)
+    let list = countries ?? (minimal ? allRegionCodes(locale) : [])
+    let askState = !minimal || STATE_TAXED.contains(value.country.uppercased())
+    VStack(alignment: .leading, spacing: .sm) {
+      if !list.isEmpty {
+        FieldBlock(label: t("countrySelect", locale), error: errorFor("\(prefix).country")) {
+          SelectField(
+            value: binding("country"),
+            choices: list.map { SelectChoice(value: $0, label: names.localizedString(forRegionCode: $0) ?? $0) },
+            placeholder: t("selectOption", locale),
+            disabled: disabled,
+            invalid: errorFor("\(prefix).country") != none,
+          )
+        }
+      } else {
+        FieldBlock(label: t("country", locale), error: errorFor("\(prefix).country")) {
+          TextField(Binding(get: value.country, set: { v in value = value.setting("country", v.uppercased().prefix(2)) }), t("country", locale))
+            .placeholder(none)
+            .autocapitalize(.characters)
+            .invalid(errorFor("\(prefix).country") != none)
+            .disabled(disabled)
+        }
+      }
+      if !minimal { text("line1", t("line1", locale)) }
+      if !minimal { text("line2", t("line2", locale), optional: true) }
+      HStack(alignment: .top, spacing: .sm) {
+        text("postal_code", t("postalCode", locale), optional: minimal).grow()
+        if !minimal { text("city", t("city", locale)).grow() }
+      }
+      .axis(.vertical)
+      .when(.sm) { v in v.axis(.horizontal) }
+      if askState { text("state", t("state", locale), optional: true) }
+    }
+    .frame(width: .full)
+  }
+}
+
+/// A field the merchant asked for: a list, or a text (digits only for a numeric one).
+struct CustomFieldInput: View {
+  let field: CheckoutCustomField
+  @Binding var value: String
+  let error: String?
+  let disabled: Bool
+  @Environment(\.locale) private var pageLocale
+
+  var body: some View {
+    let locale = pageLocale.identifier
+    FieldBlock(label: field.label.custom, optional: field.optional, error: error) {
+      if field.type == "dropdown" {
+        SelectField(
+          value: $value,
+          choices: (field.dropdown?.options ?? []).map { SelectChoice(value: $0.value, label: $0.label) },
+          placeholder: t("selectOption", locale),
+          disabled: disabled,
+          invalid: error != none,
+        )
+      } else {
+        TextField($value, field.label.custom)
+          .placeholder(none)
+          .inputMode(field.type == "numeric" ? .numeric : .text)
+          .invalid(error != none)
+          .disabled(disabled)
+      }
+    }
+  }
+}

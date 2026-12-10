@@ -1,0 +1,227 @@
+// Paying ONE payment (`CheckoutView`, `PayWithPeable`, `StatusPanel`, `PaymentMethodChoice` and `useLiveIntent` on
+// `main`): the FairCoin hand-off, the card rail, or the payment's status, always as the gateway last said it was.
+
+import CheckoutClient
+import CheckoutConfig
+import CheckoutShell
+import CheckoutText
+import PayHandoff
+import PaymentStatus
+import PeableMoney
+import PeableWire
+import SocketIO
+
+/// The gateway's realtime path for payers (`PAYER_SOCKET_PATH`): answered from any origin, without credentials.
+public let PAYER_SOCKET_PATH = "/payer-socket.io"
+
+/// The fewest milliseconds between two reads the payer's coming back can cause (`RETURN_REFETCH_MIN_GAP_MS`).
+public let RETURN_REFETCH_MIN_GAP_MS = 5000.0
+
+/// A FairCoin payment waits for the payer's broadcast in `requires_action` (ADR 0019).
+public func awaitsFaircoinPayment(_ intent: PaymentIntent) -> Bool {
+  intent.status == "requires_action" && intent.rail == "faircoin" && intent.faircoin != none
+}
+
+/// A card payment the payer can still pay: a declined one is back in `requires_payment_method`, payable with another card.
+public func isPayableCardIntent(_ intent: PaymentIntent) -> Bool {
+  intent.rail == "card" && (intent.status == "requires_payment_method" || intent.status == "requires_confirmation" || intent.status == "requires_action")
+}
+
+/// One payment, live (`CheckoutView` with `useLiveIntent`): the initial snapshot, then every realtime update over the
+/// payer socket (`subscribe` with the payment's secret, rejoined on every reconnection, since the server keeps no room),
+/// one read when the channel comes back (socket.io replays nothing), and while the channel is down, one read when the
+/// payer comes back to the page, at most once in five seconds and never on a clock. A payment nothing can follow keeps
+/// no channel. Every move the gateway reports (not the first snapshot) is told to `onIntentChange`.
+public struct CheckoutView: View {
+  public let initial: PaymentIntent
+  public var submitLabel: String? = none
+  public var onIntentChange: ((PaymentIntent) -> Void)? = none
+  @State private var intent: PaymentIntent = initial
+  @State private var realtimeUnavailable = false
+  @State private var reported: String = "\(initial.id):\(initial.status)"
+
+  func received(_ next: PaymentIntent) {
+    intent = next
+    let key = "\(next.id):\(next.status)"
+    if key != reported {
+      reported = key
+      onIntentChange?(next)
+    }
+  }
+
+  func reread() async {
+    if let fresh = try? await checkoutClient().paymentIntent(initial.id, secret: initial.client_secret) { received(fresh) }
+  }
+
+  public var body: some View {
+    let ended = isTerminalPaymentStatus(intent.status)
+    VStack(spacing: .lg) {
+      if awaitsFaircoinPayment(intent) {
+        PayWithPeable(intent: intent)
+      } else if isPayableCardIntent(intent) {
+        CardUnavailable()
+      } else {
+        StatusPanel(intent: intent)
+      }
+    }
+    .frame(width: .full)
+    .task(id: "\(initial.id)-\(ended)") {
+      if ended { return }
+      let id = initial.id
+      let secret = initial.client_secret
+      let socket = SocketIOClient(gatewayURL(), path: PAYER_SOCKET_PATH)
+      var joined = false
+      socket.onConnect = {
+        socket.emit("subscribe", jsonObject(["intent_id": String.encode(id), "client_secret": String.encode(secret)]), ack: { ack in
+          if jsonMemberOf(ack, "ok").bool == true {
+            // A return of the channel: what was emitted while it was gone is lost, so the payment is read once.
+            if joined { Task { await reread() } }
+            joined = true
+            realtimeUnavailable = false
+          } else {
+            realtimeUnavailable = true
+          }
+        })
+      }
+      socket.onDisconnect = { realtimeUnavailable = true }
+      socket.on("intent.updated") { data in
+        if let updated = try? PaymentIntent.decode(data, "intent"), updated.id == id { received(updated) }
+      }
+      socket.connect()
+      defer { socket.close() }
+      await Task.cancellation
+    }
+    .task(id: "\(initial.id)-\(realtimeUnavailable && !ended)") {
+      if !realtimeUnavailable || ended { return }
+      var last = 0.0
+      var reading = false
+      let stop = AppLifecycle.onForeground {
+        let at = Date.now.millisecondsSince1970
+        if reading || at - last < RETURN_REFETCH_MIN_GAP_MS { return }
+        last = at
+        reading = true
+        Task {
+          await reread()
+          reading = false
+        }
+      }
+      defer { stop() }
+      await Task.cancellation
+    }
+  }
+}
+
+/// The card rail.
+///
+/// TODO(bloom: a host for a third party's web content): the card fields, the wallets and their confirmation are the
+/// provider's own iframes (`mountCardElements` of `@peable.to/sdk/checkout`), which Bloom cannot host yet (no iframe on
+/// the web, no WebView on Android). Until it can, the page says this payment cannot be completed here, and the session
+/// page offers FairCoin instead where the order allows it.
+public struct CardUnavailable: View {
+  @Environment(\.locale) private var pageLocale
+
+  public var body: some View {
+    ErrorNotice(text: t("cardUnavailable", pageLocale.identifier))
+  }
+}
+
+/// Paying through the Peable wallet (`PayWithPeable`): the FAIR amount, the quote a fiat order was priced at (and until
+/// when), then the hand-off: the `peable://pay` link on a phone, its QR on a wider screen.
+public struct PayWithPeable: View {
+  public let intent: PaymentIntent
+  @Environment(\.locale) private var pageLocale
+
+  public var body: some View {
+    let locale = pageLocale.identifier
+    VStack(spacing: .md) {
+      Text("\(formatFair(intent.amount)) FAIR").font("3xl").weight(.bold).tracking(.tight)
+      if let quote = intent.faircoin?.quote {
+        VStack(spacing: "2xs") {
+          Text(t("faircoinQuote", locale, ["amount": formatAmount(quote.amount, currency: quote.currency, locale: locale), "rate": quote.rate, "currency": quote.currency]))
+            .font(.sm)
+            .textAlign(.center)
+          Text(t("faircoinQuoteValid", locale, ["time": Date(timeIntervalSince1970: Double(quote.expires_at)).formatted(date: .omitted, time: .shortened)]))
+            .font(.sm)
+            .foreground(.muted)
+            .textAlign(.center)
+        }
+      }
+      if let link = try? payDeepLinkFor(intent) {
+        PayHandoff(link: link, payLabel: t("payWithPeable", locale), scanHint: t("scanWithPeable", locale), qrLabel: t("qrLabel", locale))
+      }
+    }
+    .align(.center)
+    .frame(width: .full)
+  }
+}
+
+/// The payment's status (`StatusPanel`). It offers no "continue": leaving for the merchant's success address is the
+/// session's decision, made once the gateway reports the session complete.
+public struct StatusPanel: View {
+  public let intent: PaymentIntent
+  @Environment(\.locale) private var pageLocale
+
+  public var body: some View {
+    let visual = describeStatus(intent, pageLocale.identifier)
+    VStack(spacing: .xs) {
+      if visual.waiting {
+        Skeleton("circle").frame(width: "28", height: "28")
+      } else {
+        Text(visual.mark)
+          .font(.md)
+          .weight(.bold)
+          .foreground(.white)
+          .frame(width: "28", height: "28")
+          .background(visual.tone == "danger" ? .error : (visual.tone == "warning" ? .warning : .primary))
+          .corner(.full)
+      }
+      Text(visual.title).font(.md).weight(.semibold).padding(.top, "2xs")
+      Text(visual.subtitle).font(.sm).foreground(.muted).textAlign(.center)
+    }
+    .align(.center)
+    .padding(.vertical, .xl)
+    .padding(.horizontal, .lg)
+    .frame(width: .full)
+    .background(.surfaceFill)
+    .border(.border, .hairline)
+    .corner(.lg)
+  }
+}
+
+/// Why FairCoin cannot be chosen, in the payer's words, or none when it can (`useFaircoinUnavailableText`).
+public func faircoinUnavailableText(_ faircoin: FaircoinAvailability?, _ locale: String) -> String? {
+  guard let availability = faircoin, !availability.available else { return none }
+  switch availability.unavailable_reason ?? "" {
+  case "faircoin_wallet_missing": return t("faircoinUnavailableWallet", locale)
+  case "faircoin_network_closed": return t("faircoinUnavailableNetwork", locale)
+  case "temporarily_unavailable": return t("faircoinUnavailableTemporary", locale)
+  default: return t("faircoinUnavailablePrice", locale)
+  }
+}
+
+/// How the payer pays an order (`PaymentMethodChoice`): its card methods or FairCoin. FairCoin is ALWAYS shown (ADR 0021):
+/// when it cannot be paid with now, it is shown disabled with the reason, never hidden.
+public struct PaymentMethodChoice: View {
+  public let methods: [String]
+  @Binding public var value: String
+  public let faircoin: FaircoinAvailability?
+  public var disabled: Bool = false
+  @Environment(\.locale) private var pageLocale
+
+  public var body: some View {
+    let locale = pageLocale.identifier
+    let unavailable = faircoinUnavailableText(faircoin, locale)
+    if methods.count >= 2 || unavailable != none {
+      VStack(alignment: .leading, spacing: .xs) {
+        SectionHeading(text: t("paymentMethod", locale))
+        Segmented($value) {
+          if methods.contains("card") { Option("card", t("methodCard", locale)) }
+          if methods.contains("faircoin") { Option("faircoin", t("methodFaircoin", locale)).disabled(unavailable != none) }
+        }
+        .disabled(disabled)
+        if let reason = unavailable { HintLine(text: reason) }
+      }
+      .frame(width: .full)
+    }
+  }
+}

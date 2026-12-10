@@ -1,0 +1,26 @@
+{
+  "$schema": "https://unpkg.com/@oxy.so/bloom-language-compiler/schema/bloom.schema.json",
+  // Peable's hosted checkout (checkout.peable.to) on the web with no React: the anonymous payer pages of a checkout
+  // session (/c/<id>), a payment link (/l/<id>), one payment (/i/<id>), the embedded checkout (/embed/<id>), a hosted
+  // invoice (/invoice/<token>) and the customer portal (/portal/<token>), at the same addresses as the Vite app on `main`.
+  // No page signs in: a payer route stays anonymous. The folders are the app (Bloom ADR 0012): app/ the routes,
+  // components/ and lib/ its modules (lib/checkout-text is `import CheckoutText`), each test beside its module,
+  // locales/ the 15 languages the payer pages speak.
+  "name": "PeableCheckout",
+  "app": {
+    "id": "to.peable.checkout",
+    "version": "0.1.0",
+    "displayName": "Peable Checkout",
+    "description": "Pay securely with Peable.",
+    "url": "https://checkout.peable.to",
+    // Peable's own purple (the original's `--oxy-purple`) until a page knows its merchant's colour.
+    "colorPreset": "oxy",
+    "platforms": ["web"],
+  },
+  "dependencies": {
+    "Bloom": "24.5.0",
+    // Peable's payer side in Bloom (packages/pay/bloom): the wire types, money, the checkout client, the realtime and the
+    // FairCoin hand-off.
+    "PeablePay": { "path": "../pay/bloom" },
+  },
+}
