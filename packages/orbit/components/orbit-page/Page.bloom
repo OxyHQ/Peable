@@ -115,17 +115,20 @@ struct PageHeading: View {
   var body: some View {
     VStack(alignment: .leading, spacing: .sm) {
       if !trail.isEmpty {
-        // Bloom's `Breadcrumb` is not drawn on the DOM yet (B0960; docs/bloom-migration.md): the trail is its links and the current page.
-        HStack(alignment: .center, spacing: .xs) {
+        // The original's `Breadcrumb` (`sm`, collapsing): its links to the destinations above, the current page last.
+        Breadcrumb {
           for (index, crumb) in trail.enumerated() {
             if index == trail.count - 1 {
-              Text(crumb.label).font("body-2").foreground(.muted).lines(1).id("current")
+              BreadcrumbItem(crumb.label).active(true).id("current")
             } else if let href = crumb.href {
-              Button(String(localized: crumb.label)).style(.plain).size(.sm).link(href).onPress { push(href: href) }.id(href)
-              Icon(.arrowRightS).size(.sm).foreground(.muted).id("\(href)-chevron")
+              BreadcrumbItem(String(localized: crumb.label)).link(href).onPress { push(href: href) }.id(href)
+            } else {
+              BreadcrumbItem(String(localized: crumb.label)).id("crumb-\(index)")
             }
           }
         }
+        .size(.sm)
+        .collapses()
         .label(String(localized: "shell.breadcrumb"))
       }
       HStack(alignment: .center, spacing: .md) {
