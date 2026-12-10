@@ -1,0 +1,69 @@
+// The shell's pieces only the web draws today (`Shell.bloom` draws them): the command palette (Bloom's `Command`) and a shortcut's key cap
+// (Bloom's `Kbd`). `Platform.native.bloom` is Android's.
+
+import Destinations
+import ScopeKit
+import SearchKit
+import ShellKit
+
+/// The command palette (Mod+K, `CommandPalette`): Bloom's `Command` over every destination of the registry, switching Test / Live and to every
+/// other application of the organization, and the way into the search over the application's objects.
+struct CommandPalette: View {
+  private let overlays = ShellOverlays.shared
+  private let scope = ScopeStore.shared
+  private let shell = ShellState.shared
+
+  func go(_ href: String) {
+    // On a phone the sidebar is a drawer: choosing where to go puts it away.
+    shell.closeDrawer()
+    push(href: href)
+  }
+
+  var body: some View {
+    let live = isLive(scope.environment)
+    let others = scope.applications.filter { $0.id != scope.applicationId }
+    Command(
+      CommandGroup(String(localized: "shell.palette.group.navigate")) {
+        for entry in ORBIT_DESTINATIONS {
+          CommandItem(String(localized: entry.labelKey))
+            .id("go:\(entry.key)")
+            .icon(entry.icon)
+            .keywords((DESTINATION_KEYWORDS[entry.key] ?? []) + [entry.href])
+            .onPress { go(entry.href) }
+        }
+      },
+      CommandGroup(String(localized: "shell.palette.group.actions")) {
+        CommandItem(String(localized: "shell.palette.search"))
+          .id("search")
+          .icon(.search)
+          .shortcut(SEARCH_SHORTCUT)
+          .keywords(["find", "lookup", "id", "customer", "payment", "product"])
+          .onPress { overlays.openSearch() }
+        CommandItem(String(localized: live ? "shell.palette.switchToTest" : "shell.palette.switchToLive"))
+          .id("mode")
+          .icon(.flask)
+          .keywords(["test", "live", "sandbox", "production"])
+          .onPress { scope.setEnvironment(live ? .development : .production) }
+      },
+      CommandGroup(String(localized: "shell.palette.group.applications")) {
+        for app in others {
+          CommandItem(app.name)
+            .id("app:\(app.id)")
+            .icon(.store2)
+            .keywords(["application", "switch"])
+            .onPress { scope.setApplication(app.id) }
+        }
+      },
+    )
+    .placeholder(String(localized: "shell.palette.placeholder"))
+    .emptyLabel(String(localized: "shell.palette.empty"))
+    .presented(Binding(get: overlays.paletteOpen, set: { on in overlays.paletteOpen = on }))
+  }
+}
+
+/// A shortcut's key cap, as the platform writes it (`⌘K` on a Mac, `Ctrl+K` elsewhere).
+struct ShortcutKey: View {
+  let chord: String
+
+  var body: some View { Kbd(chord) }
+}

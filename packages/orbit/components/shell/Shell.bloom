@@ -1,29 +1,82 @@
 // Orbit's frame (`src/shell/OrbitShell.tsx`), as Nilo's and Gemies' are: BloomUI's `AppShell` with Orbit's sidebar docked from `lg` (folding
 // to its icons) and the drawer's form below it, around the page in front. The bar over each page is the page's own (`OrbitTopBar`).
+//
+// Over every page, drawn once here: the search over the application's objects (`SearchDialog`: the top bar's search and `/`), the command
+// palette (Mod+K: pages and actions, `CommandPalette`) and the shortcuts' help (the top bar's help button). The keys are Bloom's
+// (`.keyboardShortcut`): Mod+K and Mod+\ work while typing, `/` never does (a slash in a field is a slash).
 
 import AppShell
+import Destinations
+import ObjectSearch
+import ScopeKit
+import SearchKit
 import ShellKit
 import Sidebar
 
 public struct OrbitShell: View {
   public let main: View
   private let shell = ShellState.shared
+  private let overlays = ShellOverlays.shared
 
   public var body: some View {
     // Read in the body, so the column follows the fold and the drawer the moment they change.
     let open = shell.drawerOpen
     let collapsed = shell.sidebar.collapsed
-    AppShell(
-      style: .docked,
-      navWidth: sidebarWidth(.sm, collapsed: collapsed && !open, hasAction: false),
-      expandedNavWidth: sidebarWidth(.sm, collapsed: false, hasAction: false),
-      sidebar: OrbitSidebar(form: .docked),
-      mobileSidebar: OrbitSidebar(form: .drawer),
-      main: main,
-      drawerOpen: Binding(get: open, set: { on in if on { shell.openDrawer() } else { shell.closeDrawer() } }),
-    )
+    ZStack {
+      AppShell(
+        style: .docked,
+        navWidth: sidebarWidth(.sm, collapsed: collapsed && !open, hasAction: false),
+        expandedNavWidth: sidebarWidth(.sm, collapsed: false, hasAction: false),
+        sidebar: OrbitSidebar(form: .docked),
+        mobileSidebar: OrbitSidebar(form: .drawer),
+        main: main,
+        drawerOpen: Binding(get: open, set: { on in if on { shell.openDrawer() } else { shell.closeDrawer() } }),
+      )
+      // Over every page: each is drawn only while it is open.
+      SearchDialog()
+      ShellHelpDialog()
+      CommandPalette()
+    }
     // The fold the person chose is kept between launches.
     .onChange(of: shell.sidebar.collapsed) { _, folded in shell.remember(folded) }
+    .keyboardShortcut(PALETTE_SHORTCUT, .textFields) { overlays.openPalette() }
+    .keyboardShortcut(SEARCH_SHORTCUT) { overlays.openSearch() }
+    // The fold is the docked sidebar's: the drawer below `lg` is never folded (`shellLayout`).
+    .keyboardShortcut(SIDEBAR_SHORTCUT, .textFields) { shell.sidebar.toggle() }
+  }
+}
+
+/// The shortcuts' help (`HelpDialog`): each key and what it does, as the platform writes the key.
+struct ShellHelpDialog: View {
+  private let overlays = ShellOverlays.shared
+
+  var body: some View {
+    Dialog(
+      VStack(alignment: .leading, spacing: .lg) {
+        VStack(alignment: .leading, spacing: .md) {
+          for shortcut in SHELL_SHORTCUTS {
+            HStack(alignment: .center, spacing: .lg) {
+              Text(String(localized: shortcut.labelKey)).font("body-2").grow()
+              ShortcutKey(chord: shortcut.chord)
+            }
+            .justify(.between)
+            .frame(width: .full)
+            .id(shortcut.labelKey)
+          }
+        }
+        HStack(alignment: .center, spacing: .sm) {
+          Button(String(localized: "shell.help.close")).style(.subtle).tint(.neutral).onPress { overlays.helpOpen = false }
+        }
+        .justify(.end)
+        .frame(width: .full)
+      }
+      .padding(.horizontal, .xl)
+      .padding(.bottom, .xl)
+      .frame(width: .full),
+    )
+    .title(String(localized: "shell.help.title"))
+    .frame(maxWidth: "440")
+    .presented(Binding(get: overlays.helpOpen, set: { on in overlays.helpOpen = on }))
   }
 }
 

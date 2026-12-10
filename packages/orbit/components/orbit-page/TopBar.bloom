@@ -1,16 +1,20 @@
-// The bar over every page (`src/shell/TopBar.tsx`): the drawer's button below `lg`, and Test mode, a switch that says which mode the
-// dashboard is in. In test mode a strip across the window says so too (`TestModeStrip`).
-//
-// Not ported yet (docs/bloom-migration.md): the search over the application's objects (`SearchDialog`, `/`), the command palette (⌘K),
-// the shortcuts' help and the notifications bell (an empty list in the original).
+// The bar over every page (`src/shell/TopBar.tsx`), Stripe's: the drawer's button below `lg`, the search over the application's objects
+// (the shell's `SearchDialog`, also `/`), then Test mode (a switch that says which mode the dashboard is in), the shortcuts' help and the
+// notifications at the end edge. In test mode a strip across the window says so too (`TestModeStrip`), and under the bar Oxy's notice of a
+// Terms and Privacy change while it is owed (`TermsNoticeBanner`, OxyServices').
 
 import OrbitApi
+import OrbitSession
+import OxyAccountSheet
 import ScopeKit
+import SearchKit
 import ShellKit
 
 struct OrbitTopBar: View {
   private let scope = ScopeStore.shared
   private let shell = ShellState.shared
+  private let overlays = ShellOverlays.shared
+  @State private var bellOpen = false
 
   var body: some View {
     let test = !isLive(scope.environment)
@@ -38,6 +42,27 @@ struct OrbitTopBar: View {
           .label(String(localized: "shell.sidebar.open"))
           .onPress { shell.openDrawer() }
           .when(.lg) { v in v.hidden() }
+        // The search: the long placeholder and its key from `sm`, the short one on a phone.
+        HStack(alignment: .center, spacing: .none) {
+          Button {
+            HStack(alignment: .center, spacing: .sm) {
+              Icon(.search).size(.sm)
+              Text(String(localized: "shell.search.placeholder")).lines(1).grow().textAlign(.start).when(.sm) { v in v.hidden() }
+              Text(String(localized: "search.placeholder")).lines(1).grow().textAlign(.start).hidden().when(.sm) { v in v.hidden(false) }
+              ShortcutHint(chord: SEARCH_SHORTCUT).hidden().when(.sm) { v in v.hidden(false) }
+            }
+            .frame(width: .full)
+          }
+          .style(.subtle)
+          .tint(.neutral)
+          .size(.sm)
+          .label(String(localized: "shell.search.label"))
+          .onPress { overlays.openSearch() }
+          .frame(width: .full)
+        }
+        .grow()
+        .shrink(.normal)
+        .frame(minWidth: "none", maxWidth: "512")
         Spacer()
         HStack(alignment: .center, spacing: .sm) {
           Text(String(localized: "shell.testMode"))
@@ -50,11 +75,43 @@ struct OrbitTopBar: View {
             .tint(.warning)
             .label(String(localized: "shell.testMode"))
         }
+        Button(Icon(.question))
+          .style(.plain)
+          .tint(.neutral)
+          .size(.sm)
+          .label(String(localized: "shell.help"))
+          .onPress { overlays.openHelp() }
+        // The original's `NotificationBell` over an empty list: Orbit sends no notifications yet.
+        // TODO(bloom: NotificationBell): BloomUI has no bell with its list; a plain button opens the empty list.
+        Button(Icon(.notification3))
+          .style(.plain)
+          .tint(.neutral)
+          .size(.sm)
+          .label(String(localized: "shell.notifications"))
+          .onPress { bellOpen = true }
+          .popover(
+            $bellOpen,
+            Popover {
+              VStack(alignment: .leading, spacing: .xs) {
+                Text(String(localized: "shell.notifications")).font("body-2").weight(.semibold).role(.header)
+                Text(String(localized: "shell.notifications.empty")).font("body-2").foreground(.muted)
+              }
+              .padding(.lg)
+              .frame(width: "288")
+            },
+          )
       }
       .padding(.horizontal, .md)
       .padding(.vertical, .sm)
       .when(.md) { v in v.padding(.horizontal, "2xl") }
       .border(.border, .hairline, .bottom)
+      .frame(width: .full)
+      // Oxy's notice (one per account, for every Oxy app): drawn only while it is owed and Oxy answered.
+      VStack(alignment: .leading, spacing: .none) {
+        TermsNoticeBanner(account: OrbitSession.shared.account)
+      }
+      .padding(.horizontal, .md)
+      .when(.md) { v in v.padding(.horizontal, "2xl") }
       .frame(width: .full)
     }
     .sticky()
@@ -62,3 +119,4 @@ struct OrbitTopBar: View {
     .frame(width: .full)
   }
 }
+

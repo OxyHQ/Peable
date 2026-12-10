@@ -1,0 +1,100 @@
+// Orbit's global search (`dashboardApi.search.global` of `src/api/dashboard.ts`): `GET …/search?q=`. An id is looked up, a query in the
+// search language runs on every resource that has its fields, anything else is free text. The answer holds only the resources with at
+// least one hit, at most five each, newest first; each hit is the resource's own object, of which the search rows read a few fields.
+
+/// One resource's hits (`DashboardSearchGroup`): `data` holds that resource's objects, read by the row of its kind.
+public struct DashboardSearchGroup: Codable, Equatable {
+  public let resource: String
+  public var object: String = ""
+  public var data: [JSONValue] = []
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// The answer (`DashboardSearchResult`): how the gateway read `q` (`id`, `query` or `text`) and the groups with hits.
+public struct DashboardSearchResult: Codable, Equatable {
+  public var q: String = ""
+  public var mode: String = "text"
+  public var groups: [DashboardSearchGroup] = []
+}
+
+/// A charge hit (`ch_…`): its amount, the payer's email and the card it was paid with, and the payment it belongs to.
+public struct SearchCharge: Codable, Equatable {
+  public let id: String
+  public let amount: String
+  public let currency: String
+  @CodingKey("payment_intent") public let paymentIntent: JSONValue?
+  @CodingKey("billing_details") public let billingDetails: SearchBillingDetails?
+  @CodingKey("payment_method_details") public let paymentMethodDetails: SearchPaymentMethodDetails?
+}
+
+public struct SearchBillingDetails: Codable, Equatable {
+  public let email: String?
+}
+
+public struct SearchPaymentMethodDetails: Codable, Equatable {
+  public let card: SearchCard?
+}
+
+public struct SearchCard: Codable, Equatable {
+  public let brand: String?
+  public let last4: String?
+}
+
+/// A refund hit (`re_…`).
+public struct SearchRefund: Codable, Equatable {
+  public let id: String
+  public let amount: String
+  public let currency: String
+  public var status: String = ""
+  @CodingKey("payment_intent") public let paymentIntent: JSONValue?
+}
+
+/// A customer hit (`cus_…`).
+public struct SearchCustomer: Codable, Equatable {
+  public let id: String
+  public let name: String?
+  public let email: String?
+  public let phone: String?
+}
+
+/// A product hit (`prod_…`).
+public struct SearchProduct: Codable, Equatable {
+  public let id: String
+  public let name: String
+  public var active: Bool = true
+}
+
+/// A price hit (`price_…`): a price without a unit amount (a metered or tiered one) has none.
+public struct SearchPrice: Codable, Equatable {
+  public let id: String
+  public let product: JSONValue?
+  @CodingKey("unit_amount") public let unitAmount: String?
+  public let currency: String
+  public let nickname: String?
+  @CodingKey("lookup_key") public let lookupKey: String?
+}
+
+/// A subscription hit (`sub_…`).
+public struct SearchSubscription: Codable, Equatable {
+  public let id: String
+  public let status: String
+  public let customer: JSONValue?
+  public let description: String?
+}
+
+/// An invoice hit (`in_…`): a draft has no number yet.
+public struct SearchInvoice: Codable, Equatable {
+  public let id: String
+  public let number: String?
+  public let status: String
+  public let total: String
+  public let currency: String
+  @CodingKey("customer_email") public let customerEmail: String?
+}
+
+extension DashboardApi {
+  /// Orbit's one search box over every searchable resource of the application in this mode (Stripe's Search API beneath).
+  public func search(_ scope: DashboardScope, _ q: String) async throws -> DashboardSearchResult {
+    try await transport.get(dashboardPath(scope, "/search"), query: scoped(scope, ["q": q]), as: DashboardSearchResult.self)
+  }
+}

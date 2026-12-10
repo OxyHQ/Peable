@@ -1,8 +1,7 @@
 // One payment (`app/(orbit)/payments/[id].tsx`): its amount, status and id with its key facts, its timeline, the events about it and its
 // metadata, beside every attribute it has.
 //
-// Not ported yet: the card rail's risk section (`PaymentRisk`, Radar), and the events' links to their event and request log pages (those
-// pages are not ported).
+// Not ported yet: the events' links to their event and request log pages (those pages are not ported).
 
 import OrbitApi
 import OrbitFormat
@@ -113,6 +112,130 @@ struct PaymentEvents: View {
   var body: some View {
     PageSection(title: String(localized: "payment.events"), description: String(localized: "payment.eventsNote"), content: list())
       .task(id: payment.id) { await load() }
+  }
+}
+
+/// How a rule's decision reads at a glance (`decisionTone`).
+func decisionTone(_ decision: String) -> Tone {
+  switch decision {
+  case "block":
+    return .danger
+  case "review":
+    return .warning
+  default:
+    return .success
+  }
+}
+
+/// A fact as the gateway recorded it: its value, or that it was unknown.
+func factText(_ fact: RiskFact) -> String {
+  if let value = fact.value { return String(localized: "radar.fact.value", args: ["name": fact.name, "value": value]) }
+  return String(localized: "radar.fact.unknown", args: ["name": fact.name])
+}
+
+/// One evaluation in which a rule matched (`EvaluationRow`): the decision, the phase and when, the rule as it was written then, a link to
+/// the rule's page (it may have been deleted since; its page says so) and every fact it read.
+struct RiskEvaluationRow: View {
+  let evaluation: PaymentRiskEvaluation
+  @Environment(\.locale) private var locale
+
+  var body: some View {
+    let ruleHref = "/radar/\(evaluation.rule.id)"
+    let facts = evaluationFacts(evaluation)
+    VStack(alignment: .leading, spacing: .xs) {
+      HStack(alignment: .center, spacing: .sm) {
+        Badge(labelFor("radar.decision", evaluation.decision)).style(.subtle).tint(decisionTone(evaluation.decision)).size(.labelSmall)
+        Text(labelFor("radar.phase", evaluation.phase)).font("caption-1").weight(.medium).foreground(.muted)
+        Text(formatInstant(evaluation.created, locale: locale.identifier)).font("caption-1").foreground(.muted)
+      }
+      .wrap()
+      // A predicate as written: monospace, selectable, never reflowed into prose (`Predicate`).
+      Text(evaluation.rule.predicate).font("body-2").font("mono").selectable()
+      Button(String(localized: "radar.ruleVersion", args: ["id": evaluation.rule.id, "version": "\(evaluation.rule.version)"]))
+        .style(.plain)
+        .size(.sm)
+        .link(ruleHref)
+        .label("\(String(localized: "radar.rule.title")) \(evaluation.rule.id)")
+        .onPress { push(href: ruleHref) }
+      // One fact's value as the gateway recorded it; unknown is said so, never empty or zero (`FactValues`).
+      if !facts.isEmpty {
+        VStack(alignment: .leading, spacing: "2xs") {
+          for fact in facts {
+            Text(factText(fact))
+            .font("caption-1")
+            .font("mono")
+            .foreground(.muted)
+            .selectable()
+            .id(fact.name)
+          }
+        }
+      }
+    }
+    .padding(.vertical, .md)
+    .border(.border, .hairline, .bottom)
+    .frame(width: .full)
+  }
+}
+
+/// A card payment's risk (`PaymentRisk` of `src/radar/RadarParts.tsx`): the review a rule opened, and every evaluation in which a rule
+/// matched, with the rule as it was, the decision, the phase and the facts it read. What makes a decline explainable.
+struct PaymentRisk: View {
+  let scope: DashboardScope
+  let payment: PaymentIntent
+  @State private var evaluations: [PaymentRiskEvaluation] = []
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      evaluations = try await OrbitSession.shared.dashboard().paymentRiskEvaluations(scope, payment.id).data
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func list() -> View {
+    if loading {
+      PageSkeleton(kind: .table, rows: 2, label: String(localized: "radar.payment.title"))
+    } else if let state = failure {
+      StateView(state: state, onRetry: { Task { await load() } })
+    } else if evaluations.isEmpty {
+      Text(String(localized: "radar.payment.none")).font("body-2").foreground(.muted)
+    } else {
+      VStack(alignment: .leading, spacing: .none) {
+        for evaluation in evaluations {
+          RiskEvaluationRow(evaluation: evaluation).id(evaluation.id)
+        }
+      }
+    }
+  }
+
+  var body: some View {
+    let review = referenceId(payment.review)
+    PageSection(
+      title: String(localized: "radar.payment.title"),
+      description: String(localized: "radar.payment.body"),
+      content: VStack(alignment: .leading, spacing: .sm) {
+        if let reviewId = review {
+          HStack(alignment: .center, spacing: .sm) {
+            Text(String(localized: "radar.payment.review")).font("body-2").weight(.medium)
+            Button(reviewId)
+              .style(.plain)
+              .size(.sm)
+              .link("/reviews/\(reviewId)")
+              .label("\(String(localized: "review.title")) \(reviewId)")
+              .onPress { push(href: "/reviews/\(reviewId)") }
+          }
+          .wrap()
+          .padding(.bottom, .sm)
+        }
+        list()
+      },
+    )
+    .task(id: payment.id) { await load() }
   }
 }
 
@@ -268,6 +391,10 @@ public struct PaymentDetail: View {
         DetailLayout(
           main: VStack(alignment: .leading, spacing: "2xl") {
             PageSection(title: String(localized: "payment.timeline"), description: String(localized: "payment.timelineNote"), content: PaymentTimelineView(steps: paymentTimeline(found)))
+            // Risk rules judge the card rail only (ADR 0022 D6): a FairCoin payment has none.
+            if found.rail == "card" {
+              PaymentRisk(scope: scope, payment: found)
+            }
             PaymentEvents(scope: scope, payment: found)
             PageSection(title: String(localized: "payment.metadata"), content: PaymentMetadata(payment: found))
           },

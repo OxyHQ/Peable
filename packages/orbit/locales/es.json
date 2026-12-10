@@ -1924,6 +1924,7 @@
   "shell.nav.billingSettings": "Ajustes y funciones",
   "shell.nav.catalog": "Catálogo de productos",
   "shell.notifications": "Notificaciones",
+  "shell.notifications.empty": "No hay notificaciones",
   "shell.palette.empty": "No hay coincidencias.",
   "shell.palette.group.actions": "Acciones",
   "shell.palette.group.applications": "Cambiar de aplicación",
