@@ -1,4 +1,4 @@
-// The search's key at the end of the top bar's search (`TopBar.tsx`'s trailing `Kbd`): the web's. `ShortcutHint.native.bloom` is Android's.
+// The search's key at the end of the top bar's search (`TopBar.tsx`'s trailing `Kbd`): Bloom's key cap, on the web and on Android.
 
 /// A shortcut's key cap, small, as the platform writes it.
 struct ShortcutHint: View {

@@ -1,5 +1,5 @@
-// The shell's pieces only the web draws today (`Shell.bloom` draws them): the command palette (Bloom's `Command`) and a shortcut's key cap
-// (Bloom's `Kbd`). `Platform.native.bloom` is Android's.
+// The shell's command palette (Bloom's `Command`) and a shortcut's key cap (Bloom's `Kbd`), which `Shell.bloom` draws on the web and on
+// Android alike.
 
 import Destinations
 import ScopeKit
