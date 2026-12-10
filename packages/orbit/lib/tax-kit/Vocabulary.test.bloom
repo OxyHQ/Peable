@@ -1,0 +1,82 @@
+import TaxKit
+
+// The catalog's coverage of every value (the original's `TAX_COMPLIANCE_EN` check) is not readable from a test: `bloom test` runs
+// without the app's locales, so `String(localized:)` answers the key itself.
+
+test("never shows an obligation outcome as a success") {
+  for outcome in TAX_OBLIGATION_OUTCOMES {
+    #expect(outcomeTone(outcome) != TaxTone.success)
+  }
+  #expect(outcomeTone("likely_required") == TaxTone.danger)
+  #expect(reviewTone(status: "resolved", severity: "action_required") == TaxTone.neutral)
+  #expect(reviewTone(status: "open", severity: "action_required") == TaxTone.danger)
+}
+
+test("parses only real calendar days") {
+  #expect(parseDay("2026-07-01") == 1782864000)
+  #expect(parseDay(" 2024-02-29 ") == 1709164800)
+  #expect(parseDay("2026-02-30") == none)
+  #expect(parseDay("2023-02-29") == none)
+  #expect(parseDay("07/01/2026") == none)
+  #expect(parseDay("2026-7-01") == none)
+  #expect(formatDay(1782864000) == "2026-07-01")
+  #expect(formatDay(0) == "1970-01-01")
+  #expect(formatDay(none) == "—")
+  #expect(firstOfMonth(1782950400) == "2026-07-01")
+}
+
+test("reads codes as typed") {
+  #expect(countryCode(" ie ") == "IE")
+  #expect(countryCode("IRL") == none)
+  #expect(countryCode("1E") == none)
+  #expect(stateCode("tx") == "TX")
+  #expect(stateCode("abcd") == none)
+  #expect(placeLabel("US", "TX") == "US-TX")
+  #expect(placeLabel("IE", none) == "IE")
+  #expect(placeLabel(none, none) == String(localized: "compliance.overview.allJurisdictions"))
+}
+
+let FORM = CollectionSettingsForm(
+  legalName: "Example Company",
+  country: "US",
+  state: "DE",
+  postalCode: "19802",
+  city: "Wilmington",
+  line1: "123 Example St",
+  line2: "Suite 42",
+  defaultTaxCode: "txcd_10000000",
+  taxBehavior: "inclusive",
+)
+
+test("preserves the full loaded address when only the legal name changes") {
+  var form = FORM
+  form.legalName = "Updated Company"
+  let body = buildCollectionSettingsBody(form)
+  #expect(body["legal_name"]?.string == "Updated Company")
+  let office = body["head_office"]
+  #expect(office?["country"]?.string == "US")
+  #expect(office?["state"]?.string == "DE")
+  #expect(office?["postal_code"]?.string == "19802")
+  #expect(office?["city"]?.string == "Wilmington")
+  #expect(office?["line1"]?.string == "123 Example St")
+  #expect(office?["line2"]?.string == "Suite 42")
+  #expect(body["default_tax_behavior"]?.string == "inclusive")
+  #expect(body["approved_by"] == none)
+  #expect(body["status"] == none)
+}
+
+test("allows explicit exclusive pricing and clearing optional address fields") {
+  var form = FORM
+  form.taxBehavior = "exclusive"
+  form.line2 = "  "
+  let body = buildCollectionSettingsBody(form)
+  #expect(body["default_tax_behavior"]?.string == "exclusive")
+  #expect(JSON.encode(JSONValue.self, body).contains("\"line2\":null"))
+  #expect(body["head_office"]?["line1"]?.string == "123 Example St")
+}
+
+test("sends no head office without a country") {
+  var form = FORM
+  form.country = " "
+  #expect(JSON.encode(JSONValue.self, buildCollectionSettingsBody(form)).contains("\"head_office\":null"))
+}

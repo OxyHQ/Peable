@@ -1,0 +1,384 @@
+// Peable Tax collection for an application's owner (`src/tax/CollectionSettings.tsx`): the seller's head office, where it is registered,
+// product tax codes, the approval that turns collection on, and the filing report. Registering with a government stays the seller's job;
+// this records it.
+//
+// This is the ONLY place collection is turned on (ADR 0011): the compliance pages beside it (ADR 0020) record and assess, and never reach
+// these routes. Every change here is a Peable Tax decision (`money`); the filing report is a read.
+
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+import TaxKit
+
+let SECONDS_PER_DAY = 86400
+
+struct CollectionSettings: View {
+  let scope: DashboardScope
+  @State private var settings: TaxSettings? = none
+  @State private var registrations: [TaxRegistration] = []
+  @State private var codes: [TaxCode] = []
+  @State private var legalName = ""
+  @State private var country = ""
+  @State private var state = ""
+  @State private var postalCode = ""
+  @State private var defaultTaxCode = ""
+  @State private var line1 = ""
+  @State private var line2 = ""
+  @State private var city = ""
+  @State private var taxBehavior = "exclusive"
+  @State private var regCountry = ""
+  @State private var regState = ""
+  @State private var regScheme = "standard"
+  @State private var regNumber = ""
+  @State private var productRef = ""
+  @State private var productCode = ""
+  @State private var reportFrom = firstOfMonth(nowSeconds())
+  @State private var reportTo = formatDay(nowSeconds())
+  @State private var report: TaxReport? = none
+  @State private var loading = true
+  @State private var busy = false
+  @State private var problem = ""
+  @State private var generation = 0
+  @Environment(\.locale) private var locale
+
+  func api() -> DashboardApi { OrbitSession.shared.dashboard() }
+
+  func load() async {
+    loading = true
+    problem = ""
+    do {
+      async let loadedSettings = api().taxSettings(scope)
+      async let loadedRegistrations = api().taxRegistrations(scope)
+      async let loadedCodes = api().taxCodes(scope)
+      let loaded = try await loadedSettings
+      let regs = try await loadedRegistrations
+      let list = try await loadedCodes
+      registrations = regs.data
+      codes = list.data
+      settings = loaded
+      legalName = loaded.legalName ?? ""
+      country = loaded.headOffice?.country ?? ""
+      state = loaded.headOffice?.state ?? ""
+      postalCode = loaded.headOffice?.postalCode ?? ""
+      defaultTaxCode = loaded.defaultTaxCode
+      line1 = loaded.headOffice?.line1 ?? ""
+      line2 = loaded.headOffice?.line2 ?? ""
+      city = loaded.headOffice?.city ?? ""
+      taxBehavior = loaded.defaultTaxBehavior
+    } catch {
+      problem = describeError(error, fallback: String(localized: "tax.error"))
+    }
+    loading = false
+  }
+
+  /// One change, its refusal said at the top of the page.
+  func run(_ action: () async throws -> Void) {
+    busy = true
+    problem = ""
+    Task {
+      do {
+        try await action()
+      } catch {
+        problem = describeError(error, fallback: String(localized: "tax.error"))
+      }
+      busy = false
+    }
+  }
+
+  func save() {
+    let form = CollectionSettingsForm(
+      legalName: legalName,
+      country: country,
+      state: state,
+      postalCode: postalCode,
+      city: city,
+      line1: line1,
+      line2: line2,
+      defaultTaxCode: defaultTaxCode,
+      taxBehavior: taxBehavior,
+    )
+    run({ settings = try await api().updateTaxSettings(scope, buildCollectionSettingsBody(form)) })
+  }
+
+  func addRegistration() {
+    let country = regCountry.trimmed().uppercased()
+    let state = regState.trimmed().uppercased()
+    let number = regNumber.trimmed()
+    let params = jsonObject([
+      "country": String.encode(country),
+      "state": state.isEmpty ? JSONValue.null : String.encode(state),
+      "scheme": String.encode(regScheme),
+      "registration_number": number.isEmpty ? JSONValue.null : String.encode(number),
+    ])
+    run({
+      let _ = try await api().addTaxRegistration(scope, params)
+      regCountry = ""
+      regState = ""
+      regNumber = ""
+      generation += 1
+    })
+  }
+
+  func runReport() {
+    // The last day is included: the range ends at the next UTC midnight.
+    guard let from = parseDay(reportFrom), let to = parseDay(reportTo) else {
+      problem = String(localized: "tax.error")
+      return
+    }
+    run({ report = try await api().taxReport(scope, from: from, to: to + SECONDS_PER_DAY) })
+  }
+
+  func registrationLine(_ row: TaxRegistration) -> String {
+    "\(row.country)\(row.state.map { "-\($0)" } ?? "") · \(String(localized: "tax.scheme.\(row.scheme)"))"
+  }
+
+  func reportLine(_ row: TaxReportRow) -> String {
+    let place = "\(row.country)\(row.state.map { "-\($0)" } ?? "")"
+    let rate = row.ratePercentage.map { " · \($0)%" } ?? ""
+    return "\(place) · \(row.collection)\(rate) · \(row.transactions)"
+  }
+
+  var body: some View {
+    let locked = busy || !dashboardCan("money")
+    let codeOptions = codes.map { code in ChoiceOption(value: code.id, label: code.name) }
+    let pending = registrations.filter { $0.status == "pending_approval" }.count
+    VStack(alignment: .leading, spacing: "2xl") {
+      if loading && settings == none {
+        PageSkeleton(kind: .table, label: String(localized: "tax.heading"))
+      } else {
+        if !problem.isEmpty {
+          Admonition(Text(problem)).style(.error).frame(width: .full).role(.alert)
+        }
+        if let current = settings {
+          PageSection(content: VStack(alignment: .leading, spacing: .sm) {
+            HStack(alignment: .center, spacing: .sm) {
+              Badge(current.status == "active" ? String(localized: "tax.badgeActive") : String(localized: "tax.badgeDraft"))
+                .style(.subtle)
+                .tint(current.status == "active" ? .success : .warning)
+                .size(.labelSmall)
+              Headline(text: current.status == "active" ? String(localized: "tax.statusActive") : String(localized: "tax.statusDraft"))
+            }
+            .wrap()
+            Text(current.provider.map { String(localized: "tax.provider", args: ["provider": $0]) } ?? String(localized: "tax.noProvider"))
+              .font("body-2")
+              .foreground(.muted)
+            if let approved = current.approvedAt {
+              Text(String(localized: "tax.approvedAt", args: ["at": formatInstant(approved, locale: locale.identifier)])).font("body-2").foreground(.muted)
+            }
+          })
+
+          PageSection(title: String(localized: "tax.seller"), content: VStack(alignment: .leading, spacing: .md) {
+            FormField(label: String(localized: "tax.legalName"), value: legalName, onChange: { value in legalName = value }, disabled: locked, words: true)
+            HStack(alignment: .top, spacing: .lg) {
+              VStack(alignment: .leading, spacing: .none) {
+                FormField(label: String(localized: "tax.headOfficeCountry"), value: country, onChange: { value in country = value }, placeholder: "US", disabled: locked, characters: true)
+              }
+              .grow()
+              .frame(minWidth: "192")
+              VStack(alignment: .leading, spacing: .none) {
+                FormField(label: String(localized: "tax.headOfficeState"), value: state, onChange: { value in state = value }, placeholder: "DE", disabled: locked, characters: true)
+              }
+              .grow()
+              .frame(minWidth: "192")
+              VStack(alignment: .leading, spacing: .none) {
+                FormField(label: String(localized: "tax.postalCode"), value: postalCode, onChange: { value in postalCode = value }, disabled: locked, characters: true)
+              }
+              .grow()
+              .frame(minWidth: "192")
+            }
+            .wrap()
+            .frame(width: .full)
+            FormField(label: String(localized: "tax.line1"), value: line1, onChange: { value in line1 = value }, disabled: locked)
+            FormField(label: String(localized: "tax.line2"), value: line2, onChange: { value in line2 = value }, disabled: locked)
+            FormField(label: String(localized: "tax.city"), value: city, onChange: { value in city = value }, disabled: locked)
+            Choice(
+              label: String(localized: "tax.behavior"),
+              value: taxBehavior,
+              options: [
+                ChoiceOption(value: "inclusive", label: String(localized: "tax.behaviorInclusive")),
+                ChoiceOption(value: "exclusive", label: String(localized: "tax.behaviorExclusive")),
+              ],
+              onChange: { value in if value == "inclusive" || value == "exclusive" { taxBehavior = value } },
+              disabled: locked,
+            )
+            Choice(
+              label: String(localized: "tax.defaultCode"),
+              value: defaultTaxCode.isEmpty ? none : defaultTaxCode,
+              options: codeOptions,
+              onChange: { value in defaultTaxCode = value },
+              disabled: locked,
+            )
+            ActionRow(content: Button(String(localized: "tax.save")).style(.solid).tint(.accent).loading(busy).disabled(locked).onPress { save() })
+          })
+
+          PageSection(
+            title: String(localized: "tax.registrations"),
+            description: String(localized: "tax.registrationsHelp"),
+            content: VStack(alignment: .leading, spacing: .md) {
+              VStack(alignment: .leading, spacing: .none) {
+                for row in registrations {
+                  TaxRow(content: HStack(alignment: .center, spacing: .sm) {
+                    RowLines(content: VStack(alignment: .leading, spacing: "2xs") {
+                      Headline(text: registrationLine(row), selectable: true)
+                      Muted(text: "\(String(localized: "tax.registration.\(row.status)"))\(row.registrationNumber.map { " · \($0)" } ?? "")")
+                    })
+                    if row.status == "pending_approval" {
+                      Button(String(localized: "tax.remove"))
+                        .style(.outline)
+                        .size(.sm)
+                        .disabled(locked)
+                        .onPress {
+                          run({
+                            try await api().deleteTaxRegistration(scope, row.id)
+                            generation += 1
+                          })
+                        }
+                    }
+                    if row.status == "active" || row.status == "scheduled" {
+                      Button(String(localized: "tax.end"))
+                        .style(.outline)
+                        .tint(.danger)
+                        .size(.sm)
+                        .disabled(locked)
+                        .onPress {
+                          run({
+                            let _ = try await api().endTaxRegistration(scope, row.id, expiresAt: nowSeconds())
+                            generation += 1
+                          })
+                        }
+                    }
+                  })
+                  .id(row.id)
+                }
+              }
+              HStack(alignment: .top, spacing: .lg) {
+                VStack(alignment: .leading, spacing: .none) {
+                  FormField(label: String(localized: "tax.country"), value: regCountry, onChange: { value in regCountry = value }, placeholder: "IE", disabled: locked, characters: true)
+                }
+                .grow()
+                .frame(minWidth: "160")
+                VStack(alignment: .leading, spacing: .none) {
+                  FormField(label: String(localized: "tax.state"), value: regState, onChange: { value in regState = value }, placeholder: "NY", disabled: locked, characters: true)
+                }
+                .grow()
+                .frame(minWidth: "160")
+                VStack(alignment: .leading, spacing: .none) {
+                  Choice(
+                    label: String(localized: "tax.scheme"),
+                    value: regScheme,
+                    options: choiceOptions(TAX_REGISTRATION_SCHEMES, "tax.scheme"),
+                    onChange: { value in regScheme = value },
+                    disabled: locked,
+                  )
+                }
+                .grow()
+                .frame(minWidth: "224")
+              }
+              .wrap()
+              .frame(width: .full)
+              FormField(label: String(localized: "tax.registrationNumber"), value: regNumber, onChange: { value in regNumber = value }, disabled: locked)
+              ActionRow(content: Button(String(localized: "tax.addRegistration"))
+                .style(.outline)
+                .disabled(locked || regCountry.trimmed().isEmpty)
+                .onPress { addRegistration() })
+            },
+          )
+
+          PageSection(title: String(localized: "tax.products"), description: String(localized: "tax.productsHelp"), content: VStack(alignment: .leading, spacing: .md) {
+            HStack(alignment: .top, spacing: .lg) {
+              VStack(alignment: .leading, spacing: .none) {
+                FormField(label: String(localized: "tax.productRef"), value: productRef, onChange: { value in productRef = value }, disabled: locked)
+              }
+              .grow()
+              .frame(minWidth: "224")
+              VStack(alignment: .leading, spacing: .none) {
+                Choice(
+                  label: String(localized: "tax.productCode"),
+                  value: productCode.isEmpty ? none : productCode,
+                  options: codeOptions,
+                  onChange: { value in productCode = value },
+                  disabled: locked,
+                )
+              }
+              .grow()
+              .frame(minWidth: "224")
+            }
+            .wrap()
+            .frame(width: .full)
+            ActionRow(content: Button(String(localized: "tax.setProductCode"))
+              .style(.outline)
+              .disabled(locked || productRef.trimmed().isEmpty || productCode.isEmpty)
+              .onPress {
+                let ref = productRef.trimmed()
+                let code = productCode
+                run({
+                  try await api().setTaxProductCode(scope, ref, code)
+                  productRef = ""
+                })
+              })
+          })
+
+          PageSection(
+            title: String(localized: "tax.approve"),
+            description: String(localized: "tax.approveHelp", args: ["count": "\(pending)"]),
+            content: ActionRow(content: Button(String(localized: "tax.approveButton"))
+              .style(.solid)
+              .tint(.accent)
+              .disabled(locked || (current.status == "active" && pending == 0))
+              .onPress {
+                run({
+                  let result = try await api().approveTax(scope)
+                  settings = result.settings
+                  registrations = result.registrations
+                })
+              }),
+          )
+
+          PageSection(title: String(localized: "tax.report"), content: VStack(alignment: .leading, spacing: .md) {
+            HStack(alignment: .bottom, spacing: .lg) {
+              VStack(alignment: .leading, spacing: .none) {
+                FormField(label: String(localized: "tax.from"), value: reportFrom, onChange: { value in reportFrom = value }, placeholder: "2026-10-01", disabled: busy)
+              }
+              .grow()
+              .frame(minWidth: "160")
+              VStack(alignment: .leading, spacing: .none) {
+                FormField(label: String(localized: "tax.to"), value: reportTo, onChange: { value in reportTo = value }, placeholder: "2026-10-31", disabled: busy)
+              }
+              .grow()
+              .frame(minWidth: "160")
+              Button(String(localized: "tax.runReport")).style(.outline).disabled(busy).onPress { runReport() }
+            }
+            .wrap()
+            .frame(width: .full)
+            if let ran = report {
+              if ran.rows.isEmpty {
+                Text(String(localized: "tax.reportEmpty")).font("body-2").foreground(.muted)
+              }
+              VStack(alignment: .leading, spacing: .none) {
+                for row in ran.rows {
+                  VStack(alignment: .leading, spacing: "2xs") {
+                    Headline(text: reportLine(row), selectable: true)
+                    Text(String(localized: "tax.reportAmounts", args: [
+                      "taxable": formatSignedAmount(row.taxableAmount, row.currency),
+                      "tax": formatSignedAmount(row.taxAmount, row.currency),
+                    ]))
+                    .font("caption-1")
+                    .foreground(.muted)
+                    .selectable()
+                  }
+                  .padding(.vertical, .md)
+                  .border(.border, .hairline, .bottom)
+                  .frame(width: .full)
+                  .id("\(row.country)-\(row.state ?? "")-\(row.registrationId ?? "")-\(row.ratePercentage ?? "")-\(row.currency)-\(row.collection)")
+                }
+              }
+            }
+          })
+        }
+      }
+    }
+    .frame(width: .full)
+    .task(id: "\(generation)") { await load() }
+  }
+}

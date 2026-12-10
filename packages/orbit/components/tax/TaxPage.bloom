@@ -1,0 +1,76 @@
+// The Tax workspace (`src/tax/TaxPage.tsx`, ADR 0020): one page per section, each its own route under `/tax`, in Orbit's page template.
+// Every page repeats the boundary in one line: Peable records and assesses; only the owner turns collection on, on the Collection page.
+//
+// Peable Tax is read with `taxRead` (`billing:read`, or `billing:manage`) and changed with `money`: without the first the page says so and
+// asks nothing of the gateway; without the second it is read-only and says why once.
+
+import OrbitApi
+import OrbitPage
+
+/// The workspace's pages (`TAX_PAGES`).
+public enum TaxPageKey: String, Equatable {
+  case overview
+  case business
+  case registrations
+  case documents
+  case review
+  case deadlines
+  case history
+  case collection
+}
+
+/// The pages that only read: everything else records, assesses or decides (`money`).
+func isReadOnlyPage(_ page: TaxPageKey) -> Bool { page == .deadlines || page == .history }
+
+/// One page's body.
+struct TaxPageBody: View {
+  let page: TaxPageKey
+  let scope: DashboardScope
+
+  var body: some View {
+    switch page {
+    case .overview:
+      OverviewSection(scope: scope)
+    case .business:
+      BusinessSection(scope: scope)
+    case .registrations:
+      RegistrationsSection(scope: scope)
+    case .documents:
+      DocumentsSection(scope: scope)
+    case .review:
+      ReviewSection(scope: scope)
+    case .deadlines:
+      DeadlinesSection(scope: scope)
+    case .history:
+      HistorySection(scope: scope)
+    case .collection:
+      CollectionSettings(scope: scope)
+    }
+  }
+}
+
+/// One page of the workspace (`TaxPage`).
+public struct TaxPage: View {
+  public let page: TaxPageKey
+
+  public var body: some View {
+    OrbitScreen(
+      title: page == .overview ? String(localized: "nav.tax") : String(localized: "compliance.section.\(page.rawValue)"),
+      description: String(localized: "compliance.page.\(page.rawValue)"),
+      content: { scope in
+        VStack(alignment: .leading, spacing: "2xl") {
+          Text(String(localized: "compliance.boundary")).font("caption-1").foreground(.muted)
+          if dashboardCan("taxRead") {
+            if !isReadOnlyPage(page) { PermissionNotice(action: "money") }
+            TaxPageBody(page: page, scope: scope)
+          } else {
+            PermissionNotice(action: "taxRead")
+          }
+        }
+        .frame(width: .full)
+        // A mode or application switch starts the page over: nothing of the other scope's records stays.
+        .id("\(scope.applicationId):\(scope.environment.rawValue)")
+      },
+    )
+  }
+}

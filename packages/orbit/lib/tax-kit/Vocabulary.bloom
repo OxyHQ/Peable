@@ -1,0 +1,244 @@
+// Peable Tax's words and the pure rules of its pages (`src/tax/vocabulary.ts` and `collectionForm.ts`): how each value the gateway
+// sends reads and which tone it wears, the closed value sets the forms offer (`@peable.to/contracts/vocabulary`'s, restated), the
+// calendar days the forms take, and the body a collection-settings save sends.
+
+// ── The closed value sets (`@peable.to/contracts/vocabulary/tax`) ───────────────
+
+public let TAX_REGISTRATION_SCHEMES: [String] = ["standard", "simplified", "eu_oss_union", "eu_oss_non_union", "us_state_sales_tax", "ca_provincial"]
+public let TAX_LEGAL_ENTITY_TYPES: [String] = [
+  "corporation",
+  "limited_liability_company",
+  "partnership",
+  "sole_proprietorship",
+  "nonprofit",
+  "public_body",
+  "other",
+  "unknown",
+]
+public let TAX_CUSTOMER_TYPES: [String] = ["consumers", "businesses", "both", "unknown"]
+public let TAX_OPERATING_LOCATION_KINDS: [String] = ["head_office", "fixed_establishment", "office", "warehouse", "employees", "inventory", "other"]
+public let TAX_REGISTRATION_DECLARATION_STATUSES: [String] = ["unknown", "not_registered", "application_pending", "registered", "rejected", "ended"]
+public let TAX_DOCUMENT_KINDS: [String] = [
+  "registration_certificate",
+  "authority_correspondence",
+  "incorporation_record",
+  "filing_confirmation",
+  "payment_receipt",
+  "other",
+]
+public let TAX_OBLIGATION_OUTCOMES: [String] = ["registration_declared", "likely_required", "approaching_threshold", "not_indicated", "uncertain", "unsupported"]
+public let TAX_REVIEW_DECISIONS: [String] = ["will_register", "registered_outside_peable", "not_required", "accepted_risk", "facts_corrected", "dismissed"]
+public let TAX_COMPLIANCE_CAPABILITY_STATUSES: [String] = ["available", "limited", "not_available", "out_of_scope"]
+
+/// One option of a choice: its value and its words.
+public struct TaxOption: Equatable {
+  public let value: String
+  public let label: String
+}
+
+/// Every value of a set, worded from the catalog under `prefix` (`options`).
+public func taxOptions(_ values: [String], _ prefix: String) -> [TaxOption] {
+  values.map { value in TaxOption(value: value, label: String(localized: "\(prefix).\(value)")) }
+}
+
+// ── Tones ──────────────────────────────────────────────────────────────────────
+
+/// A badge's tone (`Tone`): the page maps it onto Bloom's.
+public enum TaxTone: Equatable {
+  case success
+  case warning
+  case danger
+  case info
+  case neutral
+}
+
+/// How an outcome reads. Nothing is ever green except a declaration the owner made, and even that is labelled as declared, not as
+/// verified.
+public func outcomeTone(_ outcome: String) -> TaxTone {
+  switch outcome {
+  case "likely_required":
+    return .danger
+  case "uncertain", "approaching_threshold":
+    return .warning
+  case "registration_declared":
+    return .info
+  default:
+    return .neutral
+  }
+}
+
+public func outcomeLabel(_ outcome: String) -> String { String(localized: "compliance.outcome.\(outcome)") }
+
+public func capabilityTone(_ status: String) -> TaxTone {
+  if status == "available" { return .success }
+  if status == "limited" { return .warning }
+  return .neutral
+}
+
+public func declarationTone(_ status: String) -> TaxTone {
+  switch status {
+  case "registered":
+    return .info
+  case "unknown", "application_pending":
+    return .warning
+  case "rejected":
+    return .danger
+  default:
+    return .neutral
+  }
+}
+
+public func checklistTone(_ status: String) -> TaxTone {
+  if status == "provided" { return .success }
+  return status == "missing" ? .warning : .danger
+}
+
+/// An open item's severity; a decided one is neutral.
+public func reviewTone(status: String, severity: String) -> TaxTone {
+  if status != "open" { return .neutral }
+  return severity == "action_required" ? .danger : .warning
+}
+
+public func deadlineTone(_ status: String) -> TaxTone {
+  if status == "due_soon" { return .warning }
+  return status == "passed" ? .neutral : .info
+}
+
+/// `US-TX`, `IE`, or the EU as a whole for a rule without a country.
+public func placeLabel(_ country: String?, _ state: String?) -> String {
+  guard let country = country, !country.isEmpty else { return String(localized: "compliance.overview.allJurisdictions") }
+  if let state = state, !state.isEmpty { return "\(country)-\(state)" }
+  return country
+}
+
+/// A capability's id as words (`replaceAll('_', ' ')`).
+public func capabilityName(_ id: String) -> String { id.replacingOccurrences(of: "_", with: " ") }
+
+// ── Calendar days (UTC) ───────────────────────────────────────────────────────
+
+func daysInMonth(_ year: Int, _ month: Int) -> Int {
+  switch month {
+  case 2:
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+    return leap ? 29 : 28
+  case 4, 6, 9, 11:
+    return 30
+  default:
+    return 31
+  }
+}
+
+/// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's `days_from_civil`).
+func daysFromCivil(_ year: Int, _ month: Int, _ day: Int) -> Int {
+  let y = month <= 2 ? year - 1 : year
+  let era = (y >= 0 ? y : y - 399) / 400
+  let yoe = y - era * 400
+  let mp = (month + 9) % 12
+  let doy = (153 * mp + 2) / 5 + day - 1
+  let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+  return era * 146097 + doe - 719468
+}
+
+func allDigits(_ text: String) -> Bool {
+  if text.isEmpty { return false }
+  for character in text {
+    if !"0123456789".contains(character) { return false }
+  }
+  return true
+}
+
+func twoDigits(_ value: Int) -> String { value < 10 ? "0\(value)" : "\(value)" }
+
+/// `YYYY-MM-DD` as the Unix second of that UTC midnight; `none` for anything else, a day that does not exist included.
+public func parseDay(_ text: String) -> Int? {
+  let trimmed = text.trimmed()
+  let parts = trimmed.components(separatedBy: "-")
+  if parts.count != 3 || parts[0].count != 4 || parts[1].count != 2 || parts[2].count != 2 { return none }
+  if !allDigits(parts[0]) || !allDigits(parts[1]) || !allDigits(parts[2]) { return none }
+  guard let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) else { return none }
+  if month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month) { return none }
+  return daysFromCivil(year, month, day) * 86400
+}
+
+/// A Unix second as its UTC calendar day (`civil_from_days`), or an em dash without one.
+public func formatDay(_ seconds: Int?) -> String {
+  guard let seconds = seconds else { return "—" }
+  let days = seconds >= 0 ? seconds / 86400 : (seconds - 86399) / 86400
+  let z = days + 719468
+  let era = (z >= 0 ? z : z - 146096) / 146097
+  let doe = z - era * 146097
+  let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+  let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+  let mp = (5 * doy + 2) / 153
+  let day = doy - (153 * mp + 2) / 5 + 1
+  let month = mp < 10 ? mp + 3 : mp - 9
+  let year = yoe + era * 400 + (month <= 2 ? 1 : 0)
+  return "\(year)-\(twoDigits(month))-\(twoDigits(day))"
+}
+
+/// The first day of the month holding `now` (the report's default start).
+public func firstOfMonth(_ now: Int) -> String {
+  let today = formatDay(now)
+  return "\(today.prefix(8))01"
+}
+
+func isUpperAlnum(_ text: String, digits: Bool) -> Bool {
+  let allowed = digits ? "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" : "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+  for character in text {
+    if !allowed.contains(character) { return false }
+  }
+  return true
+}
+
+/// An ISO country code (`IE`) as typed, or `none` when it is not one.
+public func countryCode(_ text: String) -> String? {
+  let code = text.trimmed().uppercased()
+  return code.count == 2 && isUpperAlnum(code, digits: false) ? code : none
+}
+
+/// An ISO subdivision code (`TX`) as typed, or `none` when it is not one.
+public func stateCode(_ text: String) -> String? {
+  let code = text.trimmed().uppercased()
+  return code.count >= 1 && code.count <= 3 && isUpperAlnum(code, digits: true) ? code : none
+}
+
+// ── Collection settings (`collectionForm.ts`) ──────────────────────────────────
+
+/// The collection settings as the form edits them.
+public struct CollectionSettingsForm: Equatable {
+  public var legalName: String
+  public var country: String
+  public var state: String
+  public var postalCode: String
+  public var city: String
+  public var line1: String
+  public var line2: String
+  public var defaultTaxCode: String
+  public var taxBehavior: String
+}
+
+func textOrNull(_ text: String) -> JSONValue {
+  let trimmed = text.trimmed()
+  return trimmed.isEmpty ? JSONValue.null : String.encode(trimmed)
+}
+
+/// Saving collection settings replaces the address: send every editable field, and never the approval or the status.
+public func buildCollectionSettingsBody(_ form: CollectionSettingsForm) -> JSONValue {
+  let country = form.country.trimmed().uppercased()
+  let headOffice = country.isEmpty
+    ? JSONValue.null
+    : jsonObject([
+      "country": String.encode(country),
+      "state": textOrNull(form.state.uppercased()),
+      "postal_code": textOrNull(form.postalCode),
+      "city": textOrNull(form.city),
+      "line1": textOrNull(form.line1),
+      "line2": textOrNull(form.line2),
+    ])
+  return jsonObject([
+    "legal_name": textOrNull(form.legalName),
+    "head_office": headOffice,
+    "default_tax_code": String.encode(form.defaultTaxCode),
+    "default_tax_behavior": String.encode(form.taxBehavior),
+  ])
+}

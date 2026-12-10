@@ -1,0 +1,121 @@
+// The documents the records call for, and those attached (`DocumentsSection`): the checklist, the attached files, and a new one uploaded
+// then attached with its kind.
+
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+import TaxKit
+
+struct DocumentsSection: View {
+  let scope: DashboardScope
+  @State private var checklist: TaxDocumentChecklist? = none
+  @State private var documents: TaxDocumentList? = none
+  @State private var failure: ErrorState? = none
+  @State private var uploaded: OrbitFile? = none
+  @State private var kind = "registration_certificate"
+  @State private var attaching = false
+  @State private var generation = 0
+  @Environment(\.locale) private var locale
+
+  func api() -> DashboardApi { OrbitSession.shared.dashboard() }
+
+  func load() async {
+    failure = none
+    do {
+      async let items = api().taxChecklist(scope)
+      async let attached = api().taxDocuments(scope)
+      checklist = try await items
+      documents = try await attached
+    } catch {
+      failure = errorState(error)
+    }
+  }
+
+  func attach(_ file: OrbitFile) {
+    attaching = true
+    Task {
+      do {
+        let _ = try await api().attachTaxDocument(scope, file: file.id, kind: kind)
+        reportWrite(none)
+        uploaded = none
+        generation += 1
+      } catch {
+        reportWrite(error)
+      }
+      attaching = false
+    }
+  }
+
+  func itemLine(_ item: TaxDocumentChecklistItem) -> String {
+    let place = item.country.map { " · \(placeLabel($0, item.state))" } ?? ""
+    return "\(String(localized: "compliance.document.\(item.kind)"))\(place)"
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      if let state = failure {
+        StateView(state: state, onRetry: { generation += 1 })
+      } else if let items = checklist, let attached = documents {
+        PageSection(
+          title: String(localized: "compliance.documents.checklist"),
+          description: String(localized: "compliance.documents.checklistHelp"),
+          content: VStack(alignment: .leading, spacing: .none) {
+            for item in items.items {
+              TaxRow(content: HStack(alignment: .center, spacing: .sm) {
+                RowLines(content: VStack(alignment: .leading, spacing: "2xs") {
+                  Headline(text: itemLine(item))
+                  Muted(text: item.reason)
+                })
+                TaxTag(tone: checklistTone(item.status), label: String(localized: "compliance.documents.item.\(item.status)"))
+              })
+              .id(item.key)
+            }
+          },
+        )
+        PageSection(
+          title: String(localized: "compliance.documents.attached"),
+          content: VStack(alignment: .leading, spacing: .md) {
+            if attached.data.isEmpty { Muted(text: String(localized: "compliance.business.none")) }
+            VStack(alignment: .leading, spacing: .none) {
+              for row in attached.data {
+                TaxRow(content: HStack(alignment: .center, spacing: .sm) {
+                  RowLines(content: VStack(alignment: .leading, spacing: "2xs") {
+                    Headline(text: "\(String(localized: "compliance.document.\(row.kind)")) · \(row.filename ?? row.file)", selectable: true)
+                    Muted(text: formatInstant(row.created, locale: locale.identifier))
+                  })
+                  TaxTag(tone: row.fileStatus == "available" ? TaxTone.success : TaxTone.danger, label: String(localized: "compliance.file.\(row.fileStatus)"))
+                })
+                .id(row.id)
+              }
+            }
+            FileUploadField(
+              scope: scope,
+              purpose: "tax_document",
+              label: String(localized: "compliance.documents.upload"),
+              disabled: attaching,
+              onUploaded: { file in uploaded = file },
+            )
+            if let file = uploaded, dashboardCan("money") {
+              VStack(alignment: .leading, spacing: .md) {
+                Muted(text: String(localized: "compliance.documents.ready", args: ["name": file.filename ?? file.id]))
+                Choice(
+                  label: String(localized: "compliance.documents.kind"),
+                  value: kind,
+                  options: choiceOptions(TAX_DOCUMENT_KINDS, "compliance.document"),
+                  onChange: { value in kind = value },
+                  disabled: attaching,
+                )
+                ActionRow(content: Button(String(localized: "compliance.documents.attach")).style(.solid).tint(.accent).loading(attaching).onPress { attach(file) })
+              }
+            }
+          },
+        )
+      } else {
+        PageSkeleton(kind: .table, label: String(localized: "compliance.section.documents"))
+      }
+    }
+    .frame(width: .full)
+    .task(id: "\(generation)") { await load() }
+  }
+}

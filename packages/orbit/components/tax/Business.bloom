@@ -1,0 +1,275 @@
+// The business as the owner describes it (`BusinessSection`): its entity, customers and incorporation, where it operates and where it
+// sells. Every change is a Peable Tax decision (`money`).
+
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+import TaxKit
+
+/// The profile's edits, each none while the profile's own value stands.
+struct ProfileDraft: Equatable {
+  var entity: String? = none
+  var customers: String? = none
+  var country: String? = none
+  var state: String? = none
+  var month: String? = none
+}
+
+/// A code as JSON: the code, or null when the text is not one.
+func codeOrNull(_ code: String?) -> JSONValue { code.map { String.encode($0) } ?? JSONValue.null }
+
+struct BusinessSection: View {
+  let scope: DashboardScope
+  @State private var profile: TaxBusinessProfile? = none
+  @State private var locations: TaxOperatingLocationList? = none
+  @State private var destinations: TaxSalesDestinationList? = none
+  @State private var failure: ErrorState? = none
+  @State private var draft = ProfileDraft()
+  @State private var locationKind = "head_office"
+  @State private var locationCountry = ""
+  @State private var locationState = ""
+  @State private var destinationCountry = ""
+  @State private var destinationState = ""
+  @State private var destinationCustomers = "consumers"
+  @State private var saving = false
+  @State private var writing = false
+  @State private var generation = 0
+
+  func api() -> DashboardApi { OrbitSession.shared.dashboard() }
+
+  func load() async {
+    failure = none
+    do {
+      profile = try await api().taxProfile(scope)
+    } catch {
+      failure = errorState(error)
+      return
+    }
+    locations = try? await api().taxLocations(scope)
+    destinations = try? await api().taxDestinations(scope)
+  }
+
+  /// One write, then every read again (`useComplianceWrite`).
+  func write(_ action: () async throws -> Void, saved: () -> Void = {}) {
+    writing = true
+    Task {
+      do {
+        try await action()
+        reportWrite(none)
+        saved()
+        generation += 1
+      } catch {
+        reportWrite(error)
+      }
+      writing = false
+    }
+  }
+
+  func save(_ current: TaxBusinessProfile) {
+    saving = true
+    let month = (draft.month ?? current.fiscalYearEndMonth.map { "\($0)" } ?? "").trimmed()
+    let params = jsonObject([
+      "entity_type": String.encode(draft.entity ?? current.entityType),
+      "customer_types": String.encode(draft.customers ?? current.customerTypes),
+      "incorporation_country": codeOrNull(countryCode(draft.country ?? current.incorporationCountry ?? "")),
+      "incorporation_state": codeOrNull(stateCode(draft.state ?? current.incorporationState ?? "")),
+      "fiscal_year_end_month": month.isEmpty ? JSONValue.null : (Int(month).map { Int.encode($0) } ?? JSONValue.null),
+    ])
+    Task {
+      do {
+        let _ = try await api().updateTaxProfile(scope, params)
+        reportWrite(none)
+        generation += 1
+      } catch {
+        reportWrite(error)
+      }
+      saving = false
+    }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      if let state = failure {
+        StateView(state: state, onRetry: { generation += 1 })
+      } else if let current = profile {
+        let busy = !dashboardCan("money") || saving || writing
+        PageSection(
+          title: String(localized: "compliance.business.entity"),
+          content: VStack(alignment: .leading, spacing: .md) {
+            if !current.missing.isEmpty {
+              Admonition(Text(String(localized: "compliance.business.missing", args: ["fields": current.missing.joined(separator: ", ")])))
+                .style(.warning)
+                .frame(width: .full)
+            } else {
+              Muted(text: String(localized: "compliance.business.complete"))
+            }
+            Field(label: String(localized: "compliance.business.legalName"), value: current.legalName ?? "—")
+            Muted(text: String(localized: "compliance.business.legalNameHelp"))
+            Fields(content: HStack(alignment: .top, spacing: .lg) {
+              Cell(wide: true, content: Choice(
+                label: String(localized: "compliance.business.entityType"),
+                value: draft.entity ?? current.entityType,
+                options: choiceOptions(TAX_LEGAL_ENTITY_TYPES, "compliance.entity"),
+                onChange: { value in draft.entity = value },
+                disabled: busy,
+              ))
+              Cell(wide: true, content: Choice(
+                label: String(localized: "compliance.business.customers"),
+                value: draft.customers ?? current.customerTypes,
+                options: choiceOptions(TAX_CUSTOMER_TYPES, "compliance.customers"),
+                onChange: { value in draft.customers = value },
+                disabled: busy,
+              ))
+            })
+            Fields(content: HStack(alignment: .top, spacing: .lg) {
+              Cell(content: FormField(
+                label: String(localized: "compliance.business.incorporationCountry"),
+                value: draft.country ?? current.incorporationCountry ?? "",
+                onChange: { value in draft.country = value },
+                disabled: busy,
+                characters: true,
+              ))
+              Cell(content: FormField(
+                label: String(localized: "compliance.business.incorporationState"),
+                value: draft.state ?? current.incorporationState ?? "",
+                onChange: { value in draft.state = value },
+                disabled: busy,
+                characters: true,
+              ))
+              Cell(content: FormField(
+                label: String(localized: "compliance.business.fiscalMonth"),
+                value: draft.month ?? current.fiscalYearEndMonth.map { "\($0)" } ?? "",
+                onChange: { value in draft.month = value },
+                disabled: busy,
+              ))
+            })
+            Muted(text: String(localized: "compliance.business.incorporationHelp"))
+            ActionRow(content: Button(String(localized: "compliance.business.save")).style(.solid).tint(.accent).loading(saving).disabled(busy).onPress { save(current) })
+          },
+        )
+
+        PageSection(
+          title: String(localized: "compliance.business.locations"),
+          description: String(localized: "compliance.business.locationsHelp"),
+          content: VStack(alignment: .leading, spacing: .md) {
+            let rows = locations?.data ?? []
+            if rows.isEmpty { Muted(text: String(localized: "compliance.business.none")) }
+            VStack(alignment: .leading, spacing: .none) {
+              for row in rows {
+                TaxRow(content: HStack(alignment: .center, spacing: .sm) {
+                  RowLines(content: VStack(alignment: .leading, spacing: "2xs") {
+                    Headline(text: "\(placeLabel(row.country, row.state)) · \(String(localized: "compliance.locationKind.\(row.kind)"))")
+                    if let ended = row.ended {
+                      Muted(text: String(localized: "compliance.business.ended", args: ["at": formatDay(ended)]))
+                    }
+                  })
+                  if row.ended == none {
+                    Button(String(localized: "compliance.business.endLocation"))
+                      .style(.outline)
+                      .size(.sm)
+                      .disabled(busy)
+                      .onPress { write({ let _ = try await api().updateTaxLocation(scope, row.id, jsonObject(["ended": Int.encode(nowSeconds())])) }) }
+                  }
+                })
+                .id(row.id)
+              }
+            }
+            Fields(content: HStack(alignment: .top, spacing: .lg) {
+              Cell(wide: true, content: Choice(
+                label: String(localized: "compliance.business.kind"),
+                value: locationKind,
+                options: choiceOptions(TAX_OPERATING_LOCATION_KINDS, "compliance.locationKind"),
+                onChange: { value in locationKind = value },
+                disabled: busy,
+              ))
+              Cell(content: FormField(
+                label: String(localized: "compliance.business.country"),
+                value: locationCountry,
+                onChange: { value in locationCountry = value },
+                disabled: busy,
+                characters: true,
+              ))
+              Cell(content: FormField(
+                label: String(localized: "compliance.business.state"),
+                value: locationState,
+                onChange: { value in locationState = value },
+                disabled: busy,
+                characters: true,
+              ))
+            })
+            ActionRow(content: Button(String(localized: "compliance.business.addLocation"))
+              .style(.outline)
+              .disabled(busy || countryCode(locationCountry) == none)
+              .onPress {
+                let params = jsonObject([
+                  "kind": String.encode(locationKind),
+                  "country": String.encode(countryCode(locationCountry) ?? locationCountry),
+                  "state": codeOrNull(stateCode(locationState)),
+                ])
+                write({ let _ = try await api().addTaxLocation(scope, params) }, saved: {
+                  locationCountry = ""
+                  locationState = ""
+                })
+              })
+          },
+        )
+
+        PageSection(
+          title: String(localized: "compliance.business.destinations"),
+          description: String(localized: "compliance.business.destinationsHelp"),
+          content: VStack(alignment: .leading, spacing: .md) {
+            let rows = destinations?.data ?? []
+            if rows.isEmpty { Muted(text: String(localized: "compliance.business.none")) }
+            VStack(alignment: .leading, spacing: .none) {
+              for row in rows {
+                TaxRow(content: Headline(text: "\(placeLabel(row.country, row.state)) · \(String(localized: "compliance.customers.\(row.customerTypes)"))")).id(row.id)
+              }
+            }
+            Fields(content: HStack(alignment: .top, spacing: .lg) {
+              Cell(content: FormField(
+                label: String(localized: "compliance.business.country"),
+                value: destinationCountry,
+                onChange: { value in destinationCountry = value },
+                disabled: busy,
+                characters: true,
+              ))
+              Cell(content: FormField(
+                label: String(localized: "compliance.business.state"),
+                value: destinationState,
+                onChange: { value in destinationState = value },
+                disabled: busy,
+                characters: true,
+              ))
+              Cell(wide: true, content: Choice(
+                label: String(localized: "compliance.business.customers"),
+                value: destinationCustomers,
+                options: choiceOptions(TAX_CUSTOMER_TYPES, "compliance.customers"),
+                onChange: { value in destinationCustomers = value },
+                disabled: busy,
+              ))
+            })
+            ActionRow(content: Button(String(localized: "compliance.business.addDestination"))
+              .style(.outline)
+              .disabled(busy || countryCode(destinationCountry) == none)
+              .onPress {
+                let params = jsonObject([
+                  "country": String.encode(countryCode(destinationCountry) ?? destinationCountry),
+                  "state": codeOrNull(stateCode(destinationState)),
+                  "customer_types": String.encode(destinationCustomers),
+                ])
+                write({ let _ = try await api().addTaxDestination(scope, params) }, saved: {
+                  destinationCountry = ""
+                  destinationState = ""
+                })
+              })
+          },
+        )
+      } else {
+        PageSkeleton(kind: .table, label: String(localized: "compliance.section.business"))
+      }
+    }
+    .frame(width: .full)
+    .task(id: "\(generation)") { await load() }
+  }
+}

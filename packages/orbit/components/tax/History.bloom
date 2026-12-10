@@ -1,0 +1,54 @@
+// The compliance records' history (`HistorySection`): every change, who made it and when. A read-only page.
+
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+import TaxKit
+
+struct HistorySection: View {
+  let scope: DashboardScope
+  @State private var actions: TaxComplianceActionList? = none
+  @State private var failure: ErrorState? = none
+  @State private var generation = 0
+  @Environment(\.locale) private var locale
+
+  func load() async {
+    failure = none
+    do {
+      actions = try await OrbitSession.shared.dashboard().taxActions(scope)
+    } catch {
+      failure = errorState(error)
+    }
+  }
+
+  func actor(_ row: TaxComplianceAction) -> String {
+    row.actor.type == "service" ? String(localized: "compliance.history.service") : (row.actor.id ?? "—")
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      if let state = failure {
+        StateView(state: state, onRetry: { generation += 1 })
+      } else if let list = actions {
+        PageSection(
+          title: String(localized: "compliance.history.title"),
+          content: VStack(alignment: .leading, spacing: .none) {
+            if list.data.isEmpty { Muted(text: String(localized: "compliance.history.empty")) }
+            for row in list.data {
+              TaxRow(content: RowLines(content: VStack(alignment: .leading, spacing: "2xs") {
+                Headline(text: "\(row.action)\(row.objectId.map { " · \($0)" } ?? "")", selectable: true)
+                Muted(text: String(localized: "compliance.history.by", args: ["actor": actor(row), "at": formatInstant(row.created, locale: locale.identifier)]))
+              }))
+              .id(row.id)
+            }
+          },
+        )
+      } else {
+        PageSkeleton(kind: .table, label: String(localized: "compliance.section.history"))
+      }
+    }
+    .frame(width: .full)
+    .task(id: "\(generation)") { await load() }
+  }
+}

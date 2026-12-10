@@ -1,0 +1,88 @@
+// Deadlines and the roadmap (`DeadlinesSection`): what each rule says is due, never tracked as filed, the jurisdictions whose deadlines
+// cannot be told, and what Peable Tax does not do yet. A read-only page.
+
+import OrbitApi
+import OrbitPage
+import OrbitSession
+import TaxKit
+
+struct DeadlinesSection: View {
+  let scope: DashboardScope
+  @State private var deadlines: TaxDeadlineList? = none
+  @State private var capabilities: TaxComplianceCapabilities? = none
+  @State private var failure: ErrorState? = none
+  @State private var generation = 0
+
+  func load() async {
+    failure = none
+    do {
+      async let due = OrbitSession.shared.dashboard().taxDeadlines(scope)
+      async let can = OrbitSession.shared.dashboard().taxCapabilities(scope)
+      deadlines = try await due
+      capabilities = try await can
+    } catch {
+      failure = errorState(error)
+    }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      if let state = failure {
+        StateView(state: state, onRetry: { generation += 1 })
+      } else if let list = deadlines, let can = capabilities {
+        let roadmap = can.capabilities.filter { $0.status == "not_available" }
+        PageSection(
+          title: String(localized: "compliance.deadlines.title"),
+          description: String(localized: "compliance.deadlines.help"),
+          content: VStack(alignment: .leading, spacing: .none) {
+            if list.data.isEmpty { Muted(text: String(localized: "compliance.deadlines.empty")) }
+            for deadline in list.data {
+              TaxRow(content: HStack(alignment: .center, spacing: .sm) {
+                RowLines(content: VStack(alignment: .leading, spacing: "2xs") {
+                  Headline(text: "\(formatDay(deadline.due)) · \(String(localized: "compliance.deadlines.kind.\(deadline.kind)")) · \(placeLabel(deadline.country, deadline.state))")
+                  Muted(text: deadline.description)
+                  if let start = deadline.periodStart {
+                    Muted(text: String(localized: "compliance.deadlines.period", args: ["from": formatDay(start), "to": formatDay(deadline.periodEnd)]))
+                  }
+                  Muted(text: "\(String(localized: "compliance.deadlines.notTracked")) · \(deadline.source.url)")
+                })
+                TaxTag(tone: deadlineTone(deadline.status), label: String(localized: "compliance.deadlines.status.\(deadline.status)"))
+              })
+              .id("\(deadline.kind)-\(deadline.rule)-\(deadline.due)")
+            }
+            for each in list.unavailable {
+              TaxRow(content: HStack(alignment: .center, spacing: .sm) {
+                RowLines(content: VStack(alignment: .leading, spacing: "2xs") {
+                  Headline(text: placeLabel(each.country, each.state))
+                  Muted(text: each.reason)
+                })
+                TaxTag(tone: TaxTone.neutral, label: String(localized: "compliance.deadlines.unavailable"))
+              })
+              .id("\(each.rule ?? "")-\(each.country ?? "")-\(each.state ?? "")")
+            }
+          },
+        )
+        PageSection(
+          title: String(localized: "compliance.roadmap.title"),
+          description: String(localized: "compliance.roadmap.help"),
+          content: VStack(alignment: .leading, spacing: .none) {
+            for each in roadmap {
+              TaxRow(content: HStack(alignment: .center, spacing: .sm) {
+                RowLines(content: VStack(alignment: .leading, spacing: "2xs") {
+                  Headline(text: capabilityName(each.id))
+                  Muted(text: each.reason)
+                })
+                TaxTag(tone: TaxTone.neutral, label: String(localized: "compliance.capability.not_available"))
+              })
+              .id(each.id)
+            }
+          },
+        )
+      } else {
+        PageSkeleton(kind: .table, label: String(localized: "compliance.section.deadlines"))
+      }
+    }
+    .frame(width: .full)
+    .task(id: "\(generation)") { await load() }
+  }
+}

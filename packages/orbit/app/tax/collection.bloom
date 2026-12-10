@@ -1,0 +1,6 @@
+import Tax
+
+/// The Tax workspace's page: collection (`/tax/collection`).
+struct TaxCollectionScreen: View {
+  var body: some View { TaxPage(page: .collection) }
+}
