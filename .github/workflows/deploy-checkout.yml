@@ -1,5 +1,13 @@
 # Deploy the hosted checkout (@peable.to/checkout) to Cloudflare Pages.
 #
+# The checkout is a Bloom web app (packages/checkout: bloom.json, app/, components/, lib/, locales/, public/; with
+# PeablePay, packages/pay/bloom): `bloom build web` writes the page (.bloom/dist/web) and its Worker
+# (.bloom/dist/web-worker/index.js, Bloom ADR 0013: files as they are, the app's page for every route it has, a real 404
+# with `noindex` for an address it has not). No compiler with the DOM is published yet, so the job builds it from
+# OxyHQ/Bloom at the commit BLOOM_REF pins (cached by that commit), checked out beside Peable as the packages'
+# bloom.json read it (`../../../../Bloom/ui`). The Worker is the Pages project's `_worker.js` (advanced mode, with the
+# same ASSETS binding), so the project, its domain and its credentials do not change.
+#
 # Frontends go to Pages and backends go to the ALB — the split every Oxy zone
 # already follows (oxy.so itself, accounts, auth, console, inbox, allo, noted,
 # os, space, atlas and crowdsource are all Pages; api.* is all ALB). Adapted
@@ -36,6 +44,9 @@ env:
   # on a dispatch. Never `github.sha` alone, which on `workflow_run` is
   # whatever main points at when CI finished.
   RELEASE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+  # The Bloom compiler the checkout is built with: an OxyHQ/Bloom commit, moved by hand (bloom.yml checks the same one).
+  BLOOM_REF: 561dc64b72e7b4c37e2f7a189f851641ebfadfae
+  RUST_TOOLCHAIN: 1.99.0
 
 jobs:
   # Whether this run releases anything, decided OUTSIDE the release lane on
@@ -69,10 +80,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/deploy-scope.sh gate
-      # The checkout bundles shared-types and `@peable.to/sdk/checkout` (both
-      # built below) and resolves through the root manifests, so a change to
-      # any of them can alter the built output — not just packages/checkout/**.
-      # The SDK was missing from the old `push.paths` list.
+      # The checkout is built from its own folder and PeablePay's (packages/pay/bloom), and from the Bloom commit
+      # BLOOM_REF pins, which only this file moves; no npm package is in the build any more. package.json carries the
+      # bun pin wrangler runs with.
       - name: Decide whether anything the hosted checkout builds from changed
         id: checkout
         if: steps.gate.outputs.current == 'true'
@@ -80,7 +90,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: >-
           bash .github/scripts/deploy-scope.sh target checkout include
-          '^(packages/checkout/|packages/contracts/|packages/shared-types/|packages/sdk/|package\.json$|bun\.lock$|bunfig\.toml$|\.github/workflows/deploy-checkout\.yml$)'
+          '^(packages/checkout/|packages/pay/bloom/|package\.json$|\.github/workflows/deploy-checkout\.yml$)'
           peable-release-checkout-
 
   deploy:
@@ -102,44 +112,60 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           ref: ${{ env.RELEASE_SHA }}
+          path: Peable
+          persist-credentials: false
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          repository: OxyHQ/Bloom
+          ref: ${{ env.BLOOM_REF }}
+          path: Bloom
           persist-credentials: false
 
+      # bun runs wrangler; its version is Peable's pin (`packageManager`), read from the workspace root.
+      - name: Expose Peable's bun pin to setup-bun
+        run: ln -s Peable/package.json package.json
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
-          # Read from package.json's `packageManager` so this cannot drift from
-          # the pin every other workflow and the Dockerfile share; a bun
-          # mismatch across lockfile consumers fails `--frozen-lockfile`.
           bun-version-file: package.json
 
-      - run: bun install --frozen-lockfile
+      # The compiler of BLOOM_REF: a cache hit skips cargo entirely (the same key bloom.yml writes).
+      - name: Restore the compiler of this Bloom commit
+        id: bloom-bin
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/bloom-bin
+          key: bloomc-bin-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ env.BLOOM_REF }}
+      - name: Build the Bloom compiler from source
+        if: steps.bloom-bin.outputs.cache-hit != 'true'
+        working-directory: Bloom
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+          cargo build -p bloomc --bins --locked --release
+          mkdir -p "$RUNNER_TEMP/bloom-bin"
+          install -m 755 target/release/bloom target/release/bloomc "$RUNNER_TEMP/bloom-bin/"
+      - name: Put the compiler on PATH
+        run: echo "$RUNNER_TEMP/bloom-bin" >>"$GITHUB_PATH"
 
-      # The checkout resolves BOTH published packages through their `dist`, and
-      # only one of them is built for you. Root `postinstall` builds
-      # shared-types; the SDK is not built by anything an install runs, so
-      # `@peable.to/sdk/checkout` has no `dist` here and rolldown fails to resolve
-      # it. It resolves fine on a developer's machine, where some earlier
-      # `bun run --filter @peable.to/sdk build` left the output behind — which is
-      # exactly why this cannot be left to chance in CI. `ci.yml` builds the
-      # same pair before its typecheck for the same reason.
-      - run: bun run build:contracts
-      - run: bun run build:shared-types
-      - run: bun run --filter @peable.to/sdk build
-
-      - run: bun run --filter @peable.to/checkout build
-        env:
-          # Injected rather than left to the fallback in `src/lib/config.ts`,
-          # even though that fallback is this same URL. A default that happens
-          # to be correct in production hides the case where the variable stops
-          # being injected — nothing is empty and nothing errors, so the only
-          # signal is payments quietly failing against the wrong host.
-          VITE_GATEWAY_URL: https://api.peable.to
-          VITE_WALLET_DEEPLINK_SCHEME: peable
+      # A release build: the gateway is https://api.peable.to (CheckoutConfig's `gatewayURL()` outside DEBUG), so no
+      # variable can point production at another host. The card fields page (public/card-fields/) and its CSP
+      # (public/_headers) are copied as they are.
+      - name: Build the checkout
+        working-directory: Peable/packages/checkout
+        run: |
+          set -euo pipefail
+          bloom check
+          bloom build web
+          test -f .bloom/dist/web/card-fields/index.html
+          cp .bloom/dist/web-worker/index.js .bloom/dist/web/_worker.js
 
       # `bunx wrangler@4` DIRECTLY, never `cloudflare/wrangler-action`: its
       # mid-deploy `bun i wrangler` is what failed the frontend deploy in run
       # 35019486292. The reasoning is in deploy-frontend.yml.
       - name: Deploy to Cloudflare Pages
-        run: bunx wrangler@4 pages deploy packages/checkout/dist --project-name=peable-checkout --branch=main
+        working-directory: Peable
+        run: bunx wrangler@4 pages deploy packages/checkout/.bloom/dist/web --project-name=peable-checkout --branch=main
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

@@ -1,0 +1,90 @@
+import CardFields
+import PeableWire
+
+// The card fields page's line (`fields.js`): what the checkout mounts it with and how it reads what it says; the
+// provider's appearance for a merchant's branding (`providerAppearance` of the original's `lib/branding.ts`).
+
+func branding(_ color: String, font: String = "system", border: String = "rounded") -> CheckoutBranding {
+  CheckoutBranding(icon_url: none, logo_url: none, primary_color: color, accent_color: "#000000", font: font, border_style: border)
+}
+
+func action(_ kind: String, account: String? = none) -> PeableClientAction {
+  PeableClientAction(kind: kind, value: "pi_1_secret_x", publishable_key: "pk_test_abc", provider_account: account)
+}
+
+// No key at all (written out: a `none` passed for a defaulted parameter reads as the default in Bloom's JavaScript).
+func keyless() -> PeableClientAction {
+  PeableClientAction(kind: "client_secret", value: "pi_1_secret_x", publishable_key: none, provider_account: none)
+}
+
+func emptyKey() -> PeableClientAction {
+  PeableClientAction(kind: "client_secret", value: "pi_1_secret_x", publishable_key: "", provider_account: none)
+}
+
+test("the mount carries the provider's key and credential, the seller's account and where a bank sends the payer back") {
+  let message = cardFieldsMount(action("client_secret", account: "acct_1"), mode: "payment", locale: "es", appearance: none, wallets: true, divider: "O paga de otra forma", returnURL: "https://checkout.peable.to/c/cs_1#cs=s&card_return=1")
+  #expect(message?["type"]?.string == "mount")
+  #expect(message?["publishable_key"]?.string == "pk_test_abc")
+  #expect(message?["client_secret"]?.string == "pi_1_secret_x")
+  #expect(message?["provider_account"]?.string == "acct_1")
+  #expect(message?["mode"]?.string == "payment")
+  #expect(message?["locale"]?.string == "es")
+  #expect(message?["wallets"]?.bool == true)
+  #expect(message?["return_url"]?.string == "https://checkout.peable.to/c/cs_1#cs=s&card_return=1")
+}
+
+test("a credential the fields cannot confirm mounts nothing") {
+  #expect(cardFieldsMount(action("redirect"), mode: "payment", locale: "en", appearance: none, wallets: false, divider: "", returnURL: none) == none)
+  #expect(cardFieldsMount(keyless(), mode: "payment", locale: "en", appearance: none, wallets: false, divider: "", returnURL: none) == none)
+  #expect(cardFieldsMount(emptyKey(), mode: "setup", locale: "en", appearance: none, wallets: false, divider: "", returnURL: none) == none)
+}
+
+test("what the page says is read, and anything else is not") {
+  #expect(cardFieldsEvent(jsonObject(["type": String.encode("hello")])) == CardFieldsEvent.hello)
+  #expect(cardFieldsEvent(jsonObject(["type": String.encode("ready")])) == CardFieldsEvent.ready)
+  #expect(cardFieldsEvent(jsonObject(["type": String.encode("resize"), "height": Double.encode(212)])) == CardFieldsEvent.resize(212))
+  #expect(cardFieldsEvent(jsonObject(["type": String.encode("resize"), "height": Double.encode(-1)])) == none)
+  #expect(cardFieldsEvent(jsonObject(["type": String.encode("outcome"), "kind": String.encode("accepted")])) == CardFieldsEvent.accepted)
+  #expect(cardFieldsEvent(jsonObject(["type": String.encode("outcome"), "kind": String.encode("declined"), "message": String.encode("Your card was declined.")])) == CardFieldsEvent.declined("Your card was declined."))
+  #expect(cardFieldsEvent(jsonObject(["type": String.encode("returned"), "outcome": String.encode("failed")])) == CardFieldsEvent.returned(true))
+  #expect(cardFieldsEvent(jsonObject(["type": String.encode("returned"), "outcome": String.encode("returned")])) == CardFieldsEvent.returned(false))
+  #expect(cardFieldsEvent(jsonObject(["type": String.encode("error"), "code": String.encode("provider_unreachable")])) == CardFieldsEvent.failed("provider_unreachable"))
+  #expect(cardFieldsEvent(jsonObject(["type": String.encode("paid")])) == none)
+  #expect(cardFieldsEvent(JSONValue.null) == none)
+}
+
+test("only an https bank page is followed") {
+  #expect(cardFieldsEvent(jsonObject(["type": String.encode("redirect"), "url": String.encode("https://bank.example/auth")])) == CardFieldsEvent.redirect("https://bank.example/auth"))
+  #expect(cardFieldsEvent(jsonObject(["type": String.encode("redirect"), "url": String.encode("javascript:alert(1)")])) == none)
+  #expect(cardFieldsEvent(jsonObject(["type": String.encode("redirect"), "url": String.encode("http://bank.example/")])) == none)
+}
+
+test("the return mark is added once and leaves the rest of the fragment as it was") {
+  #expect(withCardReturn("cs=cs_1_secret_x") == "cs=cs_1_secret_x&card_return=1")
+  #expect(withCardReturn("cs=a&card_return=1") == "cs=a&card_return=1")
+  #expect(withCardReturn("") == "card_return=1")
+  #expect(withoutCardReturn("cs=a&card_return=1&origin=b") == "cs=a&origin=b")
+  #expect(withoutCardReturn("card_return=1") == "")
+}
+
+test("the merchant's colour, font and corners reach the provider; a colour nobody checked does not") {
+  let shown = providerAppearance(branding("#ff0000", font: "serif", border: "pill"))
+  #expect(shown["theme"]?.string == "stripe")
+  #expect(shown["variables"]?["colorPrimary"]?.string == "#ff0000")
+  #expect(shown["variables"]?["fontFamily"]?.string == "Georgia, \"Times New Roman\", Times, serif")
+  #expect(shown["variables"]?["borderRadius"]?.string == "999px")
+  #expect(providerAppearance(branding("red; background:url(x)"))["variables"]?["colorPrimary"]?.string == "#1f6feb")
+  #expect(providerAppearance(branding("#123", border: "rectangular"))["variables"]?["borderRadius"]?.string == "0px")
+}
+
+test("an embedding page may change the theme and the colours, each only when it is a colour") {
+  let override = jsonObject([
+    "theme": String.encode("night"),
+    "variables": jsonObject(["colorPrimary": String.encode("#00ff00"), "colorText": String.encode("expression(x)")]),
+  ])
+  let shown = providerAppearance(branding("#ff0000"), override: override)
+  #expect(shown["theme"]?.string == "night")
+  #expect(shown["variables"]?["colorPrimary"]?.string == "#00ff00")
+  #expect(shown["variables"]?["colorText"]?.string == "#e6edf3")
+  #expect(providerAppearance(branding("#ff0000"), override: jsonObject(["theme": String.encode("<x>")]))["theme"]?.string == "stripe")
+}

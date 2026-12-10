@@ -1,0 +1,204 @@
+// The order (`src/components/OrderSummary.tsx` on `main`): its lines, quantities, discount, tax and the total due, every
+// figure the gateway's. `editable` is false once the payment exists: the order is locked and shown as it was confirmed.
+
+import CheckoutShell
+import CheckoutText
+import PeableMoney
+import PeableWire
+
+/// How long a quantity edit waits for the payer to stop pressing before it is sent.
+public let QUANTITY_DEBOUNCE_MS = 400.0
+
+/// A line's image side (`.line-item__image`'s 44).
+let LINE_IMAGE_SIDE = 44.0
+
+/// The order summary.
+public struct OrderSummary: View {
+  public let session: CheckoutSessionPublic
+  public let editable: Bool
+  /// False while the order's tax is not known: no tax or total is shown until it is.
+  public var taxReady: Bool = true
+  /// Field errors, keyed `line:<id>` for a line and `promotion_code` for the code.
+  public var errors: [String: String] = [:]
+  public let onQuantity: (String, Int) -> Void
+  public let onPromotionCode: (String) async -> Void
+  @Environment(\.locale) private var pageLocale
+
+  func money(_ amount: String) -> String { formatAmount(amount, currency: session.currency, locale: pageLocale.identifier) }
+
+  func discountLabel(_ locale: String) -> String {
+    if let code = session.discount?.promotion_code { return t("discountCode", locale, ["code": code]) }
+    if let name = session.discount?.coupon_name { return t("discountCode", locale, ["code": name]) }
+    return t("discount", locale)
+  }
+
+  public var body: some View {
+    let locale = pageLocale.identifier
+    let details = session.total_details
+    VStack(alignment: .leading, spacing: .md) {
+      SectionHeading(text: t("orderSummary", locale))
+      VStack(alignment: .leading, spacing: .sm) {
+        for item in session.line_items {
+          HStack(alignment: .top, spacing: .sm) {
+            if let image = item.images.first {
+              Image(image).frame(width: LINE_IMAGE_SIDE, height: LINE_IMAGE_SIDE).corner(.md).clipped()
+            }
+            VStack(alignment: .leading, spacing: "2xs") {
+              Text(item.description).font(.sm).weight(.semibold)
+              if let unit = item.unit_amount, item.quantity != 1 {
+                Text(t("each", locale, ["amount": money(unit)])).font(.xs).foreground(.muted)
+              }
+              if editable && (item.adjustable_quantity?.enabled ?? false) {
+                QuantityStepper(item: item, error: errors["line:\(item.id)"], onCommit: { quantity in onQuantity(item.id, quantity) })
+              } else {
+                Text(t("qty", locale, ["quantity": "\(item.quantity)"])).font(.xs).foreground(.muted)
+              }
+            }
+            .grow()
+            Text(money(item.amount_subtotal)).font(.sm).weight(.semibold).lines(1)
+          }
+          .frame(width: .full)
+          .id(item.id)
+        }
+      }
+      PromotionCode(session: session, editable: editable, error: errors["promotion_code"], onApply: onPromotionCode)
+      VStack(spacing: .xs) {
+        TotalsRow(label: t("subtotal", locale), value: money(session.amount_subtotal))
+        if !isZeroAmount(details.amount_discount) {
+          TotalsRow(label: discountLabel(locale), value: "−\(money(details.amount_discount))")
+        }
+        if !isZeroAmount(details.amount_shipping) {
+          TotalsRow(label: t("shipping", locale), value: money(details.amount_shipping))
+        }
+        if session.automatic_tax.enabled || !isZeroAmount(details.amount_tax) {
+          TotalsRow(label: t("tax", locale), value: taxReady ? money(details.amount_tax) : "—")
+        }
+        TotalsRow(label: t("total", locale), value: taxReady ? money(session.amount_total) : "—", total: true)
+      }
+      .padding(.top, .sm)
+      .border(.border, .hairline, .top)
+    }
+    .padding(.md)
+    .frame(width: .full)
+    .background(.surfaceFill)
+    .border(.border, .hairline)
+    .corner(.md)
+  }
+}
+
+/// One row of the totals (`.totals__row`); the total larger and bolder.
+struct TotalsRow: View {
+  let label: String
+  let value: String
+  var total: Bool = false
+
+  var body: some View {
+    HStack(spacing: .sm) {
+      Text(label)
+      Spacer()
+      Text(value).lines(1)
+    }
+    .font(total ? .lg : .sm)
+    .weight(total ? .bold : .regular)
+    .frame(width: .full)
+  }
+}
+
+/// A line's quantity the payer may change (`QuantityStepper`): − and + and the number, sent once the payer stops for
+/// `QUANTITY_DEBOUNCE_MS`. The gateway's quantity wins whenever it answers (a refused edit snaps back).
+struct QuantityStepper: View {
+  let item: CheckoutLineItem
+  let error: String?
+  let onCommit: (Int) -> Void
+  @State private var value: Int = item.quantity
+  @Environment(\.locale) private var pageLocale
+
+  func minimum() -> Int { item.adjustable_quantity?.minimum ?? 0 }
+  func maximum() -> Int { item.adjustable_quantity?.maximum ?? 99 }
+
+  func schedule(_ next: Int) { value = min(maximum(), max(minimum(), next)) }
+
+  var body: some View {
+    let locale = pageLocale.identifier
+    VStack(alignment: .leading, spacing: "2xs") {
+      HStack(spacing: .xs) {
+        Button("−").onPress { schedule(value - 1) }
+          .style(.outline)
+          .size(.sm)
+          .disabled(value <= minimum())
+          .label(t("decrease", locale, ["item": item.description]))
+        Text("\(value)").font(.sm).monospacedDigit().padding(.horizontal, .sm).label(t("quantityFor", locale, ["item": item.description]))
+        Button("+").onPress { schedule(value + 1) }
+          .style(.outline)
+          .size(.sm)
+          .disabled(value >= maximum())
+          .label(t("increase", locale, ["item": item.description]))
+      }
+      .align(.center)
+      if let message = error { FieldErrorLine(text: message) }
+    }
+    .padding(.top, .xs)
+    .onChange(of: item.quantity) { _, quantity in value = quantity }
+    .task(id: value) {
+      if value == item.quantity { return }
+      do {
+        try await sleep(for: .milliseconds(QUANTITY_DEBOUNCE_MS))
+      } catch {
+        return
+      }
+      onCommit(value)
+    }
+  }
+}
+
+/// The promotion code (`PromotionCode`): the applied one with "Remove" while the order is open, else the field to type one.
+struct PromotionCode: View {
+  let session: CheckoutSessionPublic
+  let editable: Bool
+  let error: String?
+  let onApply: (String) async -> Void
+  @State private var code: String = ""
+  @State private var busy = false
+  @Environment(\.locale) private var pageLocale
+
+  func apply(_ value: String) {
+    busy = true
+    Task {
+      await onApply(value)
+      if !value.isEmpty { code = "" }
+      busy = false
+    }
+  }
+
+  var body: some View {
+    let locale = pageLocale.identifier
+    if let applied = session.discount?.promotion_code {
+      HStack(spacing: .sm) {
+        Text(applied).font(.sm).weight(.semibold).padding(.horizontal, .xs).padding(.vertical, "2xs").background(.primarySubtle).corner(.full)
+        if editable {
+          Button(t("promoRemove", locale)).onPress { apply("") }.style(.plain).disabled(busy)
+        }
+      }
+      .align(.center)
+    } else if editable && session.allow_promotion_codes {
+      VStack(alignment: .leading, spacing: .xs) {
+        Text(t("promoLabel", locale)).font(.sm)
+        HStack(spacing: .xs) {
+          TextField($code, t("promoLabel", locale))
+            .placeholder(" ")
+            .invalid(error != none)
+            .contentType(.off)
+            .onSubmit {
+              if !code.trimmed().isEmpty { apply(code.trimmed()) }
+            }
+            .grow()
+          Button(t("promoApply", locale)).onPress { apply(code.trimmed()) }
+            .style(.outline)
+            .disabled(busy || code.trimmed().isEmpty)
+        }
+        .align(.center)
+        if let message = error { FieldErrorLine(text: message) }
+      }
+    }
+  }
+}

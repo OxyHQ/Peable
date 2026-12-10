@@ -1,0 +1,76 @@
+// The form's own parts (`.field`, `.address`, the select and the link button of `styles.css` on `main`).
+//
+// Bloom's DOM draws `Field`, `Picker` and `RadioGroup` now (the method choice is a `RadioGroup`), but these keep the
+// original's own form: its label (14 medium, a muted "(optional)" beside it), its 14 error line and the select's red border
+// while it is invalid, which Bloom's `Field` (a 12 caption under the control) and `Picker` (no invalid paint) draw otherwise.
+
+import CheckoutText
+
+/// A labelled control: the label (and "(optional)"), the control, the error under it.
+public struct FieldBlock: View {
+  public let label: String
+  public var optional: Bool = false
+  public var error: String? = none
+  public let content: View
+  @Environment(\.locale) private var pageLocale
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "2xs") {
+      HStack(spacing: "2xs") {
+        Text(label).font(.sm).weight(.medium)
+        if optional { Text(t("optional", pageLocale.identifier)).font(.sm).foreground(.muted) }
+      }
+      content
+      if let message = error { FieldErrorLine(text: message) }
+    }
+    .frame(width: .full)
+  }
+}
+
+/// An error line under a field (`.field__error`).
+public struct FieldErrorLine: View {
+  public let text: String
+
+  public var body: some View { Text(text).font(.sm).foreground(.errorText).role(.alert) }
+}
+
+/// One choice of a select.
+public struct SelectChoice: Equatable {
+  public let value: String
+  public let label: String
+}
+
+/// A select (`<select>`): Bloom's menu, its trigger the choice's label, its rows the choices; "Select an option" while
+/// nothing is chosen.
+public struct SelectField: View {
+  @Binding public var value: String
+  public let choices: [SelectChoice]
+  public var placeholder: String? = none
+  public var disabled: Bool = false
+  public var invalid: Bool = false
+
+  public var body: some View {
+    let chosen = choices.first(where: { $0.value == value })?.label ?? placeholder ?? ""
+    Menu(
+      HStack(spacing: .sm) {
+        Text(chosen).font(.body).lines(1)
+        Spacer()
+        Text("▾").foreground(.muted)
+      }
+      .padding(.horizontal, .sm)
+      .padding(.vertical, .sm)
+      .frame(width: .full)
+      .border(invalid ? .error : .border, .hairline)
+      .corner(.md),
+    ) {
+      Section {
+        for choice in choices {
+          Item(choice.label).tag(choice.value)
+        }
+      }
+      .selection($value)
+    }
+    .disabled(disabled)
+    .frame(width: .full)
+  }
+}

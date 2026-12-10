@@ -11,3 +11,6 @@ tsconfig.tsbuildinfo
 .turbo
 coverage
 .worktrees/
+
+# Bloom builds (generated)
+.bloom/

@@ -1,0 +1,84 @@
+// A payment's status as the payer reads it (`src/components/StatusPanel.tsx`'s `describeStatus` on `main`, which mirrors
+// the wallet's `describePaymentStatus`: the same statuses wait, the same are terminal, the same tone), so the checkout and
+// the wallet read alike for one payment. The vocabulary is Stripe's (ADR 0019); a canceled payment says why.
+
+import CheckoutText
+import PeableWire
+
+/// How a status looks: its title and line, its tone, and whether the payer is waiting on it.
+public struct StatusVisual: Equatable {
+  public let title: String
+  public let subtitle: String
+  /// `primary`, `warning` or `danger`.
+  public let tone: String
+  /// Something is still happening: the panel shows Bloom's skeleton-free waiting mark, not a result.
+  public let waiting: Bool
+  /// The result's mark when not waiting: `✓`, `!` or `✕`.
+  public let mark: String
+}
+
+/// The methods whose payment takes days, not seconds.
+let DELAYED_METHODS: [String] = ["sepa_debit"]
+
+/// What a `processing` card payment says when the wait may be days (`delayedProcessingNotice` of the SDK): definite when
+/// every offered method is a delayed one, hedged when the payer could also have paid by card.
+public func delayedProcessingNotice(_ intent: PaymentIntent) -> String? {
+  if intent.rail != "card" || intent.status != "processing" { return none }
+  let delayed = intent.payment_method_types.filter { DELAYED_METHODS.contains($0) }
+  if delayed.isEmpty { return none }
+  return delayed.count == intent.payment_method_types.count
+    ? "Bank debit submitted — this can take a few business days."
+    : "If you paid by bank debit, it can take a few business days to complete."
+}
+
+/// The visual of a payment's status, in `locale`.
+public func describeStatus(_ intent: PaymentIntent, _ locale: String) -> StatusVisual {
+  let mark = intent.status == "succeeded" || intent.status == "requires_capture"
+    ? "✓"
+    : (intent.cancellation_reason == "abandoned" || intent.cancellation_reason == "recipient_key_changed" ? "!" : "✕")
+  switch intent.status {
+  case "processing":
+    guard let chain = intent.faircoin else {
+      return StatusVisual(
+        title: t("processingTitle", locale),
+        subtitle: delayedProcessingNotice(intent) ?? t("processingSubtitle", locale),
+        tone: "primary",
+        waiting: true,
+        mark: mark,
+      )
+    }
+    if chain.confirmations > 0 {
+      return StatusVisual(
+        title: t("confirmingTitle", locale),
+        subtitle: t("confirmingSubtitle", locale, ["count": "\(chain.confirmations)", "required": "\(chain.required_confirmations)"]),
+        tone: "primary",
+        waiting: true,
+        mark: mark,
+      )
+    }
+    return StatusVisual(title: t("sentTitle", locale), subtitle: t("sentSubtitle", locale), tone: "primary", waiting: true, mark: mark)
+  case "requires_capture":
+    return StatusVisual(title: t("authorizedTitle", locale), subtitle: t("authorizedSubtitle", locale), tone: "primary", waiting: false, mark: mark)
+  case "succeeded":
+    return StatusVisual(title: t("completeTitle", locale), subtitle: t("completeSubtitle", locale), tone: "primary", waiting: false, mark: mark)
+  case "canceled":
+    // A lapsed request, or one retired because the recipient's key was replaced or its network closed (ADR 0002): no money
+    // moved and the order takes a fresh one.
+    let reason = intent.cancellation_reason ?? ""
+    if reason == "abandoned" || reason == "recipient_key_changed" || reason == "faircoin_network_closed" {
+      return StatusVisual(title: t("requestExpiredTitle", locale), subtitle: t("requestExpiredSubtitle", locale), tone: "warning", waiting: false, mark: mark)
+    }
+    if reason == "underpaid" {
+      return StatusVisual(
+        title: t("failedTitle", locale),
+        subtitle: intent.last_payment_error?.message ?? t("underpaidSubtitle", locale),
+        tone: "danger",
+        waiting: false,
+        mark: mark,
+      )
+    }
+    return StatusVisual(title: t("canceledTitle", locale), subtitle: t("canceledSubtitle", locale), tone: "danger", waiting: false, mark: mark)
+  default:
+    return StatusVisual(title: t("waitingTitle", locale), subtitle: t("waitingSubtitle", locale), tone: "primary", waiting: true, mark: mark)
+  }
+}

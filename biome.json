@@ -46,6 +46,13 @@
   },
   "overrides": [
     {
+      "includes": ["**/bloom.json"],
+      "json": {
+        "parser": { "allowComments": true, "allowTrailingCommas": true },
+        "formatter": { "trailingCommas": "all" }
+      }
+    },
+    {
       "includes": ["packages/frontend/**", "packages/orbit/**"],
       "linter": {
         "rules": {

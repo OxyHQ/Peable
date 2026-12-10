@@ -1,0 +1,27 @@
+import CheckoutClient
+
+// The envelope reading of the SDK's errorFromResponse, and the checkout's normalizeParam (money.test.ts on main).
+
+func summary(_ e: PeableError) -> String { "\(e.status ?? -1) \(e.code ?? "-") \(e.param ?? "-") \(e.message)" }
+
+test("a nested envelope keeps its code, field and message") {
+  let body = "{\"error\":{\"type\":\"invalid_request_error\",\"code\":\"parameter_invalid\",\"param\":\"customer_details[email]\",\"message\":\"Enter your email.\"}}"
+  #expect(summary(peableErrorFrom(status: 400, body: body)) == "400 parameter_invalid customer_details[email] Enter your email.")
+}
+
+test("a flat envelope and an unreadable body") {
+  #expect(summary(peableErrorFrom(status: 429, body: "{\"error\":\"rate_limited\",\"message\":\"Slow down\"}")) == "429 rate_limited - Slow down")
+  #expect(summary(peableErrorFrom(status: 502, body: "<html>")) == "502 - - Peable request failed with status 502")
+}
+
+test("the rate limit is a 429 or its code") {
+  #expect(isRateLimited(PeableError(status: 429, code: none, param: none, message: "")))
+  #expect(isRateLimited(PeableError(status: 400, code: "rate_limit", param: none, message: "")))
+  #expect(!isRateLimited(PeableError(status: 502, code: none, param: none, message: "")))
+}
+
+test("a gateway param in bracket notation is the same field as its dotted name") {
+  #expect(normalizeParam("customer_details[address][line1]") == "customer_details.address.line1")
+  #expect(normalizeParam("line_items[0][quantity]") == "line_items.0.quantity")
+  #expect(normalizeParam("customer_details.email") == "customer_details.email")
+}

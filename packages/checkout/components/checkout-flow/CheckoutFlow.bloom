@@ -1,0 +1,443 @@
+// One checkout session from the order to its end (`src/components/CheckoutPage.tsx` on `main`).
+//
+// Steps: `details` (the payer edits quantities, codes and what the session collects) → `payment` (the order is LOCKED:
+// the gateway created its payment or setup on confirm) → `complete` or `expired`. Every step change is the gateway's
+// answer: `complete` is reached only when a read of the session says so, never because a provider callback resolved.
+
+import CardFields
+import CheckoutClient
+import CheckoutConfig
+import CheckoutDraft
+import CheckoutErrors
+import CheckoutShell
+import CheckoutText
+import DetailsFields
+import OrderLines
+import PaymentPanel
+import PeableMoney
+import PeableWire
+
+/// Where a session stands.
+public enum SessionStep: Equatable {
+  case details
+  case payment
+  case complete
+  case expired
+}
+
+/// The step a session is at, `now` in Unix seconds.
+public func sessionStep(_ session: CheckoutSessionPublic, now: Double) -> SessionStep {
+  if session.status == "complete" { return .complete }
+  if session.status == "expired" || Double(session.expires_at) <= now { return .expired }
+  if session.payment_intent != none || session.setup_intent != none { return .payment }
+  return .details
+}
+
+/// The pay button's words for a session (`submitLabel`).
+public func submitLabel(_ session: CheckoutSessionPublic, _ locale: String) -> String {
+  if session.mode == "setup" { return t("submitSetup", locale) }
+  let amount = formatAmount(session.amount_total, currency: session.currency, locale: locale)
+  switch session.submit_type {
+  case "book": return t("submitBook", locale)
+  case "donate": return t("submitDonate", locale, ["amount": amount])
+  default: return t("submitPay", locale, ["amount": amount])
+  }
+}
+
+/// The method a session starts on: its payment's rail, else the card where it is offered, else FairCoin.
+public func initialMethod(_ session: CheckoutSessionPublic) -> String {
+  if let rail = session.payment_intent?.rail { return rail }
+  return session.payment_method_types.contains("card") ? "card" : "faircoin"
+}
+
+/// How often a setup-mode session is re-read once its confirmation was accepted (`SETUP_POLL_MS`): no socket covers a
+/// SetupIntent, so the page follows the gateway until it completes the session, and stops after `SETUP_FOLLOW_READS`.
+public let SETUP_POLL_MS = 3000.0
+public let SETUP_FOLLOW_READS = 40
+
+/// The tax pricings asked for, numbered: a plain counter, read and bumped by the pricing task only.
+public final class PricingSequence {
+  var latest = 0
+  public init() {}
+  public func next() -> Int {
+    latest += 1
+    return latest
+  }
+  public func isCurrent(_ request: Int) -> Bool { request == latest }
+}
+
+/// The checkout session page.
+public struct CheckoutSessionView: View {
+  public let initialSession: CheckoutSessionPublic
+  public let clientSecret: String
+  /// The embedded frame: no back link of its own, and the host is told of the end instead of the page leaving.
+  public var embedded: Bool = false
+  /// An embedding page's `appearance` (the embed protocol's restyle), over the merchant's branding.
+  public var appearanceOverride: JSONValue? = none
+  /// This page's path, which a bank's page sends a card payer back to (`/c/<session>`, `/embed/<session>`).
+  public var returnPath: String? = none
+  public var onComplete: ((CheckoutSessionPublic) -> Void)? = none
+  public var onExpired: ((CheckoutSessionPublic) -> Void)? = none
+
+  @State private var session: CheckoutSessionPublic = initialSession
+  @State private var draft: DetailsDraft = draftFromSession(initialSession)
+  @State private var fieldError: FieldError? = none
+  @State private var busy = false
+  @State private var now: Double = Date.now.timeIntervalSince1970
+  @State private var method: String = initialMethod(initialSession)
+  @State private var pricing = false
+  /// The newest tax pricing asked for: an older answer that lands after it changes nothing.
+  @State private var pricingSeq = PricingSequence()
+  @State private var lastPriced = ""
+  @State private var ended: SessionStep? = none
+  /// Leaving for the merchant's `success_url` (`redirectTo`): the page says so instead of its result.
+  @State private var redirecting = false
+  /// The provider accepted the setup: the page follows the gateway until it completes the session.
+  @State private var setupAccepted = false
+  @Environment(\.locale) private var pageLocale
+
+  func client() -> PeableCheckoutClient { checkoutClient() }
+  func pageLang() -> String { pageLocale.identifier }
+
+  func refresh() async {
+    if let fresh = try? await client().checkoutSession(session.id, secret: clientSecret) { session = fresh }
+  }
+
+  func taxOn() -> Bool { session.automatic_tax.enabled && session.mode != "setup" }
+
+  func errorFor(_ param: String) -> String? { fieldError?.param == param ? fieldError?.message : none }
+
+  /// A refusal no field of the form shows: said above the button.
+  func generalError() -> String? {
+    guard let refused = fieldError else { return none }
+    guard let param = refused.param else { return refused.message }
+    if detailsFieldNames(session).contains(param) || param == "promotion_code" || param.hasPrefix("line:") { return none }
+    return refused.message
+  }
+
+  func changeQuantity(_ lineId: String, _ quantity: Int) {
+    Task {
+      do {
+        let params = jsonObject(["line_items": jsonOfArray([jsonObject(["id": String.encode(lineId), "quantity": Int.encode(quantity)])])])
+        session = try await client().updateCheckoutSession(session.id, secret: clientSecret, params: params)
+        fieldError = none
+      } catch {
+        let refused = fieldErrorOf(error, fallback: t("loadFailed", pageLang()), locale: pageLang())
+        fieldError = FieldError(param: "line:\(lineId)", message: refused.message)
+      }
+    }
+  }
+
+  func applyPromotionCode(_ code: String) async {
+    do {
+      session = try await client().updateCheckoutSession(session.id, secret: clientSecret, params: jsonObject(["promotion_code": String.encode(code)]))
+      fieldError = none
+    } catch {
+      let refused = fieldErrorOf(error, fallback: t("loadFailed", pageLang()), locale: pageLang())
+      fieldError = FieldError(param: (refused.param ?? "").hasPrefix("promotion_code") ? "promotion_code" : refused.param, message: refused.message)
+    }
+  }
+
+  func submit() {
+    if busy { return }
+    busy = true
+    fieldError = none
+    let sent = paramsFromDraft(draft, session)
+    Task {
+      do {
+        let id = session.id
+        let twoMethods = session.payment_method_types.count > 1
+        if !sent.params.isEmpty {
+          let updated = try await client().updateCheckoutSession(id, secret: clientSecret, params: jsonObject(sent.params))
+          session = updated
+        }
+        // The language the payer reads this page in: a customer checkout creates keeps it, and the order's emails use it.
+        var confirm: [String: JSONValue] = ["locale": String.encode(pageLang())]
+        if twoMethods { confirm["payment_method_type"] = String.encode(method) }
+        let confirmed = try await client().confirmCheckoutSession(id, secret: clientSecret, params: jsonObject(confirm))
+        session = confirmed
+      } catch {
+        // The order moved under the payer (a double submit, another tab): show it as it is now.
+        if peableErrorOf(error).code == "checkout_session_changed" { await refresh() }
+        let refused = fieldErrorOf(error, fallback: t("confirmFailed", pageLang()), locale: pageLang())
+        // A custom field refused by its position in the request is shown at its key.
+        var shown = refused
+        if let param = refused.param, param.hasPrefix("custom_fields.") {
+          let index = param.droppingPrefix("custom_fields.").components(separatedBy: ".").first ?? ""
+          if let at = Int(index), at < sent.customKeys.count {
+            shown = FieldError(param: "custom_fields.\(sent.customKeys[at])", message: refused.message)
+          }
+        }
+        fieldError = shown
+      }
+      busy = false
+    }
+  }
+
+  /// Price the order again: what the payer does after a tax failure that was not theirs.
+  func retryTax() {
+    if busy { return }
+    busy = true
+    pricing = true
+    Task {
+      do {
+        let address = addressParams(draft.address) ?? jsonObject([:])
+        session = try await client().updateCheckoutSession(session.id, secret: clientSecret, params: jsonObject(["customer_details": jsonObject(["address": address])]))
+        fieldError = none
+      } catch {
+        fieldError = fieldErrorOf(error, fallback: t("loadFailed", pageLang()), locale: pageLang())
+      }
+      busy = false
+      pricing = false
+    }
+  }
+
+  /// The payer chose the other method after confirming: the gateway replaces the unpaid payment.
+  func switchMethod(_ next: String) {
+    busy = true
+    fieldError = none
+    Task {
+      do {
+        session = try await client().confirmCheckoutSession(
+          session.id,
+          secret: clientSecret,
+          params: jsonObject(["payment_method_type": String.encode(next), "locale": String.encode(pageLang())]),
+        )
+        method = next
+      } catch {
+        fieldError = fieldErrorOf(error, fallback: t("confirmFailed", pageLang()), locale: pageLang())
+      }
+      busy = false
+    }
+  }
+
+  /// The other method of a payment not yet paid, where the order offers two.
+  func otherMethod() -> String? {
+    guard let paying = session.payment_intent else { return none }
+    if paying.status == "processing" || paying.status == "succeeded" || session.payment_method_types.count < 2 { return none }
+    return paying.rail == "card" ? "faircoin" : "card"
+  }
+
+  /// The end, once, and only as the gateway reported it.
+  func reachEnd(_ step: SessionStep) {
+    if step != .complete && step != .expired { return }
+    if ended == step { return }
+    ended = step
+    if step == .expired {
+      onExpired?(session)
+      return
+    }
+    onComplete?(session)
+    // The embedded frame never navigates itself: the host is told, and acts.
+    if embedded { return }
+    if let next = session.success_url, let url = URL.parse(next), Browser.open(url, target: .sameTab) {
+      redirecting = true
+    }
+  }
+
+  public var body: some View {
+    let locale = pageLocale.identifier
+    let step = sessionStep(session, now: now)
+    let draftCountry = draft.address.country.trimmed().uppercased()
+    let taxReady = !taxOn() || (session.automatic_tax.status == "complete" && !pricing)
+    let taxFailed = taxOn() && session.automatic_tax.status == "failed"
+    let label = submitLabel(session, locale)
+    VStack(alignment: .leading, spacing: .lg) {
+      if !embedded && (step == .details || step == .expired), let back = session.cancel_url {
+        Text("← \(t("backTo", locale, ["merchant": session.merchant.name]))").font(.sm).foreground(.muted).link(back)
+      }
+      BrandHeader(merchant: session.merchant, branding: session.branding, livemode: session.livemode)
+      switch step {
+      case .complete:
+        VStack(spacing: .xs) {
+          Text(redirecting ? t("redirecting", locale) : t("sessionCompleteTitle", locale)).font(.title2).weight(.semibold).role(.header)
+          if !redirecting {
+            Text(
+              session.mode == "setup"
+                ? t("sessionCompleteSetup", locale)
+                : (session.payment_status == "unpaid" ? t("sessionCompleteUnpaid", locale) : t("sessionCompletePaid", locale)),
+            )
+            .textAlign(.center)
+            if let message = session.confirmation_message { Text(message).textAlign(.center) }
+          }
+        }
+        .align(.center)
+        .padding(.vertical, .xl)
+        .padding(.horizontal, .lg)
+        .frame(width: .full)
+        .background(.surfaceFill)
+        .border(.border, .hairline)
+        .corner(.md)
+      case .expired:
+        VStack(spacing: .xs) {
+          Text(t("sessionExpiredTitle", locale)).font(.title2).weight(.semibold).role(.header)
+          Text(t("sessionExpiredBody", locale)).textAlign(.center)
+          if embedded, let back = session.cancel_url {
+            Text("← \(t("backTo", locale, ["merchant": session.merchant.name]))").font(.sm).foreground(.muted).link(back)
+          }
+        }
+        .align(.center)
+        .padding(.vertical, .xl)
+        .padding(.horizontal, .lg)
+        .frame(width: .full)
+        .background(.surfaceFill)
+        .border(.border, .hairline)
+        .corner(.md)
+      default:
+        HStack(alignment: .top, spacing: .xl) {
+          OrderSummary(
+            session: session,
+            editable: step == .details && !busy,
+            taxReady: taxReady,
+            errors: fieldError?.param.map { [$0: fieldError?.message ?? ""] } ?? [:],
+            onQuantity: { line, quantity in changeQuantity(line, quantity) },
+            onPromotionCode: { code in await applyPromotionCode(code) },
+          )
+          .frame(width: .full)
+          .alignSelf(.start)
+          .when(.lg) { v in v.frame(width: "1/2") }
+          VStack(alignment: .leading, spacing: .sm) {
+            if step == .details {
+              DetailsForm(session: session, draft: $draft, errorFor: { param in errorFor(param) }, disabled: busy)
+              if session.mode != "setup" {
+                PaymentMethodChoice(methods: session.payment_method_types, value: $method, faircoin: session.faircoin, disabled: busy)
+              }
+              if session.automatic_tax.enabled && session.automatic_tax.status == "requires_location_inputs" {
+                HintLine(text: t("taxNeedsAddress", locale))
+              }
+              if taxFailed { ErrorNotice(text: t("taxFailed", locale)) }
+              if let general = generalError() { ErrorNotice(text: general) }
+              if taxFailed {
+                Button(t("taxRetry", locale)).style(.plain).disabled(pricing || busy).onPress { retryTax() }
+              }
+              Button(busy ? t("submitting", locale) : (taxReady ? label : t("taxCalculating", locale)))
+                .style(.solid)
+                .size(.lg)
+                .frame(width: .full)
+                .disabled(busy || !taxReady)
+                .onPress { if taxReady { submit() } }
+            } else {
+              SectionHeading(text: t("paymentHeading", locale))
+              if let setup = session.setup_intent {
+                // Saving a card (`SetupPayment`): the provider's fields over the SetupIntent's credential, then its
+                // `confirmSetup`; the session completes when the gateway has seen the provider's verified result.
+                CardFields(
+                  readAction: { try await client().setupClientAction(setup.id, secret: setup.client_secret) },
+                  mode: "setup",
+                  submitLabel: label,
+                  appearance: providerAppearance(session.branding, override: appearanceOverride),
+                  returnPath: returnPath ?? "/c/\(session.id)",
+                  onAccepted: {
+                    setupAccepted = true
+                    Task { await refresh() }
+                  },
+                )
+                .id(setup.id)
+              } else if let paying = session.payment_intent {
+                CheckoutView(
+                  initial: paying,
+                  submitLabel: label,
+                  appearance: providerAppearance(session.branding, override: appearanceOverride),
+                  returnPath: returnPath ?? "/c/\(session.id)",
+                  onIntentChange: { _ in Task { await refresh() } },
+                )
+                .id(paying.id)
+                if let other = otherMethod(), !(other == "faircoin" && faircoinUnavailableText(session.faircoin, locale) != none) {
+                  Button(other == "faircoin" ? t("payWithFaircoinInstead", locale) : t("payByCardInstead", locale))
+                    .style(.plain)
+                    .disabled(busy)
+                    .onPress { switchMethod(other) }
+                }
+                if let general = generalError() { ErrorNotice(text: general) }
+              }
+            }
+          }
+          .frame(width: .full)
+          .when(.lg) { v in v.frame(width: "1/2") }
+        }
+        .axis(.vertical)
+        .when(.lg) { v in v.axis(.horizontal) }
+        .frame(width: .full)
+      }
+      CheckoutFooter()
+    }
+    .frame(width: .full)
+    .onChange(of: initialSession) { _, fresh in
+      session = fresh
+      draft = draftFromSession(fresh)
+      fieldError = none
+    }
+    .onChange(of: sessionStep(session, now: now)) { _, next in reachEnd(next) }
+    .task { reachEnd(sessionStep(session, now: now)) }
+    // Expiry: wake at `expires_at` so the page says so. The clock decides the wording; no request.
+    .task(id: "\(session.status)-\(session.expires_at)") {
+      if session.status != "open" { return }
+      let wait = (Double(session.expires_at) - Date.now.timeIntervalSince1970) * 1000.0 + 250.0
+      if wait <= 0 { return }
+      do {
+        try await sleep(for: .milliseconds(min(wait, 2147483647.0)))
+      } catch {
+        return
+      }
+      now = Date.now.timeIntervalSince1970
+    }
+    // An accepted setup has no push: the session is read every `SETUP_POLL_MS` until the gateway completes it.
+    .task(id: "setup-\(setupAccepted)-\(session.status)") {
+      if !setupAccepted || session.status != "open" { return }
+      var reads = 0
+      while reads < SETUP_FOLLOW_READS && session.status == "open" {
+        do {
+          try await sleep(for: .milliseconds(SETUP_POLL_MS))
+        } catch {
+          return
+        }
+        await refresh()
+        reads += 1
+      }
+    }
+    // How a payment's SESSION stands is never asked on a clock: the payment's push and the payer coming back read it.
+    .task(id: "return-\(sessionStep(session, now: now) == .payment)") {
+      if sessionStep(session, now: now) != .payment { return }
+      var last = 0.0
+      let stop = AppLifecycle.onForeground {
+        let at = Date.now.millisecondsSince1970
+        if at - last < RETURN_REFETCH_MIN_GAP_MS { return }
+        last = at
+        Task { await refresh() }
+      }
+      defer { stop() }
+      await Task.cancellation
+    }
+    // The price follows the country: tax is computed as soon as the payer picks (or changes) it, before a total is shown.
+    .task(id: "tax-\(draft.address.country)-\(draft.address.postal_code)-\(draft.address.state)-\(sessionStep(session, now: now) == .details)") {
+      let country = draft.address.country.trimmed().uppercased()
+      if !taxOn() || sessionStep(session, now: now) != .details || country.count != 2 { return }
+      let signature = "\(country)|\(draft.address.postal_code.trimmed())|\(draft.address.state.trimmed())"
+      let priced = session.customer_details.address
+      let known = "\(priced?.country ?? "")|\(priced?.postal_code ?? "")|\(priced?.state ?? "")"
+      if signature == lastPriced || signature == known { return }
+      let request = pricingSeq.next()
+      do {
+        try await sleep(for: .milliseconds(350))
+      } catch {
+        return
+      }
+      lastPriced = signature
+      pricing = true
+      do {
+        let address = addressParams(draft.address) ?? jsonObject([:])
+        let next = try await client().updateCheckoutSession(session.id, secret: clientSecret, params: jsonObject(["customer_details": jsonObject(["address": address])]))
+        if pricingSeq.isCurrent(request) {
+          session = next
+          fieldError = none
+        }
+      } catch {
+        if pricingSeq.isCurrent(request) {
+          lastPriced = ""
+          fieldError = fieldErrorOf(error, fallback: t("loadFailed", pageLang()), locale: pageLang())
+        }
+      }
+      if pricingSeq.isCurrent(request) { pricing = false }
+    }
+  }
+}

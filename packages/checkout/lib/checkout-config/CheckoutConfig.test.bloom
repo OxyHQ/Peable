@@ -1,0 +1,15 @@
+import CheckoutConfig
+
+@MainActor
+func handedSecret() -> String? {
+  handOff("/c/cs_1", "cs", "cs_1_secret_a")
+  return fragmentValue("cs", path: "/c/cs_1")
+}
+
+@MainActor
+func otherPageSecret() -> String? { fragmentValue("cs", path: "/c/cs_2") }
+
+test("a page this app opened reads the secret it was handed, and only its own") {
+  #expect(await handedSecret() == "cs_1_secret_a")
+  #expect(await otherPageSecret() == none)
+}

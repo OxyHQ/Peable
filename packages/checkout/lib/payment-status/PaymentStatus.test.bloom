@@ -1,0 +1,39 @@
+import PaymentStatus
+import PeableWire
+
+// The statuses of src/components/StatusPanel.tsx on main (its test reads them through the catalog; here the keys).
+
+func intent(_ status: String, rail: String = "faircoin", reason: String? = none, confirmations: Int = 0, methods: String = "") -> PaymentIntent {
+  let chain = rail == "faircoin"
+    ? "{\"network\":\"testnet\",\"address\":\"T1\",\"outputs\":[{\"address\":\"T1\",\"amount\":\"1\"}],\"txid\":null,\"confirmations\":\(confirmations),\"required_confirmations\":6,\"quote\":null}"
+    : "null"
+  let types = methods.isEmpty ? "[\"\(rail)\"]" : methods
+  let reasonJSON = reason.map { "\"\($0)\"" } ?? "null"
+  let text = "{\"id\":\"pi_1\",\"livemode\":false,\"status\":\"\(status)\",\"rail\":\"\(rail)\",\"payment_method_types\":\(types),\"amount\":\"1\",\"currency\":\"FAIR\",\"last_payment_error\":null,\"cancellation_reason\":\(reasonJSON),\"faircoin\":\(chain),\"client_secret\":\"s\",\"expires_at\":null}"
+  return (try? JSON.decode(PaymentIntent.self, from: text)) ?? fatal("fixture")
+}
+
+func seen(_ i: PaymentIntent) -> String {
+  let v = describeStatus(i, "en")
+  return "\(v.title) \(v.tone) \(v.waiting) \(v.mark)"
+}
+
+test("a FairCoin payment sent, then confirming") {
+  #expect(seen(intent("processing")) == "sentTitle primary true ✕")
+  #expect(seen(intent("processing", confirmations: 2)) == "confirmingTitle primary true ✕")
+}
+
+test("done, authorized and the reasons a payment was canceled") {
+  #expect(seen(intent("succeeded")) == "completeTitle primary false ✓")
+  #expect(seen(intent("requires_capture")) == "authorizedTitle primary false ✓")
+  #expect(seen(intent("canceled", reason: "abandoned")) == "requestExpiredTitle warning false !")
+  #expect(seen(intent("canceled", reason: "underpaid")) == "failedTitle danger false ✕")
+  #expect(seen(intent("canceled")) == "canceledTitle danger false ✕")
+  #expect(seen(intent("requires_action")) == "waitingTitle primary true ✕")
+}
+
+test("a bank debit says it takes days, hedged when a card was possible") {
+  #expect(delayedProcessingNotice(intent("processing", rail: "card", methods: "[\"sepa_debit\"]")) == "Bank debit submitted — this can take a few business days.")
+  #expect(delayedProcessingNotice(intent("processing", rail: "card", methods: "[\"card\",\"sepa_debit\"]")) == "If you paid by bank debit, it can take a few business days to complete.")
+  #expect(delayedProcessingNotice(intent("processing", rail: "card", methods: "[\"card\"]")) == none)
+}
