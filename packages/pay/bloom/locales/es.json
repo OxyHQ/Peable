@@ -2,5 +2,17 @@
   "amount": {
     "invalid": "Eso no parece un importe",
     "tooSmall": "Escribe un importe mayor que cero"
+  },
+  "checkout": {
+    "subtotal": "Subtotal",
+    "discount": "Descuento",
+    "shipping": "Envío",
+    "tax": "Impuestos",
+    "total": "Total",
+    "pay": "Pagar {amount}",
+    "payWith": "Pagar con",
+    "faircoinDetail": "Con la cartera Peable",
+    "card": "Tarjeta",
+    "cardUnavailable": "Aún no disponible aquí"
   }
 }
