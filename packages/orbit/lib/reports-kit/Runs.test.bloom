@@ -1,0 +1,126 @@
+import OrbitApi
+import ReportsKit
+
+let OCT_1 = 1790812800
+let NOV_1 = 1793491200
+let NOV_3 = 1793664000
+let NOW = NOV_3 + 12 * 3600
+
+func run(status: String = "pending", start: Int = OCT_1, end: Int = NOV_1, result: ReportFile? = none) -> ReportRun {
+  ReportRun(
+    id: "frr_1",
+    reportType: "payments.itemized.1",
+    parameters: ReportRunParameters(intervalStart: start, intervalEnd: end, currency: none, columns: none),
+    status: status,
+    error: none,
+    result: result,
+    created: NOW,
+  )
+}
+
+let FILE = ReportFile(id: "file_1", filename: "payments.itemized.1-frr_1.csv", status: "available")
+
+// The request as the wire carries it: a struct's `==` tells an option left out from one computed as none (B-gap), the wire does not.
+func runWire(_ build: ReportRunBuild) -> String {
+  switch build {
+  case let .ok(request): return JSON.encode(JSONValue.self, request.json())
+  case let .invalid(error): return reportFormErrorKey(error)
+  }
+}
+
+let FORM = ReportRunForm(reportType: "payments.itemized.1", start: "2026-10-01", end: "2026-10-31")
+
+test("reads a real UTC day and refuses anything else") {
+  #expect(utcMidnight("2026-10-01") == OCT_1)
+  #expect(utcMidnight("2026-02-31") == none)
+  #expect(utcMidnight("1/10/2026") == none)
+}
+
+test("ends the interval at the midnight after the last day, inclusive on screen") {
+  #expect(runWire(buildReportRunBody(FORM, now: NOW)) == runWire(ReportRunBuild.ok(ReportRunRequest(reportType: "payments.itemized.1", intervalStart: OCT_1, intervalEnd: NOV_1, currency: none, columns: none))))
+}
+
+test("caps a report of today at now, and carries a currency when chosen") {
+  var form = FORM
+  form.start = "2026-11-03"
+  form.end = "2026-11-03"
+  form.currency = "EUR"
+  #expect(runWire(buildReportRunBody(form, now: NOW)) == runWire(ReportRunBuild.ok(ReportRunRequest(reportType: "payments.itemized.1", intervalStart: NOV_3, intervalEnd: NOW, currency: "EUR", columns: none))))
+}
+
+test("names what is wrong") {
+  var noType = FORM
+  noType.reportType = ""
+  #expect(buildReportRunBody(noType, now: NOW) == ReportRunBuild.invalid(ReportRunFormError.missingType))
+  var badStart = FORM
+  badStart.start = "soon"
+  #expect(buildReportRunBody(badStart, now: NOW) == ReportRunBuild.invalid(ReportRunFormError.start))
+  var noEnd = FORM
+  noEnd.end = ""
+  #expect(buildReportRunBody(noEnd, now: NOW) == ReportRunBuild.invalid(ReportRunFormError.end))
+  var backwards = FORM
+  backwards.end = "2026-09-30"
+  #expect(buildReportRunBody(backwards, now: NOW) == ReportRunBuild.invalid(ReportRunFormError.order))
+  var later = FORM
+  later.start = "2026-12-01"
+  later.end = "2026-12-02"
+  #expect(buildReportRunBody(later, now: NOW) == ReportRunBuild.invalid(ReportRunFormError.future))
+}
+
+test("keeps refreshing while any run is pending") {
+  #expect(hasPendingRuns([run(status: "succeeded"), run()]))
+  #expect(!hasPendingRuns([run(status: "failed")]))
+}
+
+test("offers the file of a succeeded run only while it is available") {
+  #expect(downloadableFile(run(status: "succeeded", result: FILE)) == ReportFileRef(id: "file_1", filename: "payments.itemized.1-frr_1.csv"))
+  #expect(downloadableFile(run(status: "succeeded", result: ReportFile(id: "file_1", filename: none, status: "removed"))) == none)
+  #expect(downloadableFile(run(status: "succeeded", result: ReportFile(id: "file_1", filename: none, status: "available")))?.filename == "frr_1.csv")
+  #expect(downloadableFile(run()) == none)
+}
+
+test("shows the interval with its last day inclusive") {
+  #expect(intervalLabel(run().parameters) == "2026-10-01 – 2026-10-31")
+  #expect(intervalLabel(run(end: NOW).parameters) == "2026-10-01 – 2026-11-03")
+}
+
+test("names the report by its type, and the id when the type is unknown") {
+  let types = [ReportType(id: "balance.summary.1", name: "Balance summary", dataAvailableStart: 0, dataAvailableEnd: none)]
+  #expect(reportTypeName(types, "balance.summary.1") == "Balance summary")
+  #expect(reportTypeName(types, "payouts.itemized.1") == "payouts.itemized.1")
+}
+
+test("carries the chosen columns, or none for the defaults, in one request for a run and a download") {
+  let form = ReportRunForm(reportType: "refunds.itemized.1", start: "2026-10-01", end: "2026-10-31")
+  #expect(runWire(buildReportRunBody(form, now: NOW)) == runWire(ReportRunBuild.ok(ReportRunRequest(reportType: "refunds.itemized.1", intervalStart: OCT_1, intervalEnd: NOV_1, currency: none, columns: none))))
+  var chosen = form
+  chosen.columns = ["refund_id", "amount"]
+  #expect(runWire(buildReportRunBody(chosen, now: NOW)) == runWire(ReportRunBuild.ok(ReportRunRequest(reportType: "refunds.itemized.1", intervalStart: OCT_1, intervalEnd: NOV_1, currency: none, columns: ["refund_id", "amount"]))))
+  #expect(downloadFilename(form) == "refunds.itemized.1_2026-10-01_2026-10-31.csv")
+}
+
+test("writes a run's body in the wire's shape, a currency and columns only when chosen") {
+  let plain = ReportRunRequest(reportType: "balance.summary.1", intervalStart: OCT_1, intervalEnd: NOV_1)
+  #expect(JSON.encode(JSONValue.self, plain.json()) == "{\"report_type\":\"balance.summary.1\",\"parameters\":{\"interval_start\":1790812800,\"interval_end\":1793491200}}")
+  let full = ReportRunRequest(reportType: "balance.summary.1", intervalStart: OCT_1, intervalEnd: NOV_1, currency: "EUR", columns: ["a"])
+  #expect(full.json()["parameters"]?["currency"]?.string == "EUR")
+  #expect(full.json()["parameters"]?["columns"]?[0]?.string == "a")
+}
+
+test("counts today in the last N days") {
+  #expect(presetDays("last7", now: NOW) == ReportDays(start: "2026-10-28", end: "2026-11-03"))
+  #expect(presetDays("last30", now: NOW) == ReportDays(start: "2026-10-05", end: "2026-11-03"))
+}
+
+test("spans calendar months in UTC, across a year boundary too") {
+  #expect(presetDays("thisMonth", now: NOW) == ReportDays(start: "2026-11-01", end: "2026-11-03"))
+  #expect(presetDays("lastMonth", now: NOW) == ReportDays(start: "2026-10-01", end: "2026-10-31"))
+  // 2027-01-10
+  #expect(presetDays("lastMonth", now: 1799539200) == ReportDays(start: "2026-12-01", end: "2026-12-31"))
+}
+
+test("keeps one Idempotency-Key in a UUID's form") {
+  let key = newIdempotencyKey()
+  #expect(key.count == 36)
+  #expect(key != newIdempotencyKey())
+}

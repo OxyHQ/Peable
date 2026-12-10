@@ -1,0 +1,169 @@
+// The Reports screen's decisions, pure (`src/reports/runs.ts`, its tests beside): turning the form into the ONE request both ways of getting
+// a report take (a run, `POST …/reporting/report_runs`, and a download, `GET …/reporting/report_types/:id/csv`), the period presets, wording a
+// run, and whether the list must keep refreshing.
+
+import OrbitApi
+
+let DAY = 86400
+
+/// The report form: the type, the first and last days (`YYYY-MM-DD`, UTC, the last INCLUSIVE), the currency (`""` for every one), and the
+/// columns to write in the layout's order (none for the report's defaults).
+public struct ReportRunForm: Equatable {
+  public var reportType: String
+  public var start: String
+  public var end: String
+  public var currency: String = ""
+  public var columns: [String]? = none
+}
+
+/// What is wrong with the form.
+public enum ReportRunFormError: Equatable {
+  case missingType
+  case start
+  case end
+  case order
+  case future
+}
+
+/// The form as a request, or what is wrong with it.
+public enum ReportRunBuild: Equatable {
+  case ok(ReportRunRequest)
+  case invalid(ReportRunFormError)
+}
+
+/// The catalog key of a form error (`REPORT_FORM_ERRORS`).
+public func reportFormErrorKey(_ error: ReportRunFormError) -> String {
+  switch error {
+  case .missingType: return "reports.invalid.type"
+  case .start: return "reports.invalid.start"
+  case .end: return "reports.invalid.end"
+  case .order: return "reports.invalid.order"
+  case .future: return "reports.invalid.future"
+  }
+}
+
+/// `n` written with at least two digits.
+func twoDigits(_ n: Int) -> String { "\(n)".paddingStart(to: 2, with: "0") }
+
+/// The UTC day holding `seconds`, as `YYYY-MM-DD` (`utcDay`).
+public func utcDay(_ seconds: Int) -> String {
+  let parts = Date(timeIntervalSince1970: Double(seconds)).components(utc: true)
+  return "\("\(parts.year)".paddingStart(to: 4, with: "0"))-\(twoDigits(parts.month))-\(twoDigits(parts.day))"
+}
+
+/// Unix seconds of a UTC calendar day's midnight (`month` 1–12).
+func utcMidnightOf(_ year: Int, _ month: Int, _ day: Int) -> Int {
+  Int(Calendar(utc: true).date(year: year, month: month, day: day).timeIntervalSince1970)
+}
+
+/// `YYYY-MM-DD` as the Unix seconds of its UTC midnight, or `none` for anything else: a day that does not round-trip (2026-02-31) is not a day.
+public func utcMidnight(_ day: String) -> Int? {
+  guard let shape = try? Regex.compile("^\\d{4}-\\d{2}-\\d{2}$"), shape.isMatch(day) else { return none }
+  let parts = day.components(separatedBy: "-")
+  guard let year = Int(parts[0]), let month = Int(parts[1]), let date = Int(parts[2]) else { return none }
+  if month < 1 || month > 12 || date < 1 || date > 31 { return none }
+  let seconds = utcMidnightOf(year, month, date)
+  return utcDay(seconds) == day ? seconds : none
+}
+
+/// The request for what the form says. The last day is inclusive on screen, so `interval_end` is the midnight AFTER it, capped at `now`:
+/// the gateway refuses an interval that ends in the future (a report of today covers today so far).
+public func buildReportRunBody(_ form: ReportRunForm, now: Int) -> ReportRunBuild {
+  if form.reportType.isEmpty { return .invalid(.missingType) }
+  guard let start = utcMidnight(form.start.trimmed()) else { return .invalid(.start) }
+  guard let lastDay = utcMidnight(form.end.trimmed()) else { return .invalid(.end) }
+  if lastDay < start { return .invalid(.order) }
+  if start >= now { return .invalid(.future) }
+  return .ok(ReportRunRequest(
+    reportType: form.reportType,
+    intervalStart: start,
+    intervalEnd: min(lastDay + DAY, now),
+    currency: form.currency.isEmpty ? none : form.currency,
+    columns: form.columns,
+  ))
+}
+
+/// A run's status in words (`reports.status.*`).
+public func reportRunStatusLabel(_ status: String) -> String {
+  let key = "reports.status.\(status)"
+  let label = String(localized: key)
+  return label == key ? status : label
+}
+
+/// A run's status tone.
+public func reportRunStatusTone(_ status: String) -> Tone {
+  switch status {
+  case "pending": return .info
+  case "succeeded": return .success
+  case "failed": return .danger
+  default: return .neutral
+  }
+}
+
+/// A run's report, by the name its type carries; the id when the type is unknown here.
+public func reportTypeName(_ types: [ReportType], _ id: String) -> String {
+  types.first(where: { $0.id == id })?.name ?? id
+}
+
+/// Whether any run is still being produced: the list refreshes until none is.
+public func hasPendingRuns(_ runs: [ReportRun]) -> Bool { runs.contains(where: { $0.status == "pending" }) }
+
+/// How often the list refreshes while a run is pending, in milliseconds.
+public let REPORT_POLL_MS = 3000.0
+
+/// How many runs the screen shows: the newest page, which is what a merchant is waiting on.
+public let REPORT_RUNS_PAGE = 50
+
+/// How many schedules the screen shows: a merchant keeps a handful.
+public let REPORT_SCHEDULES_PAGE = 100
+
+/// A run's file to download: succeeded, with an available file.
+public struct ReportFileRef: Equatable {
+  public let id: String
+  public let filename: String
+}
+
+/// The run's CSV, when it can be downloaded: succeeded, with an available file.
+public func downloadableFile(_ run: ReportRun) -> ReportFileRef? {
+  guard run.status == "succeeded", let file = run.result, file.status == "available" else { return none }
+  return ReportFileRef(id: file.id, filename: file.filename ?? "\(run.id).csv")
+}
+
+/// `2026-10-01 – 2026-10-31` for a run's interval, the last day shown inclusive: an end at midnight closes the day before it, one inside a
+/// day closes that day.
+public func intervalLabel(_ parameters: ReportRunParameters) -> String {
+  let start = parameters.intervalStart
+  let end = parameters.intervalEnd
+  let last = end % DAY == 0 ? end - DAY : end
+  return "\(utcDay(start)) – \(utcDay(max(start, last)))"
+}
+
+/// The period presets, in the order they are offered.
+public let REPORT_PRESETS: [String] = ["last7", "last30", "thisMonth", "lastMonth"]
+
+/// A preset's first and last days (both inclusive, UTC), relative to `now`, today included.
+public struct ReportDays: Equatable {
+  public let start: String
+  public let end: String
+}
+
+public func presetDays(_ preset: String, now: Int) -> ReportDays {
+  let today = Date(timeIntervalSince1970: Double(now)).components(utc: true)
+  let monthStart = utcMidnightOf(today.year, today.month, 1)
+  switch preset {
+  case "last7":
+    return ReportDays(start: utcDay(now - 6 * DAY), end: utcDay(now))
+  case "last30":
+    return ReportDays(start: utcDay(now - 29 * DAY), end: utcDay(now))
+  case "lastMonth":
+    let previous = today.month == 1 ? utcMidnightOf(today.year - 1, 12, 1) : utcMidnightOf(today.year, today.month - 1, 1)
+    return ReportDays(start: utcDay(previous), end: utcDay(monthStart - DAY))
+  default:
+    return ReportDays(start: utcDay(monthStart), end: utcDay(now))
+  }
+}
+
+/// What a downloaded report is saved as: `payments.itemized.1_2026-10-01_2026-10-31.csv`.
+public func downloadFilename(_ form: ReportRunForm) -> String {
+  "\(form.reportType)_\(form.start.trimmed())_\(form.end.trimmed()).csv"
+}

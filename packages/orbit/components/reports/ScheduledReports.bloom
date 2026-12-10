@@ -1,0 +1,448 @@
+// The Scheduled reports section (`src/reports/ScheduledReports.tsx`): the merchant's schedules, their actions, and the form that creates or
+// edits one. Writing a schedule is `configure`, not `read` like a one-off run: a schedule is standing configuration of the application that
+// keeps producing runs and mails people in the merchant's name. Reading schedules is `read`.
+//
+// TODO(peable: Orbit's permissions): the original offers a schedule's writes only to a person whose membership allows `configure`
+// (`useDashboardPermissions`, over the application's `callerMembership.permissions`), with the "configureOnly" notice otherwise. ScopeKit does
+// not keep that membership yet, so every write is offered and the gateway's 403 is said in its own words.
+
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+import ReportsKit
+
+let SCHEDULE_INTERVALS: [String] = ["daily", "weekly", "monthly"]
+let SCHEDULE_LANGUAGES: [String] = ["en", "es"]
+
+/// A save and the `Idempotency-Key` it keeps until the gateway answers.
+struct PendingSave: Equatable {
+  let key: String
+  let request: ReportScheduleRequest
+}
+
+/// Creates or edits a schedule (`ScheduleForm`). The form keeps one `Idempotency-Key` per request until the gateway answers it, so retrying
+/// an unknown outcome never makes a second schedule.
+struct ScheduleForm: View {
+  let scope: DashboardScope
+  let types: [ReportType]
+  /// The schedule being edited; none creates one.
+  let editing: ReportSchedule?
+  let onDone: () -> Void
+  @Environment(\.locale) private var pageLocale
+  @State private var form: ReportScheduleForm? = none
+  @State private var columnSet = ""
+  @State private var invalid: ReportScheduleFormError? = none
+  @State private var pending: PendingSave? = none
+  @State private var saving = false
+  @State private var failureText: String? = none
+
+  func initialForm() -> ReportScheduleForm {
+    if let schedule = editing { return scheduleForm(schedule) }
+    return emptyScheduleForm(types.first?.id ?? "", pageLocale.identifier)
+  }
+
+  func shown() -> ReportScheduleForm { form ?? initialForm() }
+
+  func shownColumnSet() -> String {
+    if !columnSet.isEmpty { return columnSet }
+    return editing?.parameters.columns != none ? "all" : "default"
+  }
+
+  func update(_ change: (ReportScheduleForm) -> ReportScheduleForm) {
+    var next = shown()
+    form = change(next)
+  }
+
+  func save(_ request: PendingSave) {
+    saving = true
+    Task {
+      do {
+        let api = OrbitSession.shared.dashboard()
+        if let schedule = editing {
+          let _ = try await api.updateReportSchedule(scope, schedule.id, request.request, idempotencyKey: request.key)
+          toast(String(localized: "reports.schedules.saved"), type: "success")
+        } else {
+          let created = try await api.createReportSchedule(scope, request.request, idempotencyKey: request.key)
+          toast(String(localized: "reports.schedules.created", args: ["date": formatInstant(created.nextRunAt)]), type: "success")
+        }
+        pending = none
+        failureText = none
+        saving = false
+        onDone()
+      } catch {
+        failureText = describeError(error, fallback: String(localized: "reports.schedules.saveFailed"))
+        // An answer means the gateway decided; only an unknown outcome keeps the key.
+        if gatewayDecided(error) { pending = none }
+        saving = false
+      }
+    }
+  }
+
+  func submit() {
+    if let retry = pending {
+      save(retry)
+      return
+    }
+    var asked = shown()
+    let selected = types.first(where: { $0.id == asked.reportType })
+    asked.columns = shownColumnSet() == "all" ? selected?.columns : none
+    switch buildReportScheduleBody(asked) {
+    case let .invalid(problem):
+      invalid = problem
+    case let .ok(body):
+      invalid = none
+      let request = PendingSave(key: newIdempotencyKey(), request: body)
+      pending = request
+      save(request)
+    }
+  }
+
+  func hint(_ fields: [ReportScheduleFormError]) -> String? {
+    guard let problem = invalid, fields.contains(problem) else { return none }
+    return String(localized: scheduleFormErrorKey(problem), args: ["max": "\(REPORT_SCHEDULE_MAX_RECIPIENTS)"])
+  }
+
+  /// A cadence's words as a choice names it, with the anchor the form holds.
+  func cadenceChoice(_ interval: String, _ current: ReportScheduleForm) -> String {
+    cadenceLabel(ReportScheduleCadence(
+      interval: interval,
+      weeklyAnchor: interval == "weekly" ? current.weeklyAnchor : none,
+      monthlyAnchor: interval == "monthly" ? (Int(current.monthlyAnchor) ?? 1) : none,
+    ))
+  }
+
+  var body: some View {
+    let current = shown()
+    let locked = pending != none || saving
+    let monthHint = hint([.monthlyAnchor])
+    let zoneHint = hint([.timezone])
+    let recipientsHint = hint([.recipient, .duplicateRecipient, .tooManyRecipients])
+    VStack(alignment: .leading, spacing: .lg) {
+      Text(editing != none ? String(localized: "reports.schedules.form.editTitle") : String(localized: "reports.schedules.form.createTitle"))
+        .font("body")
+        .weight(.medium)
+      if let message = failureText {
+        Admonition { Text(message) }.style(.error).frame(width: .full)
+      }
+      HStack(alignment: .top, spacing: .lg) {
+        ReportTypeChoice(types: types, value: current.reportType, disabled: locked, onChange: { next in update { f in
+  var n = f
+  n.reportType = next
+  return n
+} })
+        ReportCurrencyChoice(value: current.currency, disabled: locked, onChange: { next in update { f in
+  var n = f
+  n.currency = next
+  return n
+} })
+      }
+      .wrap()
+      if invalid == .missingType {
+        Text(String(localized: scheduleFormErrorKey(.missingType))).font("caption-1").foreground(.error)
+      }
+      ColumnSetChoice(value: Binding(get: shownColumnSet(), set: { next in columnSet = next }), disabled: locked)
+      VStack(alignment: .leading, spacing: "6") {
+        Text(String(localized: "reports.schedules.form.cadence")).font("caption-1").weight(.medium).foreground(.muted)
+        Segmented(Binding(get: current.interval, set: { next in update { f in
+  var n = f
+  n.interval = next
+  return n
+} })) {
+          for interval in SCHEDULE_INTERVALS {
+            Option(interval, cadenceChoice(interval, current)).id(interval)
+          }
+        }
+        .size(.sm)
+        .disabled(locked)
+        .label(String(localized: "reports.schedules.form.cadence"))
+      }
+      HStack(alignment: .top, spacing: .lg) {
+        if current.interval == "weekly" {
+          LabeledField(label: String(localized: "reports.schedules.form.weekday")) {
+            Picker(Binding(get: current.weeklyAnchor.isEmpty ? none : current.weeklyAnchor, set: { (next: String?) in if let next = next { update { f in
+  var n = f
+  n.weeklyAnchor = next
+  return n
+} } })) {
+              for day in REPORT_SCHEDULE_WEEKDAYS {
+                Option(day, weekdayLabel(day)).id(day)
+              }
+            }
+            .disabled(locked)
+          }
+          .frame(width: "224")
+        }
+        if current.interval == "monthly" {
+          LabeledField(label: String(localized: "reports.schedules.form.monthDay"), hint: monthHint ?? String(localized: "reports.schedules.form.monthDayHint"), invalid: monthHint != none) {
+            TextField(Binding(get: current.monthlyAnchor, set: { next in update { f in
+  var n = f
+  n.monthlyAnchor = next
+  return n
+} }), String(localized: "reports.schedules.form.monthDay"))
+              .keyboard(.numberPad)
+              .invalid(monthHint != none)
+              .disabled(locked)
+          }
+          .frame(width: "224")
+        }
+        LabeledField(label: String(localized: "reports.schedules.form.timezone"), hint: zoneHint ?? String(localized: "reports.schedules.form.timezoneHint"), invalid: zoneHint != none) {
+          TextField(Binding(get: current.timezone, set: { next in update { f in
+  var n = f
+  n.timezone = next
+  return n
+} }), String(localized: "reports.schedules.form.timezone"))
+            .autocapitalize(.none)
+            .autocorrect(false)
+            .invalid(zoneHint != none)
+            .disabled(locked)
+        }
+        .grow()
+        .frame(minWidth: "224")
+      }
+      .wrap()
+      LabeledField(label: String(localized: "reports.schedules.form.recipients"), hint: recipientsHint ?? String(localized: "reports.schedules.form.recipientsHint", args: ["max": "\(REPORT_SCHEDULE_MAX_RECIPIENTS)"]), invalid: recipientsHint != none) {
+        TextField(Binding(get: current.recipients, set: { next in update { f in
+  var n = f
+  n.recipients = next
+  return n
+} }), String(localized: "reports.schedules.form.recipients"))
+          .placeholder("finance@example.com, accountant@example.com")
+          .keyboard(.emailAddress)
+          .autocapitalize(.none)
+          .autocorrect(false)
+          .multiline()
+          .invalid(recipientsHint != none)
+          .disabled(locked)
+      }
+      .frame(width: .full)
+      LabeledField(label: String(localized: "reports.schedules.form.language")) {
+        Picker(Binding(get: current.locale.isEmpty ? none : current.locale, set: { (next: String?) in if let next = next { update { f in
+  var n = f
+  n.locale = next
+  return n
+} } })) {
+          for language in SCHEDULE_LANGUAGES {
+            Option(language, String(localized: "reports.schedules.form.language.\(language)")).id(language)
+          }
+        }
+        .disabled(locked)
+      }
+      .frame(width: "224")
+      HStack(alignment: .center, spacing: .sm) {
+        Button(String(localized: "reports.schedules.form.close")).style(.outline).disabled(saving).onPress { onDone() }
+        Button(
+          pending != none && !saving
+            ? String(localized: "reports.schedules.form.retry")
+            : (editing != none ? String(localized: "reports.schedules.form.save") : String(localized: "reports.schedules.form.create")),
+        )
+        .style(.solid)
+        .loading(saving)
+        .onPress { submit() }
+      }
+      .wrap()
+      .justify(.end)
+      .frame(width: .full)
+    }
+    .padding(.lg)
+    .border(.border, .hairline)
+    .corner(.lg)
+    .frame(width: .full)
+  }
+}
+
+/// The schedules section, or what went wrong reading them: the rest of the screen still works (`Schedules` and `ScheduledReports`).
+public struct ScheduledReportsSection: View {
+  public let scope: DashboardScope
+  public let types: [ReportType]
+  /// The schedule whose runs the list below shows; none for every run.
+  public let showingRunsOf: String?
+  public let onShowRuns: (String?) -> Void
+  @State private var schedules: [ReportSchedule] = []
+  @State private var loading = true
+  @State private var failure: String? = none
+  /// The schedule being edited, or `"new"`; none while the form is closed.
+  @State private var editing: String? = none
+  @State private var confirmingCancel = false
+  @State private var cancelling: ReportSchedule? = none
+  @State private var acting = false
+  /// Per schedule and action, the key of the action in flight, kept until the gateway answers.
+  @State private var pendingKeys: [String: String] = [:]
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      schedules = try await OrbitSession.shared.dashboard().reportSchedules(scope, limit: REPORT_SCHEDULES_PAGE).data
+    } catch {
+      failure = describeError(error, fallback: String(localized: "reports.schedules.loadFailed"))
+    }
+    loading = false
+  }
+
+  func reload() async {
+    if let page = try? await OrbitSession.shared.dashboard().reportSchedules(scope, limit: REPORT_SCHEDULES_PAGE) { schedules = page.data }
+  }
+
+  func act(_ schedule: ReportSchedule, _ action: String) {
+    let slot = "\(schedule.id):\(action)"
+    let key = pendingKeys[slot] ?? newIdempotencyKey()
+    let cleared = pendingKeys.removing(slot)
+    pendingKeys = pendingKeys.setting(slot, key)
+    acting = true
+    Task {
+      do {
+        let _ = try await OrbitSession.shared.dashboard().actOnReportSchedule(scope, schedule.id, action, idempotencyKey: key)
+        pendingKeys = cleared
+        let done = action == "pause" ? "reports.schedules.paused" : (action == "resume" ? "reports.schedules.resumed" : "reports.schedules.canceled")
+        toast(String(localized: done), type: "success")
+        await reload()
+      } catch {
+        if gatewayDecided(error) { pendingKeys = cleared }
+        toast(describeError(error, fallback: String(localized: "reports.schedules.actionFailed")), type: "error")
+      }
+      acting = false
+    }
+  }
+
+  func editedSchedule() -> ReportSchedule? {
+    guard let id = editing, id != "new" else { return none }
+    return schedules.first(where: { $0.id == id })
+  }
+
+  func scheduleRow(_ schedule: ReportSchedule) -> View {
+    TableRow {
+      TableCell("\(reportTypeName(types, schedule.reportType))\(schedule.parameters.currency.map { " · \($0)" } ?? "")").share(3).minWidth("192")
+      TableCell(cadenceLabel(schedule.schedule)).share(3).minWidth("192")
+      TableCell(schedule.recipients.isEmpty ? String(localized: "reports.schedules.noRecipients") : schedule.recipients.joined(", ")).share(3).minWidth("200")
+      TableCell(Badge(scheduleStatusLabel(schedule.status)).style(.subtle).tint(scheduleStatusTone(schedule.status)).size(.labelSmall)).share(2).minWidth("120")
+      TableCell(
+        schedule.nextRunAt.map { String(localized: "reports.schedules.timezone", args: ["time": formatInstant($0), "zone": schedule.timezone]) } ?? "—",
+      )
+      .share(3)
+      .minWidth("200")
+      TableCell(
+        HStack(alignment: .center, spacing: .sm) {
+          for action in scheduleActions(schedule.status) {
+            Button(String(localized: "reports.schedules.action.\(action)"))
+              .style(.plain)
+              .size(.sm)
+              .disabled(acting)
+              .label("\(String(localized: "reports.schedules.action.\(action)")) \(schedule.id)")
+              .onPress {
+                if action == "edit" {
+                  editing = schedule.id
+                } else if action == "cancel" {
+                  cancelling = schedule
+                  confirmingCancel = true
+                } else {
+                  act(schedule, action)
+                }
+              }
+              .id(action)
+          }
+          Button(showingRunsOf == schedule.id ? String(localized: "reports.schedules.action.allRuns") : String(localized: "reports.schedules.action.runs"))
+            .style(.plain)
+            .size(.sm)
+            .onPress { onShowRuns(showingRunsOf == schedule.id ? none : schedule.id) }
+        }
+        .wrap(),
+      )
+      .share(4)
+      .minWidth("260")
+    }
+    .id(schedule.id)
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: .none) {
+      if loading {
+        PageSkeleton(kind: .table, label: String(localized: "reports.schedules.title"))
+      } else if let message = failure {
+        PageSection(
+          title: String(localized: "reports.schedules.title"),
+          content: VStack(alignment: .leading, spacing: .md) {
+            Admonition { Text(message) }.style(.error).frame(width: .full)
+            HStack(alignment: .center, spacing: .sm) {
+              Button(String(localized: "action.retry")).style(.outline).onPress { Task { await load() } }
+            }
+            .justify(.end)
+            .frame(width: .full)
+          },
+        )
+      } else {
+        PageSection(
+          title: String(localized: "reports.schedules.title"),
+          description: String(localized: "reports.schedules.intro"),
+          content: VStack(alignment: .leading, spacing: .lg) {
+            if let id = editing {
+              ScheduleForm(
+                scope: scope,
+                types: types,
+                editing: editedSchedule(),
+                onDone: {
+                  editing = none
+                  Task { await reload() }
+                },
+              )
+              .id(id)
+            } else {
+              HStack(alignment: .center, spacing: .sm) {
+                Button(String(localized: "reports.schedules.new")).style(.solid).onPress { editing = "new" }
+              }
+              .justify(.end)
+              .frame(width: .full)
+            }
+            Table {
+              TableHeader {
+                TableColumn(String(localized: "reports.schedules.column.report")).share(3).minWidth("192")
+                TableColumn(String(localized: "reports.schedules.column.cadence")).share(3).minWidth("192")
+                TableColumn(String(localized: "reports.schedules.column.recipients")).share(3).minWidth("200")
+                TableColumn(String(localized: "reports.schedules.column.status")).share(2).minWidth("120")
+                TableColumn(String(localized: "reports.schedules.column.next")).share(3).minWidth("200")
+                TableColumn(" ").share(4).minWidth("260")
+              }
+              TableBody {
+                for schedule in schedules {
+                  scheduleRow(schedule)
+                }
+              }
+              .emptyState(EmptyState(String(localized: "reports.schedules.empty.title")).style(.compact).description(String(localized: "reports.schedules.empty.body")))
+            }
+            .label(String(localized: "reports.schedules.title"))
+          },
+        )
+      }
+      // The original's destructive AlertDialog. TODO(bloom: `.alert` on the DOM): the DOM does not draw `.alert` yet, so the confirmation
+      // is Bloom's `Dialog` with the same title, words and two actions.
+      Dialog(
+        VStack(alignment: .leading, spacing: .md) {
+          Text(String(localized: "reports.schedules.confirmCancel.title")).font("headline").weight(.semibold).role(.header)
+          Text(String(localized: "reports.schedules.confirmCancel.body")).font("body-2").foreground(.muted)
+          HStack(alignment: .center, spacing: .sm) {
+            Button(String(localized: "reports.schedules.confirmCancel.keep")).style(.outline).onPress {
+              confirmingCancel = false
+              cancelling = none
+            }
+            Button(String(localized: "reports.schedules.confirmCancel.action")).style(.solid).tint(.danger).onPress {
+              confirmingCancel = false
+              if let schedule = cancelling { act(schedule, "cancel") }
+              cancelling = none
+            }
+          }
+          .wrap()
+          .justify(.end)
+          .frame(width: .full)
+        }
+        .padding(.lg),
+      )
+      .label(String(localized: "reports.schedules.confirmCancel.title"))
+      .presented(Binding(get: confirmingCancel, set: { on in
+        confirmingCancel = on
+        if !on { cancelling = none }
+      }))
+    }
+    .frame(width: .full)
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)") { await load() }
+  }
+}

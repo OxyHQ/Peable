@@ -1,0 +1,212 @@
+// Reports (`src/api/dashboard.ts`'s `reporting` and `files.contents`): report types, report runs (`frr_…`) produced in the background as a
+// CSV `finance_report_run` File, the same report streamed at once, and report schedules (`frs_…`). The wire's own form: snake_case,
+// instants in Unix seconds. A run materialises rows a download streams, so asking for one is a READ (`app:read`); a schedule is standing
+// configuration that keeps running and mailing people in the merchant's name, so writing one is `configure`.
+
+/// How many addresses one schedule may email (`REPORT_SCHEDULE_MAX_RECIPIENTS`).
+public let REPORT_SCHEDULE_MAX_RECIPIENTS = 10
+
+/// A weekly schedule's days, Monday first (ISO 8601) (`REPORT_SCHEDULE_WEEKDAYS`).
+public let REPORT_SCHEDULE_WEEKDAYS: [String] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+
+/// A report's layout (`reporting.report_type`): its columns in the file's order, the ones written by default, and the data it covers.
+public struct ReportType: Codable, Equatable {
+  public let id: String
+  public let name: String
+  public var columns: [String] = []
+  @CodingKey("default_columns") public var defaultColumns: [String] = []
+  @CodingKey("data_available_start") public let dataAvailableStart: Int
+  @CodingKey("data_available_end") public let dataAvailableEnd: Int?
+}
+
+public struct ReportTypeList: Codable, Equatable {
+  public let data: [ReportType]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// What a run was asked to cover: `interval_start` inclusive, `interval_end` exclusive.
+public struct ReportRunParameters: Codable, Equatable {
+  @CodingKey("interval_start") public let intervalStart: Int
+  @CodingKey("interval_end") public let intervalEnd: Int
+  public let currency: String?
+  public let columns: [String]?
+}
+
+/// A run's file (`file_…`), embedded: what the list downloads, while it is `available`.
+public struct ReportFile: Codable, Equatable {
+  public let id: String
+  public let filename: String?
+  public let status: String
+}
+
+/// One report run (`frr_…`): `pending`, `succeeded` (its `result` the CSV) or `failed` (its `error` why).
+public struct ReportRun: Codable, Equatable {
+  public let id: String
+  @CodingKey("report_type") public let reportType: String
+  public let parameters: ReportRunParameters
+  public let status: String
+  public let error: String?
+  public let result: ReportFile?
+  public let created: Int
+}
+
+public struct ReportRunList: Codable, Equatable {
+  public let data: [ReportRun]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// When a schedule fires (Stripe's payout-schedule spelling): `daily`, `weekly` on a day, `monthly` on a day of the month.
+public struct ReportScheduleCadence: Codable, Equatable {
+  public let interval: String
+  @CodingKey("weekly_anchor") public let weeklyAnchor: String?
+  @CodingKey("monthly_anchor") public let monthlyAnchor: Int?
+}
+
+/// Every run's parameters but the interval, which each occurrence sets.
+public struct ReportScheduleParameters: Codable, Equatable {
+  public let currency: String?
+  public let columns: [String]?
+}
+
+/// A report run on a cadence (`frs_…`), at local midnight in `timezone`; `recipients` are emailed a link to Orbit, never the file.
+public struct ReportSchedule: Codable, Equatable {
+  public let id: String
+  @CodingKey("report_type") public let reportType: String
+  public let parameters: ReportScheduleParameters
+  public let schedule: ReportScheduleCadence
+  public let timezone: String
+  public var recipients: [String] = []
+  public let locale: String
+  public let status: String
+  @CodingKey("next_run_at") public let nextRunAt: Int?
+}
+
+public struct ReportScheduleList: Codable, Equatable {
+  public let data: [ReportSchedule]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// The ONE request both ways of getting a report take (`CreateReportRunParams`): a run (`POST …/report_runs`) and a download
+/// (`GET …/report_types/:id/csv`). An absent currency is every currency; absent columns are the report's defaults.
+public struct ReportRunRequest: Equatable {
+  public let reportType: String
+  public let intervalStart: Int
+  public let intervalEnd: Int
+  public var currency: String? = none
+  public var columns: [String]? = none
+
+  /// The body a run is created with.
+  public func json() -> JSONValue {
+    var parameters: [String: JSONValue] = ["interval_start": Int.encode(intervalStart), "interval_end": Int.encode(intervalEnd)]
+    if let currency = self.currency { parameters["currency"] = String.encode(currency) }
+    if let columns = self.columns { parameters["columns"] = Array.encode(columns, { String.encode($0) }) }
+    return jsonObject(["report_type": String.encode(reportType), "parameters": jsonObject(parameters)])
+  }
+}
+
+/// A schedule's create and edit body (`CreateReportScheduleParams`): an edit sends every field, so what the person sees is what is stored
+/// (an absent column list or currency clears it back to the report's defaults).
+public struct ReportScheduleRequest: Equatable {
+  public let reportType: String
+  public var currency: String? = none
+  public var columns: [String]? = none
+  public let interval: String
+  public var weeklyAnchor: String? = none
+  public var monthlyAnchor: Int? = none
+  public let timezone: String
+  public let recipients: [String]
+  public let locale: String
+
+  public func json() -> JSONValue {
+    var parameters: [String: JSONValue] = [:]
+    if let currency = self.currency { parameters["currency"] = String.encode(currency) }
+    if let columns = self.columns { parameters["columns"] = Array.encode(columns, { String.encode($0) }) }
+    var cadence: [String: JSONValue] = ["interval": String.encode(interval)]
+    if let day = self.weeklyAnchor { cadence["weekly_anchor"] = String.encode(day) }
+    if let day = self.monthlyAnchor { cadence["monthly_anchor"] = Int.encode(day) }
+    return jsonObject([
+      "report_type": String.encode(reportType),
+      "parameters": jsonObject(parameters),
+      "schedule": jsonObject(cadence),
+      "timezone": String.encode(timezone),
+      "recipients": Array.encode(recipients, { String.encode($0) }),
+      "locale": String.encode(locale),
+    ])
+  }
+}
+
+/// A fresh `Idempotency-Key` (a UUID v4's form): the form keeps it across retries of the same request, so an unknown outcome retried never
+/// makes a second run or schedule.
+public func newIdempotencyKey() -> String {
+  let hex = SecureRandom.hex(byteCount: 16)
+  return "\(hex[0..<8])-\(hex[8..<12])-4\(hex[13..<16])-a\(hex[17..<20])-\(hex[20..<32])"
+}
+
+extension DashboardApi {
+  /// The client for a write: the person's, with the form's `Idempotency-Key`.
+  func keyed(_ idempotencyKey: String) -> HTTPClient {
+    transport.client.adding(header: "Idempotency-Key", value: idempotencyKey)
+  }
+
+  /// The report types this merchant can run.
+  public func reportTypes(_ scope: DashboardScope) async throws -> ReportTypeList {
+    try await transport.get(dashboardPath(scope, "/reporting/report_types"), query: scoped(scope), as: ReportTypeList.self)
+  }
+
+  /// The newest runs: every run, or one schedule's (`frs_…`).
+  public func reportRuns(_ scope: DashboardScope, limit: Int, schedule: String? = none) async throws -> ReportRunList {
+    var query: [String: String] = ["limit": "\(limit)"]
+    if let schedule = schedule { query = query.setting("report_schedule", schedule) }
+    return try await transport.get(dashboardPath(scope, "/reporting/report_runs"), query: scoped(scope, query), as: ReportRunList.self)
+  }
+
+  /// Asks for a run, produced in the background; `idempotencyKey` is kept by the form across retries of the same request.
+  public func createReportRun(_ scope: DashboardScope, _ request: ReportRunRequest, idempotencyKey: String) async throws -> ReportRun {
+    let response = try await keyed(idempotencyKey).send(.post, dashboardPath(scope, "/reporting/report_runs"), query: scoped(scope), json: request.json())
+    return try response.decode(ReportRun.self)
+  }
+
+  /// The same report a run would store, streamed at once (`GET …/report_types/:id/csv`): the CSV's text. A refusal is the gateway's JSON
+  /// error, thrown before any file. The columns go as `columns[]`, one per column, as the gateway's query reads an array.
+  public func downloadReport(_ scope: DashboardScope, _ request: ReportRunRequest) async throws -> String {
+    var query: [String: String] = ["interval_start": "\(request.intervalStart)", "interval_end": "\(request.intervalEnd)"]
+    if let currency = request.currency { query = query.setting("currency", currency) }
+    let client = transport.client
+    var target = client.url(dashboardPath(scope, "/reporting/report_types/\(request.reportType)/csv"), query: scoped(scope, query))
+    if let columns = request.columns, !columns.isEmpty {
+      let repeated = columns.map { "\(percentEncoded("columns[]"))=\(percentEncoded($0))" }.joined("&")
+      target = URL.parse("\(target.absoluteString)&\(repeated)") ?? target
+    }
+    // A client on the whole address, with the person's headers and authorization, so the repeated key reaches the gateway as written.
+    let exact = HTTPClient(baseURL: target, headers: client.headers, timeoutSeconds: client.timeoutSeconds, authorization: client.authorization)
+    return try await exact.send(.get, "").text
+  }
+
+  /// The bytes of a file the merchant reads back (a run's CSV), as its text.
+  public func fileContents(_ scope: DashboardScope, _ fileId: String) async throws -> String {
+    try await transport.client.send(.get, dashboardPath(scope, "/files/\(fileId)/contents"), query: scoped(scope)).text
+  }
+
+  /// The merchant's report schedules, canceled ones included (their runs stay).
+  public func reportSchedules(_ scope: DashboardScope, limit: Int) async throws -> ReportScheduleList {
+    try await transport.get(dashboardPath(scope, "/reporting/report_schedules"), query: scoped(scope, ["limit": "\(limit)"]), as: ReportScheduleList.self)
+  }
+
+  /// Creates a schedule (`configure`).
+  public func createReportSchedule(_ scope: DashboardScope, _ request: ReportScheduleRequest, idempotencyKey: String) async throws -> ReportSchedule {
+    let response = try await keyed(idempotencyKey).send(.post, dashboardPath(scope, "/reporting/report_schedules"), query: scoped(scope), json: request.json())
+    return try response.decode(ReportSchedule.self)
+  }
+
+  /// Rewrites a schedule with every field of the form (`configure`).
+  public func updateReportSchedule(_ scope: DashboardScope, _ id: String, _ request: ReportScheduleRequest, idempotencyKey: String) async throws -> ReportSchedule {
+    let response = try await keyed(idempotencyKey).send(.post, dashboardPath(scope, "/reporting/report_schedules/\(id)"), query: scoped(scope), json: request.json())
+    return try response.decode(ReportSchedule.self)
+  }
+
+  /// `pause`, `resume` or `cancel`: each answers the schedule as it now is (`configure`).
+  public func actOnReportSchedule(_ scope: DashboardScope, _ id: String, _ action: String, idempotencyKey: String) async throws -> ReportSchedule {
+    let response = try await keyed(idempotencyKey).send(.post, dashboardPath(scope, "/reporting/report_schedules/\(id)/\(action)"), query: scoped(scope), json: jsonObject([:]))
+    return try response.decode(ReportSchedule.self)
+  }
+}

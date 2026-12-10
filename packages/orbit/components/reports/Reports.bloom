@@ -1,0 +1,510 @@
+// Reports (`app/(orbit)/reports.tsx`): the merchant's records as CSV files over a period. One form for both ways of getting a report (the
+// same request either way): Download now streams the CSV at once, Run and keep produces it in the background and lists it below with its
+// file. Then the chosen report's columns and the rules every file follows, the scheduled reports, and the runs.
+
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+import ReportsKit
+
+/// "All currencies", the currency choice's first option.
+let ALL_CURRENCIES = "all"
+
+/// Every currency the gateway prices in, in the order the catalog declares them, as the original lists them (`ORBIT_CURRENCY_DECIMALS`' keys).
+func reportCurrencies() -> [String] { ORBIT_CURRENCY_DECIMALS.keys }
+
+/// A request and the `Idempotency-Key` it keeps until the gateway answers.
+struct PendingRun: Equatable {
+  let key: String
+  let request: ReportRunRequest
+}
+
+/// Whether the gateway decided a write (any answer below 500): only an unknown outcome keeps the key for a retry.
+func gatewayDecided(_ error: Error) -> Bool {
+  guard let refusal = orbitApiError(error) else { return false }
+  return refusal.status > 0 && refusal.status < 500
+}
+
+/// A label above its control and a hint under it, red while it says what is wrong (the frame of the original's `Choice` and `FormField`).
+// TODO(bloom: Field under another name): Bloom's `Field` is this frame, but OrbitPage's own `Field` (a detail's attribute row) shadows it
+// in every Orbit module that imports OrbitPage.
+struct LabeledField: View {
+  let label: String
+  var hint: String? = none
+  var invalid: Bool = false
+  let content: View
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: "6") {
+      Text(label).font("caption-1").weight(.medium).foreground(.muted)
+      content
+      if let line = hint, !line.isEmpty {
+        Text(line).font("caption-1").foreground(invalid ? .error : .muted)
+      }
+    }
+  }
+}
+
+/// The report choice (`Choice` over the report types).
+struct ReportTypeChoice: View {
+  let types: [ReportType]
+  let value: String
+  let disabled: Bool
+  let onChange: (String) -> Void
+
+  var body: some View {
+    LabeledField(label: String(localized: "reports.run.type")) {
+      Picker(Binding(get: value.isEmpty ? none : value, set: { (next: String?) in if let next = next { onChange(next) } })) {
+        for type in types {
+          Option(type.id, type.name).id(type.id)
+        }
+      }
+      .placeholder(String(localized: "reports.run.type"))
+      .disabled(disabled)
+    }
+    .frame(width: "256")
+  }
+}
+
+/// The currency choice: every currency, or one.
+struct ReportCurrencyChoice: View {
+  let value: String
+  let disabled: Bool
+  let onChange: (String) -> Void
+
+  var body: some View {
+    LabeledField(label: String(localized: "reports.run.currency")) {
+      Picker(Binding(get: value.isEmpty ? ALL_CURRENCIES : value, set: { (next: String?) in onChange(next == ALL_CURRENCIES ? "" : (next ?? "")) })) {
+        Option(ALL_CURRENCIES, String(localized: "reports.run.allCurrencies"))
+        for code in reportCurrencies() {
+          Option(code, code).id(code)
+        }
+      }
+      .disabled(disabled)
+    }
+    .frame(width: "224")
+  }
+}
+
+/// The columns choice: the report's defaults, or all of them.
+struct ColumnSetChoice: View {
+  @Binding var value: String
+  let disabled: Bool
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: "6") {
+      Text(String(localized: "reports.run.columns")).font("caption-1").weight(.medium).foreground(.muted)
+      Segmented($value) {
+        Option("default", String(localized: "reports.run.columns.default"))
+        Option("all", String(localized: "reports.run.columns.all"))
+      }
+      .size(.sm)
+      .disabled(disabled)
+      .label(String(localized: "reports.run.columns"))
+    }
+  }
+}
+
+/// Get a report (`GetReport`): the type, the currency, the period (a preset or custom days), the columns, and the two ways to get it.
+///
+/// Bloom saves a file on the web (the browser's download) and on Android (the system's "save as"), so Download now is offered on both and
+/// the original's "download from a browser" notice has no case here. TODO(peable: Orbit's permissions): the original disables Run and keep
+/// for a person without `read` (`useDashboardPermissions`); ScopeKit does not keep the membership yet, and the gateway's 403 is said instead.
+struct GetReport: View {
+  let scope: DashboardScope
+  let types: [ReportType]
+  @Binding var form: ReportRunForm
+  let onCreated: () -> Void
+  @State private var period = "thisMonth"
+  @State private var columnSet = "default"
+  @State private var invalid: ReportRunFormError? = none
+  @State private var pending: PendingRun? = none
+  @State private var creating = false
+  @State private var downloading = false
+  @State private var failureText: String? = none
+
+  func selected() -> ReportType? { types.first(where: { $0.id == form.reportType }) }
+
+  /// The form changed in one place, written back whole.
+  func edit(_ change: (ReportRunForm) -> ReportRunForm) {
+    form = change(form)
+  }
+
+  /// The form as a request: the columns of the set chosen, from the report type itself.
+  func request() -> ReportRunBuild {
+    var asked = form
+    if columnSet == "all", let type = selected() { asked.columns = type.columns }
+    return buildReportRunBody(asked, now: nowSeconds())
+  }
+
+  func create(_ run: PendingRun) {
+    creating = true
+    Task {
+      do {
+        let _ = try await OrbitSession.shared.dashboard().createReportRun(scope, run.request, idempotencyKey: run.key)
+        pending = none
+        failureText = none
+        toast(String(localized: "reports.run.created"), type: "success")
+        onCreated()
+      } catch {
+        failureText = describeError(error, fallback: String(localized: "error.generic"))
+        if gatewayDecided(error) { pending = none }
+      }
+      creating = false
+    }
+  }
+
+  func submit() {
+    if let retry = pending {
+      create(retry)
+      return
+    }
+    switch request() {
+    case let .invalid(problem):
+      invalid = problem
+    case let .ok(body):
+      invalid = none
+      let run = PendingRun(key: newIdempotencyKey(), request: body)
+      pending = run
+      create(run)
+    }
+  }
+
+  func downloadNow() {
+    switch request() {
+    case let .invalid(problem):
+      invalid = problem
+    case let .ok(body):
+      invalid = none
+      downloading = true
+      let name = downloadFilename(form)
+      Task {
+        do {
+          let csv = try await OrbitSession.shared.dashboard().downloadReport(scope, body)
+          failureText = none
+          if try await saveFile(data: csv, name: name, type: "text/csv") {
+            toast(String(localized: "reports.run.downloaded"), type: "success")
+          }
+        } catch {
+          failureText = describeError(error, fallback: String(localized: "reports.downloadFailed"))
+        }
+        downloading = false
+      }
+    }
+  }
+
+  func choosePeriod(_ value: String) {
+    period = value
+    if value != "custom" {
+      let days = presetDays(value, now: nowSeconds())
+      edit { f in
+        var n = f
+        n.start = days.start
+        n.end = days.end
+        return n
+      }
+    }
+  }
+
+  /// The hint of a field, when the form's error is one of `fields`.
+  func hint(_ fields: [ReportRunFormError]) -> String? {
+    guard let problem = invalid, fields.contains(problem) else { return none }
+    return String(localized: reportFormErrorKey(problem))
+  }
+
+  var body: some View {
+    let locked = pending != none || creating
+    let startHint = hint([.start, .future])
+    let endHint = hint([.end, .order])
+    PageSection(
+      title: String(localized: "reports.run.title"),
+      description: String(localized: "reports.run.intro"),
+      content: VStack(alignment: .leading, spacing: .lg) {
+        if let message = failureText {
+          Admonition { Text(message) }.style(.error).frame(width: .full)
+        }
+        HStack(alignment: .top, spacing: .lg) {
+          ReportTypeChoice(types: types, value: form.reportType, disabled: locked, onChange: { next in edit { f in
+  var n = f
+  n.reportType = next
+  return n
+} })
+          ReportCurrencyChoice(value: form.currency, disabled: locked, onChange: { next in edit { f in
+  var n = f
+  n.currency = next
+  return n
+} })
+        }
+        .wrap()
+        VStack(alignment: .leading, spacing: "6") {
+          Text(String(localized: "reports.run.period")).font("caption-1").weight(.medium).foreground(.muted)
+          Segmented(Binding(get: period, set: { next in choosePeriod(next) })) {
+            for preset in REPORT_PRESETS {
+              Option(preset, String(localized: "reports.preset.\(preset)")).id(preset)
+            }
+            Option("custom", String(localized: "reports.preset.custom"))
+          }
+          .size(.sm)
+          .disabled(locked)
+          .label(String(localized: "reports.run.period"))
+        }
+        HStack(alignment: .top, spacing: .lg) {
+          LabeledField(label: String(localized: "reports.run.start"), hint: startHint ?? selected().map { String(localized: "reports.run.available", args: ["date": utcDay($0.dataAvailableStart)]) } ?? "", invalid: startHint != none) {
+            TextField(Binding(get: form.start, set: { next in
+              period = "custom"
+              edit { f in
+  var n = f
+  n.start = next
+  return n
+}
+            }), String(localized: "reports.run.start"))
+              .invalid(startHint != none)
+              .autocapitalize(.none)
+              .autocorrect(false)
+              .disabled(locked)
+          }
+          .grow()
+          .frame(minWidth: "224")
+          LabeledField(label: String(localized: "reports.run.end"), hint: endHint ?? "", invalid: endHint != none) {
+            TextField(Binding(get: form.end, set: { next in
+              period = "custom"
+              edit { f in
+  var n = f
+  n.end = next
+  return n
+}
+            }), String(localized: "reports.run.end"))
+              .invalid(endHint != none)
+              .autocapitalize(.none)
+              .autocorrect(false)
+              .disabled(locked)
+          }
+          .grow()
+          .frame(minWidth: "224")
+        }
+        .wrap()
+        ColumnSetChoice(value: $columnSet, disabled: locked)
+        if invalid == .missingType {
+          Text(String(localized: reportFormErrorKey(.missingType))).font("caption-1").foreground(.error)
+        }
+        HStack(alignment: .center, spacing: .sm) {
+          Button(String(localized: "reports.run.download"))
+            .style(.outline)
+            .loading(downloading)
+            .disabled(locked)
+            .onPress { downloadNow() }
+          Button(pending != none && !creating ? String(localized: "reports.run.retry") : String(localized: "reports.run.submit"))
+            .style(.solid)
+            .loading(creating)
+            .onPress { submit() }
+        }
+        .wrap()
+        .justify(.end)
+        .frame(width: .full)
+      },
+    )
+  }
+}
+
+/// The selected report's columns, defaults marked, and the cell rules every report follows (`ReportColumns`).
+struct ReportColumns: View {
+  let type: ReportType
+
+  var body: some View {
+    PageSection(
+      title: String(localized: "reports.columns.title", args: ["report": type.name]),
+      description: String(localized: "reports.columns.intro"),
+      content: VStack(alignment: .leading, spacing: .md) {
+        HStack(alignment: .center, spacing: .sm) {
+          for column in type.columns {
+            let isDefault = type.defaultColumns.contains(column)
+            Text(isDefault ? "\(column) · \(String(localized: "reports.columns.default"))" : column)
+              .font("caption-1")
+              .font("mono")
+              .foreground(isDefault ? .foreground : .muted)
+              .selectable()
+              .padding(.horizontal, .xs)
+              .padding(.vertical, .xs)
+              .border(isDefault ? .primary : .border, .hairline)
+              .corner(.md)
+              .id(column)
+          }
+        }
+        .wrap()
+        VStack(alignment: .leading, spacing: .xs) {
+          for rule in ["amounts", "instants", "unknown", "text", "format"] {
+            Text("• \(String(localized: "reports.rule.\(rule)"))").font("body-2").foreground(.muted).id(rule)
+          }
+        }
+      },
+    )
+  }
+}
+
+/// A run's file to download, once it succeeded (`DownloadCell`).
+struct DownloadCell: View {
+  let scope: DashboardScope
+  let run: ReportRun
+  @State private var busy = false
+
+  var body: some View {
+    if run.status == "succeeded" {
+      if let file = downloadableFile(run) {
+        Button(String(localized: "reports.download"))
+          .style(.plain)
+          .size(.sm)
+          .disabled(busy)
+          .label("\(String(localized: "reports.download")) \(run.id)")
+          .onPress {
+            busy = true
+            Task {
+              do {
+                let csv = try await OrbitSession.shared.dashboard().fileContents(scope, file.id)
+                let _ = try await saveFile(data: csv, name: file.filename, type: "text/csv")
+              } catch {
+                toast(describeError(error, fallback: String(localized: "reports.downloadFailed")), type: "error")
+              }
+              busy = false
+            }
+          }
+      } else {
+        Text(String(localized: "reports.unavailable")).font("caption-1").foreground(.muted)
+      }
+    }
+  }
+}
+
+/// The runs (`RunsTable`): the report and its currency, what it covers, its status (and why it failed), when it was asked for, its file.
+// The original's table is at least 900 wide; Bloom's widths are tokens (no 900), so the columns' narrowest widths (912 together) set it.
+struct RunsTable: View {
+  let scope: DashboardScope
+  let runs: [ReportRun]
+  let types: [ReportType]
+
+  var body: some View {
+    Table {
+      TableHeader {
+        TableColumn(String(localized: "reports.column.report")).share(3).minWidth("192")
+        TableColumn(String(localized: "reports.column.interval")).share(3).minWidth("200")
+        TableColumn(String(localized: "reports.column.status")).share(3).minWidth("200")
+        TableColumn(String(localized: "reports.column.created")).share(2).minWidth("160")
+        TableColumn(" ").share(2).minWidth("160")
+      }
+      TableBody {
+        for run in runs {
+          TableRow {
+            TableCell("\(reportTypeName(types, run.reportType))\(run.parameters.currency.map { " · \($0)" } ?? "")").share(3).minWidth("192")
+            TableCell(intervalLabel(run.parameters)).share(3).minWidth("200")
+            TableCell(
+              VStack(alignment: .leading, spacing: .xs) {
+                Badge(reportRunStatusLabel(run.status)).style(.subtle).tint(reportRunStatusTone(run.status)).size(.labelSmall)
+                if let why = run.error {
+                  Text(why).font("caption-1").foreground(.muted)
+                }
+              },
+            )
+            .share(3)
+            .minWidth("200")
+            TableCell(formatInstant(run.created)).share(2).minWidth("160")
+            TableCell(DownloadCell(scope: scope, run: run)).share(2).minWidth("160")
+          }
+          .id(run.id)
+        }
+      }
+      .emptyState(EmptyState(String(localized: "reports.empty.title")).style(.compact).description(String(localized: "reports.empty.body")))
+    }
+    .label(String(localized: "reports.list"))
+  }
+}
+
+/// The page under the frame (`Reports`): the report types and the runs first (a skeleton until both answer), then the form, the columns,
+/// the schedules and the runs, which refresh every few seconds while one is still being produced.
+public struct ReportsPage: View {
+  public let scope: DashboardScope
+  @State private var types: [ReportType] = []
+  @State private var runs: [ReportRun] = []
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+  /// The schedule whose runs the list shows (`frs_…`); none for every run.
+  @State private var runsOf: String? = none
+  @State private var form = ReportRunForm(reportType: "", start: presetDays("thisMonth", now: nowSeconds()).start, end: presetDays("thisMonth", now: nowSeconds()).end)
+
+  func scopeKey() -> String { "\(scope.applicationId)|\(scope.environment.rawValue)" }
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      types = try await OrbitSession.shared.dashboard().reportTypes(scope).data
+      runs = try await OrbitSession.shared.dashboard().reportRuns(scope, limit: REPORT_RUNS_PAGE, schedule: runsOf).data
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func reloadRuns() async {
+    if let page = try? await OrbitSession.shared.dashboard().reportRuns(scope, limit: REPORT_RUNS_PAGE, schedule: runsOf) { runs = page.data }
+  }
+
+  /// The form with the first report chosen until the person chooses one.
+  func current() -> ReportRunForm {
+    if !form.reportType.isEmpty { return form }
+    var first = form
+    first.reportType = types.first?.id ?? ""
+    return first
+  }
+
+  public var body: some View {
+    let shown = current()
+    VStack(alignment: .leading, spacing: "2xl") {
+      if loading {
+        PageSkeleton(kind: .table, label: String(localized: "reports.title"))
+      } else if let state = failure {
+        StateView(state: state, onRetry: { Task { await load() } })
+      } else {
+        GetReport(
+          scope: scope,
+          types: types,
+          form: Binding(get: shown, set: { next in form = next }),
+          onCreated: { Task { await reloadRuns() } },
+        )
+        if let type = types.first(where: { $0.id == shown.reportType }) {
+          ReportColumns(type: type)
+        }
+        ScheduledReportsSection(scope: scope, types: types, showingRunsOf: runsOf, onShowRuns: { schedule in runsOf = schedule })
+        PageSection(
+          title: runsOf.map { String(localized: "reports.schedules.runsOf", args: ["schedule": $0]) } ?? String(localized: "reports.list"),
+          content: VStack(alignment: .leading, spacing: .md) {
+            if runsOf != none {
+              HStack(alignment: .center, spacing: .sm) {
+                Button(String(localized: "reports.schedules.action.allRuns")).style(.plain).size(.sm).onPress { runsOf = none }
+              }
+              .justify(.end)
+              .frame(width: .full)
+            }
+            RunsTable(scope: scope, runs: runs, types: types)
+          },
+        )
+      }
+    }
+    .frame(width: .full)
+    .task(id: scopeKey()) { await load() }
+    .task(id: "runs-\(scopeKey())-\(runsOf ?? "all")") {
+      if loading { return }
+      await reloadRuns()
+    }
+    // While a run is being produced, the list is read again every few seconds, until none is.
+    .task(id: "poll-\(scopeKey())-\(runsOf ?? "all")-\(hasPendingRuns(runs))") {
+      while hasPendingRuns(runs) {
+        do {
+          try await sleep(for: .milliseconds(REPORT_POLL_MS))
+        } catch {
+          return
+        }
+        await reloadRuns()
+      }
+    }
+  }
+}
