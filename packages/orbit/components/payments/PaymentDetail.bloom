@@ -136,7 +136,7 @@ func factText(_ fact: RiskFact) -> String {
 /// One evaluation in which a rule matched (`EvaluationRow`): the decision, the phase and when, the rule as it was written then, a link to
 /// the rule's page (it may have been deleted since; its page says so) and every fact it read.
 struct RiskEvaluationRow: View {
-  let evaluation: PaymentRiskEvaluation
+  let evaluation: RadarEvaluation
   @Environment(\.locale) private var locale
 
   var body: some View {
@@ -179,10 +179,10 @@ struct RiskEvaluationRow: View {
 
 /// A card payment's risk (`PaymentRisk` of `src/radar/RadarParts.tsx`): the review a rule opened, and every evaluation in which a rule
 /// matched, with the rule as it was, the decision, the phase and the facts it read. What makes a decline explainable.
-struct PaymentRisk: View {
-  let scope: DashboardScope
-  let payment: PaymentIntent
-  @State private var evaluations: [PaymentRiskEvaluation] = []
+public struct PaymentRisk: View {
+  public let scope: DashboardScope
+  public let payment: PaymentIntent
+  @State private var evaluations: [RadarEvaluation] = []
   @State private var loading = true
   @State private var failure: ErrorState? = none
 
@@ -190,7 +190,7 @@ struct PaymentRisk: View {
     loading = true
     failure = none
     do {
-      evaluations = try await OrbitSession.shared.dashboard().paymentRiskEvaluations(scope, payment.id).data
+      evaluations = try await OrbitSession.shared.dashboard().radarEvaluations(scope, paymentIntent: payment.id).data
     } catch {
       failure = errorState(error)
     }

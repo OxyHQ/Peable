@@ -73,6 +73,17 @@ public struct RadarEvaluation: Codable, Equatable {
   public let created: Int
 }
 
+/// One fact a rule read, in words (`null` when it was unknown to that phase).
+public struct RiskFact: Equatable {
+  public let name: String
+  public let value: String?
+}
+
+/// The facts of an evaluation by name (`evaluationFacts`).
+public func evaluationFacts(_ evaluation: RadarEvaluation) -> [RiskFact] {
+  evaluation.facts.keys.sorted().map { name in RiskFact(name: name, value: evaluation.facts[name]?.string) }
+}
+
 public struct RadarEvaluationList: Codable, Equatable {
   public let data: [RadarEvaluation]
   @CodingKey("has_more") public var hasMore: Bool = false

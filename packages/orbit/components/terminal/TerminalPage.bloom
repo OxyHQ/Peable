@@ -197,29 +197,6 @@ struct LocationsSection: View {
   }
 }
 
-/// A form's bones while its choices load (`PageSkeleton variant="form"`): three fields and a button.
-struct FormSkeleton: View {
-  let label: String
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: .lg) {
-      for row in [0, 1, 2] {
-        VStack(alignment: .leading, spacing: "6") {
-          Skeleton("rect").frame(width: "120", height: "11")
-          Skeleton("rect").frame(width: .full, height: "36").corner(.md)
-        }
-        .id("field-\(row)")
-      }
-      Skeleton("rect").frame(width: "140", height: "36").corner(.md).alignSelf(.end)
-    }
-    .padding(.lg)
-    .border(.border, .hairline)
-    .corner(.lg)
-    .frame(width: .full)
-    .label(label)
-  }
-}
-
 /// The page (`TerminalPage`): the open form, then Readers, then Locations.
 public struct TerminalPage: View {
   public let scope: DashboardScope
@@ -257,7 +234,7 @@ public struct TerminalPage: View {
         if let state = locationsFailure {
           StateView(state: state, onRetry: { Task { await loadLocations() } })
         } else if locationsLoading {
-          FormSkeleton(label: String(localized: "terminal.reader.formTitle"))
+          FormSkeleton(rows: 3, label: String(localized: "terminal.reader.formTitle"))
         } else {
           RegisterReader(
             scope: scope,
