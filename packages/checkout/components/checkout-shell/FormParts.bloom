@@ -1,9 +1,8 @@
 // The form's own parts (`.field`, `.address`, the select and the link button of `styles.css` on `main`).
 //
-// TODO(bloom: Field, Picker and RadioGroup on the DOM): Bloom's `Field` (a label, the control, its error), `Picker` and
-// `RadioGroup` are not drawn by the DOM renderer yet (B0960), so the checkout lays its label, control and error out
-// here with the nodes the DOM draws (`Text`, `TextField(...).invalid`, a `Menu` whose section is the selection). When
-// Bloom draws them these give way to Bloom's.
+// Bloom's DOM draws `Field`, `Picker` and `RadioGroup` now (the method choice is a `RadioGroup`), but these keep the
+// original's own form: its label (14 medium, a muted "(optional)" beside it), its 14 error line and the select's red border
+// while it is invalid, which Bloom's `Field` (a 12 caption under the control) and `Picker` (no invalid paint) draw otherwise.
 
 import CheckoutText
 

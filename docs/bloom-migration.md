@@ -71,8 +71,9 @@ same tab (`Browser.open(_:target: .sameTab)`), a link's open session and contrib
 (`SessionStore`), and the merchant's colour is the theme's seed (`.seed(brandSeed(…))`, over Peable's preset). Left, each a
 `TODO(…)` in the code: the card fields (card rail, setup mode and the portal's card say they cannot be completed here: Bloom
 hosts a third party's page now, `WebContent`, and what is missing is Peable's own provider fields page that it would
-frame), `DisplayCurrency` (Bloom has `BigInt` now) and the DOM's `Field`, `Picker` and `RadioGroup` (the form lays its
-label and error out itself and uses a `Menu` as its select, `Segmented` as the method choice).
+frame) and `DisplayCurrency` (Bloom has `BigInt` now). The method choice is Bloom's `RadioGroup` of cards, as the original's
+fieldset of radios; the form keeps its own label, error line and select (`checkout-shell/FormParts`), which reproduce the
+original's form CSS.
 
 ## PeablePay (`packages/pay/bloom`)
 
@@ -119,9 +120,10 @@ developers (events, request logs), settings (business, team); and in the shell t
 (⌘K), the shortcuts' help, the notifications bell, the terms notice banner, the FairCoin wallet setup card on Home and the
 card rail's risk section on a payment.
 
-Bloom gaps met (worked around in Orbit, to be closed in Bloom): `Table` is not drawn on the DOM (the payments are Bloom's
-`ListItem` rows until it is), nor `Breadcrumb` (a trail of plain link buttons), `Picker` (a `Menu` with a selection),
-`Fill` (an empty stack with a fill), `Breadcrumb.collapses`, `Table.minWidth` and `.link` on a `ListItem`; and a view built
+Bloom gaps met: the DOM now draws `Table` (with `.minWidth`, `.sort`, `.emptyState`), `Breadcrumb` (with `.collapses`),
+`Picker`, `Fill` and `.link` on a `ListItem`, but Android's Compose backend draws none of `Table`, `Breadcrumb` or `Picker`
+yet, so Orbit (web and Android) keeps its stand-ins until it does: the payments as Bloom's `ListItem` rows, the trail as plain
+link buttons, the status filter as a `Menu` with a selection; and a view built
 inside a plain function's closure (a `SidebarNavItem`'s `icon`) imports `Icon` twice on the DOM (a SyntaxError that stops the
 page) unless the glyph is its own view.
 

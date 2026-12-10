@@ -215,19 +215,24 @@ public struct PaymentMethodChoice: View {
     if methods.count >= 2 || unavailable != none {
       VStack(alignment: .leading, spacing: .xs) {
         SectionHeading(text: t("paymentMethod", locale))
-        // The DOM's segmented control reads its options once, as written: so both are written, and an order without
-        // the card (a FAIR order whose FairCoin cannot be paid now) shows FairCoin alone, disabled, with its reason.
+        // The original's fieldset of radios (`payment-method-choice`): Bloom's radio group of cards, one tab stop moved by the
+        // arrows. The DOM reads a group's options once, as written: so both groups are written, and an order without the card
+        // (a FAIR order whose FairCoin cannot be paid now) shows FairCoin alone, disabled, with its reason.
         if methods.contains("card") {
-          Segmented($value) {
+          RadioGroup($value) {
             Option("card", t("methodCard", locale))
             Option("faircoin", t("methodFaircoin", locale)).disabled(unavailable != none)
           }
+          .style(.card)
           .disabled(disabled)
+          .label(t("paymentMethod", locale))
         } else {
-          Segmented($value) {
+          RadioGroup($value) {
             Option("faircoin", t("methodFaircoin", locale)).disabled(unavailable != none)
           }
+          .style(.card)
           .disabled(disabled)
+          .label(t("paymentMethod", locale))
         }
         if let reason = unavailable { HintLine(text: reason) }
       }
