@@ -1,0 +1,11 @@
+import OrbitPage
+import Risk
+
+/// One review (`/reviews/<prv_…>`).
+struct ReviewScreen: View {
+  let id: String
+
+  var body: some View {
+    OrbitScreen(title: String(localized: "review.title"), content: { scope in ReviewDetail(scope: scope, id: id) })
+  }
+}

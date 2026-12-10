@@ -1,0 +1,18 @@
+import OrbitPage
+import Risk
+import RiskKit
+
+/// Risk rules (`/radar`), filtered by action.
+struct RiskRulesScreen: View {
+  @State private var action = ALL_ACTIONS
+
+  var body: some View {
+    OrbitScreen(
+      title: String(localized: "radar.title"),
+      description: String(localized: "radar.description", args: ["max": "\(RADAR_RULES_PER_MERCHANT_MAX)"]),
+      actions: Button(String(localized: "radar.new")).style(.solid).disabled(!canManageMoney()).link("/radar/new").onPress { push(href: "/radar/new") },
+      filters: RuleActionFilter(action: $action),
+      content: { scope in RuleList(scope: scope, action: action) },
+    )
+  }
+}

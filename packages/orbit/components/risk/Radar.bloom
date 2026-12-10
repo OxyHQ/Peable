@@ -1,0 +1,590 @@
+// Risk rules (`app/(orbit)/radar/index.tsx`, `[id].tsx`, `new.tsx` and `src/radar/RuleEditor.tsx`, ADR 0022): the merchant's rules
+// with a switch that takes effect at once, and the editor (the action, the condition checked as it is typed, when the rule can act,
+// its details, and a test against recent payments). Writing rules is `money`; checking and testing a condition are reads.
+
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+import RiskKit
+
+/// The page size of the rules list (`RULES_PAGE_SIZE`).
+public let RULES_PAGE_SIZE = 50
+/// How long the editor waits after the last keystroke before asking the gateway (`VALIDATE_DEBOUNCE_MS`).
+public let VALIDATE_DEBOUNCE_MS = 400.0
+/// The action filter's "every action".
+public let ALL_ACTIONS = "all"
+
+/// The action filter's options, built at render: the language can change while Orbit is open.
+public func ruleActionOptions() -> [ChoiceOption] {
+  [ChoiceOption(value: ALL_ACTIONS, label: String(localized: "radar.filter.all"))] + RADAR_RULE_ACTIONS.map { ChoiceOption(value: $0, label: ruleActionLabel($0)) }
+}
+
+/// The action filter (`filters` of `RiskRulesScreen`).
+public struct RuleActionFilter: View {
+  @Binding public var action: String
+
+  public var body: some View {
+    Choice(label: String(localized: "radar.filter"), value: $action, options: ruleActionOptions(), small: true).frame(width: "224")
+  }
+}
+
+/// One rule: what it does, its condition, and a switch that takes effect at once (`RuleRow`).
+struct RuleRow: View {
+  let scope: DashboardScope
+  let rule: RadarRule
+  let onSaved: (RadarRule) -> Void
+  @State private var toggling = false
+  @Environment(\.locale) private var locale
+
+  func toggle(_ enabled: Bool) async {
+    toggling = true
+    do {
+      let saved = try await OrbitSession.shared.dashboard().updateRadarRule(scope, rule.id, body: jsonObject(["enabled": Bool.encode(enabled)]))
+      onSaved(saved)
+      toast(saved.enabled ? String(localized: "radar.enabledNow") : String(localized: "radar.disabledNow"), type: "success")
+    } catch {
+      toast(describeError(error, fallback: String(localized: "error.generic")), type: "error")
+    }
+    toggling = false
+  }
+
+  var body: some View {
+    let permitted = canManageMoney()
+    let enabled = Binding(get: rule.enabled, set: { (next: Bool) in Task { await toggle(next) } })
+    HStack(alignment: .top, spacing: .lg) {
+      VStack(alignment: .leading, spacing: "6") {
+        HStack(alignment: .center, spacing: .sm) {
+          RuleActionBadge(action: rule.action)
+          Text(String(localized: "radar.version", args: ["version": "\(rule.version)"])).font("caption-1").foreground(.muted)
+          Text(String(localized: "radar.updated", args: ["at": formatInstant(rule.updated, locale: locale.identifier)])).font("caption-1").foreground(.muted)
+        }
+        .wrap()
+        Predicate(text: rule.predicate, lines: 4)
+        if let description = rule.description, !description.isEmpty {
+          Text(description).font("caption-1").foreground(.muted)
+        }
+      }
+      .grow()
+      .shrink(.normal)
+      .frame(minWidth: "256")
+      HStack(alignment: .center, spacing: .md) {
+        Toggle(enabled).disabled(!permitted || toggling).label(String(localized: "radar.enabledFor", args: ["id": rule.id]))
+        Text(rule.enabled ? String(localized: "radar.enabled") : String(localized: "radar.disabled")).font("caption-1").weight(.medium).frame(width: "64")
+        Button(permitted ? String(localized: "radar.edit") : String(localized: "radar.view"))
+          .style(.outline)
+          .size(.sm)
+          .link("/radar/\(rule.id)")
+          .onPress { push(href: "/radar/\(rule.id)") }
+      }
+    }
+    .wrap()
+    .padding(.vertical, .lg)
+    .border(.border, .hairline, .bottom)
+    .frame(width: .full)
+  }
+}
+
+/// The rules, filtered by action (`RuleList`).
+public struct RuleList: View {
+  public let scope: DashboardScope
+  public let action: String
+  @State private var rows: [RadarRule] = []
+  @State private var hasMore = false
+  @State private var loading = true
+  @State private var loadingMore = false
+  @State private var failure: ErrorState? = none
+
+  func filter() -> String? { action == ALL_ACTIONS ? none : action }
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      let page = try await OrbitSession.shared.dashboard().radarRules(scope, action: filter(), limit: RULES_PAGE_SIZE)
+      rows = page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func more() async {
+    guard let last = rows.last else { return }
+    loadingMore = true
+    do {
+      let page = try await OrbitSession.shared.dashboard().radarRules(scope, action: filter(), limit: RULES_PAGE_SIZE, startingAfter: last.id)
+      rows = rows + page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loadingMore = false
+  }
+
+  func saved(_ rule: RadarRule) {
+    rows = rows.map { $0.id == rule.id ? rule : $0 }
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: .lg) {
+      Admonition { Text("\(String(localized: "radar.precedence")) \(String(localized: "radar.cardOnly"))") }.style(.info).frame(width: .full)
+      if loading {
+        PageSkeleton(kind: .table, label: String(localized: "radar.title"))
+      } else if let state = failure, rows.isEmpty {
+        StateView(state: state, onRetry: { Task { await load() } })
+      } else if rows.isEmpty {
+        if filter() != none {
+          EmptyState(String(localized: "radar.empty.title")).style(.compact).description(String(localized: "radar.empty.body"))
+        } else if canManageMoney() {
+          ListEmpty(
+            title: String(localized: "radar.empty.firstTitle"),
+            description: String(localized: "radar.empty.firstBody"),
+            actionLabel: String(localized: "radar.new"),
+            onAction: { push(href: "/radar/new") },
+          )
+        } else {
+          ListEmpty(title: String(localized: "radar.empty.firstTitle"), description: String(localized: "radar.empty.firstBody"))
+        }
+      } else {
+        VStack(alignment: .leading, spacing: .none) {
+          for rule in rows {
+            RuleRow(scope: scope, rule: rule, onSaved: { next in saved(next) }).id(rule.id)
+          }
+        }
+        ListFooter(count: rows.count, hasMore: hasMore, loading: loadingMore, onMore: { Task { await more() } })
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(action)") { await load() }
+  }
+}
+
+/// The predicate with the character the gateway stopped at marked (`Pointer`).
+struct Pointer: View {
+  let predicate: String
+  let position: Int
+
+  var body: some View {
+    let split = splitAtPosition(predicate, position)
+    HStack(alignment: .center, spacing: .none) {
+      Text(split.before).font("caption-1").font("mono")
+      Text(split.at.isEmpty ? String(localized: "radar.predicate.end") : split.at).font("caption-1").font("mono").weight(.semibold).foreground(.errorText).underline()
+      Text(split.after).font("caption-1").font("mono")
+    }
+    .wrap()
+  }
+}
+
+/// What the editor says under the predicate while it is typed (`StatusLine`).
+struct StatusLine: View {
+  let status: PredicateStatus
+  let predicate: String
+  let checkError: String
+
+  var body: some View {
+    switch status {
+    case .empty:
+      Text(String(localized: "radar.predicate.empty")).font("caption-1").foreground(.muted)
+    case .checking:
+      Text(String(localized: "radar.predicate.checking")).font("caption-1").foreground(.muted)
+    case let .valid(facts, _):
+      Text(facts.isEmpty ? String(localized: "radar.predicate.validNoFacts") : String(localized: "radar.predicate.valid", args: ["facts": facts.joined(separator: ", ")]))
+        .font("caption-1")
+        .foreground(.successText)
+    case let .invalid(problem):
+      VStack(alignment: .leading, spacing: .xs) {
+        if let position = problem.position {
+          Text(String(localized: "radar.predicate.invalidAt", args: ["reason": problem.message, "position": "\(position + 1)"])).font("caption-1").weight(.medium).foreground(.errorText)
+          Pointer(predicate: predicate, position: position)
+        } else {
+          Text(String(localized: "radar.predicate.invalid", args: ["reason": problem.message])).font("caption-1").weight(.medium).foreground(.errorText)
+        }
+      }
+      .role(.alert)
+    case .unchecked:
+      Text(String(localized: "radar.predicate.unchecked", args: ["reason": checkError])).font("caption-1").foreground(.muted)
+    }
+  }
+}
+
+/// When this rule can act, and what its action does then; shown once the predicate is valid (`TimingNote`).
+struct TimingNote: View {
+  let action: String
+  let facts: [String]
+  let postAuthorizationOnly: Bool
+
+  var body: some View {
+    let timing = ruleTiming(facts, postAuthorizationOnly)
+    let text = timingNoteKeys(action, timing).map { String(localized: $0) }.joined(separator: " ")
+    if action == "block" && timing != "before" {
+      Admonition { Text(text) }.style(.warning).frame(width: .full)
+    } else {
+      Admonition { Text(text) }.style(.info).frame(width: .full)
+    }
+  }
+}
+
+/// "Test against recent payments": the predicate, unsaved, judged by the gateway. Read-only (`RulePreview`).
+struct RulePreview: View {
+  let scope: DashboardScope
+  let predicate: String
+  let ready: Bool
+  @State private var running = false
+  @State private var result: RiskPreview? = none
+  @State private var refused: PredicateProblem? = none
+  @State private var failure: ErrorState? = none
+  @Environment(\.locale) private var locale
+
+  func run() async {
+    running = true
+    refused = none
+    failure = none
+    do {
+      result = try await OrbitSession.shared.dashboard().previewRadarPredicate(scope, predicate.trimmed())
+    } catch {
+      result = none
+      if let refusal = orbitApiError(error), refusal.param == "predicate" {
+        refused = parsePredicateRefusal(refusal.message)
+      } else {
+        failure = errorState(error)
+      }
+    }
+    running = false
+  }
+
+  var body: some View {
+    PageSection(
+      title: String(localized: "radar.preview.title"),
+      description: String(localized: "radar.preview.body", args: ["count": "\(RADAR_PREVIEW_PAYMENTS_MAX)"]),
+      actions: Button(String(localized: "radar.preview.run")).style(.outline).size(.sm).disabled(!ready || running).onPress { Task { await run() } },
+      content: VStack(alignment: .leading, spacing: .sm) {
+        if !ready {
+          Text(String(localized: "radar.preview.needsValid")).font("caption-1").foreground(.muted)
+        }
+        if let problem = refused {
+          Text(String(localized: "radar.predicate.invalid", args: ["reason": problem.message])).font("caption-1").weight(.medium).foreground(.errorText)
+        } else if let state = failure {
+          StateView(state: state, onRetry: { Task { await run() } })
+        }
+        if let preview = result {
+          VStack(alignment: .leading, spacing: .xs) {
+            Text(
+              preview.evaluated == 0
+                ? String(localized: "radar.preview.noPayments")
+                : String(localized: "radar.preview.result", args: ["matched": "\(preview.matched.count)", "evaluated": "\(preview.evaluated)"]),
+            )
+            .font("body-2")
+            .weight(.medium)
+            Text(String(localized: "radar.preview.velocityNote")).font("caption-1").foreground(.muted)
+            for hit in preview.matched {
+              HStack(alignment: .top, spacing: .lg) {
+                PaymentLink(id: hit.paymentIntent)
+                Text(formatAmount(hit.amount, hit.currency)).font("body-2")
+                Text(formatInstant(hit.created, locale: locale.identifier)).font("caption-1").foreground(.muted)
+                FactValues(facts: sortedFacts(hit.facts))
+              }
+              .wrap()
+              .padding(.vertical, .sm)
+              .border(.border, .hairline, .bottom)
+              .id(hit.paymentIntent)
+            }
+          }
+        }
+      },
+    )
+  }
+}
+
+/// Create a rule (no `rule`), or edit one (`RuleEditor`).
+public struct RuleEditor: View {
+  public let scope: DashboardScope
+  public var rule: RadarRule? = none
+  public var onSaved: ((RadarRule) -> Void)? = none
+  @State private var form: RuleForm = rule.map { ruleFormOf($0) } ?? RuleForm()
+  @State private var errors: [String: String] = [:]
+  @State private var serverProblem: PredicateProblem? = none
+  @State private var limitReached = false
+  @State private var saving = false
+  /// The text the gateway's answer is for, the answer, and whether asking failed (`usePredicateCheck`).
+  @State private var checked = ""
+  @State private var answers: [String: RiskPredicateCheck] = [:]
+  @State private var checkFailed = false
+  @State private var checkError = ""
+
+  func setAction(_ value: String) { form.action = value }
+
+  func setPredicate(_ value: String) {
+    form.predicate = value
+    errors = errors.removing("predicate")
+    serverProblem = none
+  }
+
+  func setDescription(_ value: String) {
+    form.description = value
+    errors = errors.removing("description")
+  }
+
+  func insert(_ fact: String) {
+    let prior = form.predicate.trimmingEnd()
+    setPredicate("\(prior)\(prior.isEmpty ? "" : " "):\(fact): ")
+  }
+
+  func validate(_ text: String) async {
+    if text.isEmpty {
+      checked = text
+      return
+    }
+    do {
+      try await sleep(for: .milliseconds(VALIDATE_DEBOUNCE_MS))
+    } catch {
+      return
+    }
+    if answers[text] != none {
+      checked = text
+      checkFailed = false
+      return
+    }
+    do {
+      let answer = try await OrbitSession.shared.dashboard().validateRadarPredicate(scope, text)
+      var next = answers
+      next[text] = answer
+      answers = next
+      checkFailed = false
+    } catch {
+      checkFailed = true
+      checkError = describeError(error, fallback: String(localized: "error.generic"))
+    }
+    checked = text
+  }
+
+  func persist(_ made: RuleBody) async {
+    saving = true
+    do {
+      let api = OrbitSession.shared.dashboard()
+      var saved: RadarRule
+      if let existing = rule {
+        saved = try await api.updateRadarRule(scope, existing.id, body: made.json())
+      } else {
+        saved = try await api.createRadarRule(scope, body: made.json())
+      }
+      toast(rule == none ? String(localized: "radar.form.created") : String(localized: "radar.form.saved"), type: "success")
+      if rule == none {
+        replace(href: "/radar/\(saved.id)")
+      } else {
+        onSaved?(saved)
+      }
+    } catch {
+      switch ruleSaveFailure(error) {
+      case let .predicate(problem):
+        serverProblem = problem
+        errors = ["predicate": "server"]
+        toast(String(localized: "radar.form.fixErrors"), type: "error")
+      case .limit:
+        limitReached = true
+        toast(String(localized: "radar.error.limit", args: ["max": "\(RADAR_RULES_PER_MERCHANT_MAX)"]), type: "error")
+      case let .field(name):
+        errors = [name: "server"]
+        toast(describeError(error, fallback: String(localized: "error.generic")), type: "error")
+      case .other:
+        toast(describeError(error, fallback: String(localized: "error.generic")), type: "error")
+      }
+    }
+    saving = false
+  }
+
+  func submit() async {
+    let built = rule.map { buildUpdateRuleBody($0, form) } ?? buildCreateRuleBody(form)
+    switch built {
+    case let .invalid(found):
+      errors = found
+      toast(String(localized: "radar.form.fixErrors"), type: "error")
+    case let .ok(made):
+      await persist(made)
+    }
+  }
+
+  func errorHint(_ field: String) -> String? {
+    guard let code = errors[field] else { return none }
+    let max = field == "predicate" ? RADAR_PREDICATE_MAX : RADAR_DESCRIPTION_MAX
+    return String(localized: "radar.error.\(code)", args: ["max": "\(max)"])
+  }
+
+  public var body: some View {
+    let permitted = canManageMoney()
+    let locked = !permitted || saving
+    let status = predicateStatus(typed: form.predicate, checked: checked, answer: answers[checked], failed: checkFailed)
+    let shown: PredicateStatus = serverProblem.map { PredicateStatus.invalid($0) } ?? status
+    let unchanged = rule.map { ruleUnchanged($0, form) } ?? false
+    let shownInvalid = { () -> Bool in
+      if case .invalid(_) = shown { return true }
+      return false
+    }()
+    let statusValid = { () -> Bool in
+      if case .valid(_, _) = status { return true }
+      return false
+    }()
+    let action = Binding(get: form.action, set: { (next: String) in setAction(next) })
+    let predicate = Binding(get: form.predicate, set: { (next: String) in setPredicate(next) })
+    let description = Binding(get: form.description, set: { (next: String) in setDescription(next) })
+    let enabled = Binding(get: form.enabled, set: { (next: Bool) in form.enabled = next })
+    DetailLayout(
+      main: VStack(alignment: .leading, spacing: "2xl") {
+        if limitReached {
+          Admonition { Text(String(localized: "radar.error.limit", args: ["max": "\(RADAR_RULES_PER_MERCHANT_MAX)"])) }.style(.warning).frame(width: .full)
+        }
+        PageSection(
+          title: String(localized: "radar.form.action"),
+          description: String(localized: "radar.precedence"),
+          content: VStack(alignment: .leading, spacing: .sm) {
+            Choice(
+              label: String(localized: "radar.form.action"),
+              value: action,
+              options: RADAR_RULE_ACTIONS.map { ChoiceOption(value: $0, label: ruleActionLabel($0)) },
+              disabled: locked,
+            )
+            .frame(width: .full, maxWidth: "288")
+            Text(String(localized: "radar.actionHelp.\(form.action)")).font("caption-1").foreground(.muted)
+          },
+        )
+        PageSection(
+          title: String(localized: "radar.form.predicate"),
+          description: String(localized: "radar.form.predicateHelp"),
+          content: VStack(alignment: .leading, spacing: .sm) {
+            FormField(
+              label: String(localized: "radar.form.predicate"),
+              value: predicate,
+              hint: errors["predicate"] != none && errors["predicate"] != "server" ? errorHint("predicate") : none,
+              placeholder: ":amount: > 100000 and :card_country: not in ('US', 'CA')",
+              disabled: !permitted,
+              invalid: shownInvalid || errors["predicate"] != none,
+              multiline: true,
+            )
+            StatusLine(status: shown, predicate: form.predicate, checkError: checkError)
+            switch shown {
+            case let .valid(facts, postAuthorizationOnly):
+              TimingNote(action: form.action, facts: facts, postAuthorizationOnly: postAuthorizationOnly)
+            default:
+              EmptyView()
+            }
+          },
+        )
+        PageSection(
+          title: String(localized: "radar.form.details"),
+          content: VStack(alignment: .leading, spacing: .md) {
+            FormField(
+              label: String(localized: "radar.form.description"),
+              value: description,
+              hint: errorHint("description") ?? String(localized: "radar.form.descriptionHint"),
+              disabled: locked,
+              invalid: errors["description"] != none,
+              sentences: true,
+            )
+            ToggleField(label: String(localized: "radar.form.enabled"), value: enabled, hint: String(localized: "radar.form.enabledHint"), disabled: locked)
+            if let existing = rule, changesVersion(existing, form) {
+              Text(String(localized: "radar.form.newVersion", args: ["version": "\(existing.version + 1)"])).font("caption-1").foreground(.muted)
+            }
+            if permitted {
+              HStack(alignment: .center, spacing: .sm) {
+                Button(rule == none ? String(localized: "radar.form.create") : String(localized: "radar.form.save"))
+                  .style(.solid)
+                  .disabled(locked || unchanged || shownInvalid)
+                  .onPress { Task { await submit() } }
+              }
+              .justify(.end)
+              .frame(width: .full)
+            }
+          },
+        )
+        RulePreview(scope: scope, predicate: form.predicate, ready: statusValid)
+      },
+      aside: permitted ? FactReference(onInsert: { fact in insert(fact) }) : FactReference(),
+    )
+    .task(id: "check-\(scope.applicationId)|\(scope.environment.rawValue)|\(form.predicate.trimmed())") { await validate(form.predicate.trimmed()) }
+  }
+}
+
+/// One rule (`RuleDetail` and its loader): the header with its facts and Delete, then the editor over it.
+public struct RuleDetail: View {
+  public let scope: DashboardScope
+  public let id: String
+  @State private var rule: RadarRule? = none
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+  @State private var deleting = false
+  @Environment(\.locale) private var locale
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      rule = try await OrbitSession.shared.dashboard().radarRule(scope, id)
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  /// Delete, behind a confirmation: evaluations and reviews keep the rule as it was (`DeleteRule`).
+  func remove(_ current: RadarRule) async {
+    let confirmed = await confirm(
+      title: String(localized: "radar.confirmDelete.title"),
+      message: String(localized: "radar.confirmDelete.body"),
+      confirmLabel: String(localized: "radar.confirmDelete.action"),
+      cancelLabel: String(localized: "action.cancel"),
+      destructive: true,
+    )
+    if !confirmed { return }
+    deleting = true
+    do {
+      try await OrbitSession.shared.dashboard().deleteRadarRule(scope, current.id)
+      toast(String(localized: "radar.deleted"), type: "success")
+      replace(href: "/radar")
+    } catch {
+      toast(describeError(error, fallback: String(localized: "error.generic")), type: "error")
+    }
+    deleting = false
+  }
+
+  public var body: some View {
+    let lang = locale.identifier
+    VStack(alignment: .leading, spacing: "2xl") {
+      if loading {
+        PageSkeleton(kind: .detail, label: String(localized: "radar.rule.title"))
+      } else if let state = failure {
+        // A 404 for this object (a first run is the page gate's): deleted, or another mode's.
+        if isNotFoundState(state) {
+          NotFoundState(title: String(localized: "radar.rule.notFound"))
+        } else {
+          StateView(state: state, onRetry: { Task { await load() } })
+        }
+      } else if let current = rule {
+        HStack(alignment: .top, spacing: .md) {
+          DetailHeader(
+            headline: current.description ?? ruleActionLabel(current.action),
+            status: RuleActionBadge(action: current.action),
+            id: current.id,
+            facts: [
+              Fact(label: String(localized: "radar.field.version"), value: "\(current.version)"),
+              Fact(label: String(localized: "radar.field.status"), value: current.enabled ? String(localized: "radar.enabled") : String(localized: "radar.disabled")),
+              Fact(label: String(localized: "radar.field.created"), value: formatInstant(current.created, locale: lang)),
+              Fact(label: String(localized: "radar.field.updated"), value: formatInstant(current.updated, locale: lang)),
+            ],
+          )
+          .grow()
+          .shrink(.normal)
+          .frame(minWidth: "256")
+          if canManageMoney() {
+            Button(String(localized: "radar.delete")).style(.outline).tint(.danger).size(.sm).disabled(deleting).onPress { Task { await remove(current) } }
+          }
+        }
+        .wrap()
+        .justify(.between)
+        // Keyed by version and switch: a saved change is what the form edits next.
+        RuleEditor(scope: scope, rule: current, onSaved: { saved in rule = saved })
+          .id("\(current.id):\(current.version):\(current.enabled):\(current.updated)")
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(id)") { await load() }
+  }
+}

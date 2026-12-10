@@ -1,0 +1,16 @@
+import OrbitPage
+import Risk
+
+/// Reviews (`/reviews`), the open queue first.
+struct ReviewsScreen: View {
+  @State private var queue = "open"
+
+  var body: some View {
+    OrbitScreen(
+      title: String(localized: "reviews.title"),
+      description: String(localized: "reviews.description"),
+      filters: ReviewQueueFilter(queue: $queue),
+      content: { scope in ReviewQueue(scope: scope, open: queue != "closed") },
+    )
+  }
+}

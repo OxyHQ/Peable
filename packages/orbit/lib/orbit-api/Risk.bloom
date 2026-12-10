@@ -1,0 +1,220 @@
+// The gateway's risk routes (`src/api/dashboard.ts`'s `disputes`, `radar` and `reviews`) and their objects, in the wire's own form
+// (`@peable.to/contracts`' `disputes.ts` and `radar.ts`): disputes and their evidence, risk rules (ADR 0022) with their check and
+// preview, the evaluations that explain a decline, and the review queue. Amounts are base-unit strings; instants Unix seconds.
+
+/// A dispute's deadline and how far its response went (`disputeEvidenceDetailsSchema`).
+public struct DisputeEvidenceDetails: Codable, Equatable {
+  @CodingKey("due_by") public let dueBy: Int?
+  @CodingKey("has_evidence") public var hasEvidence: Bool = false
+  @CodingKey("past_due") public var pastDue: Bool = false
+  @CodingKey("submission_count") public var submissionCount: Int = 0
+  @CodingKey("submitted_at") public let submittedAt: Int?
+}
+
+/// A dispute (`dp_…`). A retrieve carries `evidence` (read live by the gateway, never stored by Peable), a list does not: it is kept as
+/// JSON, each field a string or null.
+public struct Dispute: Codable, Equatable {
+  public let id: String
+  public let amount: String
+  public let currency: String
+  public let charge: JSONValue?
+  @CodingKey("payment_intent") public let paymentIntent: JSONValue?
+  public let status: String
+  public let reason: String
+  @CodingKey("is_charge_refundable") public var isChargeRefundable: Bool = false
+  @CodingKey("evidence_details") public let evidenceDetails: DisputeEvidenceDetails
+  public let evidence: JSONValue?
+  public var metadata: [String: String] = [:]
+  public var livemode: Bool = false
+  public let created: Int
+  @CodingKey("updated_at") public let updatedAt: Int
+}
+
+public struct DisputeList: Codable, Equatable {
+  public let data: [Dispute]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// A rule as it was when it decided (`radarRuleReferenceSchema`).
+public struct RadarRuleReference: Codable, Equatable {
+  public let id: String
+  public let action: String
+  public let predicate: String
+  public let version: Int
+}
+
+/// A risk rule (`rule_…`): allow, block or review over a closed set of facts, judged on card payments only.
+public struct RadarRule: Codable, Equatable {
+  public let id: String
+  public let action: String
+  public let predicate: String
+  public let description: String?
+  public let enabled: Bool
+  public let version: Int
+  public var livemode: Bool = false
+  public let created: Int
+  public let updated: Int
+}
+
+public struct RadarRuleList: Codable, Equatable {
+  public let data: [RadarRule]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// One evaluation in which a rule matched (`reval_…`): the rule as it was, the decision, the phase and the facts it read (`null`
+/// unknown).
+public struct RadarEvaluation: Codable, Equatable {
+  public let id: String
+  @CodingKey("payment_intent") public let paymentIntent: JSONValue?
+  public let phase: String
+  public let decision: String
+  public let rule: RadarRuleReference
+  public var facts: [String: JSONValue] = [:]
+  public let created: Int
+}
+
+public struct RadarEvaluationList: Codable, Equatable {
+  public let data: [RadarEvaluation]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// A review (`prv_…`): a card payment a rule held for a person. Its payment comes expanded from Orbit's reads.
+public struct Review: Codable, Equatable {
+  public let id: String
+  public let open: Bool
+  @CodingKey("opened_reason") public let openedReason: String
+  @CodingKey("closed_reason") public let closedReason: String?
+  @CodingKey("payment_intent") public let paymentIntent: JSONValue
+  public let charge: JSONValue?
+  public let rule: RadarRuleReference?
+  public var livemode: Bool = false
+  public let created: Int
+  @CodingKey("closed_at") public let closedAt: Int?
+}
+
+public struct ReviewList: Codable, Equatable {
+  public let data: [Review]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// `POST …/radar/rules/validate` (Orbit's editor, not a contract): always 200; an invalid predicate is the answer, with the gateway's
+/// reason and the 0-based position it stopped at.
+public struct RiskPredicateCheck: Codable, Equatable {
+  public let valid: Bool
+  public var facts: [String] = []
+  @CodingKey("post_authorization_only") public var postAuthorizationOnly: Bool = false
+  @CodingKey("saved_card_only") public var savedCardOnly: Bool = false
+  public var message: String = ""
+  public var position: Int? = none
+}
+
+/// One recent card payment an unsaved predicate matched; its facts as base-10 strings, `null` unknown.
+public struct RiskPreviewMatch: Codable, Equatable {
+  @CodingKey("payment_intent") public let paymentIntent: String
+  public let amount: String
+  public let currency: String
+  public let created: Int
+  public var facts: [String: JSONValue] = [:]
+}
+
+/// `POST …/radar/rules/preview`: how many recent card payments were judged, and which matched.
+public struct RiskPreview: Codable, Equatable {
+  public let evaluated: Int
+  public var matched: [RiskPreviewMatch] = []
+}
+
+func pageQuery(_ limit: Int, _ startingAfter: String?) -> [String: String] {
+  var query: [String: String] = ["limit": "\(limit)"]
+  if let after = startingAfter { query = query.setting("starting_after", after) }
+  return query
+}
+
+extension DashboardApi {
+  /// `POST` (or another verb) with a JSON body, the answer decoded as a `T`.
+  func send<T>(_ method: HTTPMethod, _ scope: DashboardScope, _ rest: String, json body: JSONValue? = none, as codec: Codec<T>) async throws -> T {
+    let response = try await transport.client.send(method, dashboardPath(scope, rest), query: scoped(scope), json: body)
+    return try response.decode(codec)
+  }
+
+  // Disputes. `update` with `submit: true` is ONE-SHOT at the card network and `close` accepts the dispute as lost: screens confirm both.
+
+  public func disputes(_ scope: DashboardScope, limit: Int = 25, startingAfter: String? = none) async throws -> DisputeList {
+    try await transport.get(dashboardPath(scope, "/disputes"), query: scoped(scope, pageQuery(limit, startingAfter)), as: DisputeList.self)
+  }
+
+  public func dispute(_ scope: DashboardScope, _ id: String) async throws -> Dispute {
+    try await transport.get(dashboardPath(scope, "/disputes/\(id)"), query: scoped(scope), as: Dispute.self)
+  }
+
+  public func updateDispute(_ scope: DashboardScope, _ id: String, body: JSONValue) async throws -> Dispute {
+    try await send(.post, scope, "/disputes/\(id)", json: body, as: Dispute.self)
+  }
+
+  public func closeDispute(_ scope: DashboardScope, _ id: String) async throws -> Dispute {
+    try await send(.post, scope, "/disputes/\(id)/close", as: Dispute.self)
+  }
+
+  // Risk rules (ADR 0022). Writes are `money`; `validate` and `preview` write nothing and are `read`.
+
+  public func radarRules(_ scope: DashboardScope, action: String? = none, limit: Int = 50, startingAfter: String? = none) async throws -> RadarRuleList {
+    var query = pageQuery(limit, startingAfter)
+    if let action = action { query = query.setting("action", action) }
+    return try await transport.get(dashboardPath(scope, "/radar/rules"), query: scoped(scope, query), as: RadarRuleList.self)
+  }
+
+  public func radarRule(_ scope: DashboardScope, _ id: String) async throws -> RadarRule {
+    try await transport.get(dashboardPath(scope, "/radar/rules/\(id)"), query: scoped(scope), as: RadarRule.self)
+  }
+
+  public func createRadarRule(_ scope: DashboardScope, body: JSONValue) async throws -> RadarRule {
+    try await send(.post, scope, "/radar/rules", json: body, as: RadarRule.self)
+  }
+
+  /// A new `action` or `predicate` is a new `version`; `description: ''` clears it.
+  public func updateRadarRule(_ scope: DashboardScope, _ id: String, body: JSONValue) async throws -> RadarRule {
+    try await send(.post, scope, "/radar/rules/\(id)", json: body, as: RadarRule.self)
+  }
+
+  public func deleteRadarRule(_ scope: DashboardScope, _ id: String) async throws {
+    let _ = try await transport.client.send(.delete, dashboardPath(scope, "/radar/rules/\(id)"), query: scoped(scope))
+  }
+
+  /// Whether a predicate parses, as it is typed.
+  public func validateRadarPredicate(_ scope: DashboardScope, _ predicate: String) async throws -> RiskPredicateCheck {
+    try await send(.post, scope, "/radar/rules/validate", json: jsonObject(["predicate": String.encode(predicate)]), as: RiskPredicateCheck.self)
+  }
+
+  /// The predicate, unsaved, judged against recent card payments. Read-only.
+  public func previewRadarPredicate(_ scope: DashboardScope, _ predicate: String) async throws -> RiskPreview {
+    try await send(.post, scope, "/radar/rules/preview", json: jsonObject(["predicate": String.encode(predicate)]), as: RiskPreview.self)
+  }
+
+  /// Every evaluation in which a rule matched one payment: the explanation of a decline or a review.
+  public func radarEvaluations(_ scope: DashboardScope, paymentIntent: String, limit: Int = 100) async throws -> RadarEvaluationList {
+    try await transport.get(
+      dashboardPath(scope, "/radar/evaluations"),
+      query: scoped(scope, ["payment_intent": paymentIntent, "limit": "\(limit)"]),
+      as: RadarEvaluationList.self,
+    )
+  }
+
+  // Reviews: approving and refusing are `money`; a refusal releases an uncaptured authorization or refunds a captured payment in full.
+
+  public func reviews(_ scope: DashboardScope, open: Bool, limit: Int = 25, startingAfter: String? = none) async throws -> ReviewList {
+    let query = pageQuery(limit, startingAfter).setting("open", open ? "true" : "false").setting("expand[]", "data.payment_intent")
+    return try await transport.get(dashboardPath(scope, "/reviews"), query: scoped(scope, query), as: ReviewList.self)
+  }
+
+  public func review(_ scope: DashboardScope, _ id: String) async throws -> Review {
+    try await transport.get(dashboardPath(scope, "/reviews/\(id)"), query: scoped(scope, ["expand[]": "payment_intent"]), as: Review.self)
+  }
+
+  public func approveReview(_ scope: DashboardScope, _ id: String) async throws -> Review {
+    try await send(.post, scope, "/reviews/\(id)/approve", json: jsonObject([:]), as: Review.self)
+  }
+
+  /// `reason: 'fraudulent'` closes a captured payment's review `refunded_as_fraud`.
+  public func refuseReview(_ scope: DashboardScope, _ id: String, body: JSONValue) async throws -> Review {
+    try await send(.post, scope, "/reviews/\(id)/refuse", json: body, as: Review.self)
+  }
+}

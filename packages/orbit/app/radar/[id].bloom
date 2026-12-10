@@ -1,0 +1,11 @@
+import OrbitPage
+import Risk
+
+/// One risk rule (`/radar/<rule_…>`).
+struct RiskRuleScreen: View {
+  let id: String
+
+  var body: some View {
+    OrbitScreen(title: String(localized: "radar.rule.title"), content: { scope in RuleDetail(scope: scope, id: id) })
+  }
+}
