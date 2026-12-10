@@ -1,0 +1,60 @@
+// What the signed-in person may do on the selected application, and the one notice that says what they lack (`src/scope/permissions.ts`,
+// `useDashboardPermissions` and `src/ui/states.tsx`'s `PermissionNotice`), judged with the gateway's OWN map
+// (`@peable.to/contracts/vocabulary`'s `DASHBOARD_PERMISSIONS` and `allowsDashboardAction`, restated): the gateway refuses what this hides,
+// so the two never disagree.
+
+import OrbitApi
+import ScopeKit
+
+/// A dashboard action and the Oxy application permission it needs (`DASHBOARD_PERMISSIONS`).
+public func dashboardPermission(_ action: String) -> String {
+  switch action {
+  case "read":
+    return "app:read"
+  case "configure":
+    return "app:update"
+  case "webhooks":
+    return "webhooks:update"
+  case "money":
+    return "billing:manage"
+  case "taxRead":
+    return "billing:read"
+  default:
+    return action
+  }
+}
+
+/// Whether `held` (Oxy's `callerMembership.permissions`) allows `action`; whoever may manage billing may read it (`IMPLIED_BY`).
+public func allowsDashboardAction(_ held: [String], _ action: String) -> Bool {
+  let required = dashboardPermission(action)
+  return held.contains(required) || (required == "billing:read" && held.contains("billing:manage"))
+}
+
+/// The permissions the person holds on the selected application, or none while Orbit cannot know them.
+///
+/// TODO(orbit: the scope's permissions): the original reads the application's `callerMembership.permissions` from Oxy's `apps.list`;
+/// `ScopeKit`'s `OxyApplication` does not decode it yet. Until it does, nothing is hidden here and the gateway's own refusal
+/// (`permission_required`, drawn by `StateView`) is what stops a person without the permission.
+func heldPermissions(_ scope: ScopeStore) -> [String]? { none }
+
+/// Whether the person may perform `action` on the selected application (`can`).
+public func dashboardCan(_ action: String) -> Bool {
+  guard let held = heldPermissions(ScopeStore.shared) else { return true }
+  return allowsDashboardAction(held, action)
+}
+
+/// The ONE permission state for an action the person lacks, before anything is asked: nothing when they hold it, and "view, not change"
+/// for a write on a page they can read.
+public struct PermissionNotice: View {
+  public let action: String
+
+  public var body: some View {
+    if !dashboardCan(action) {
+      let readOnly = action != "read" && action != "taxRead"
+      EmptyState(readOnly ? String(localized: "state.permission.readOnlyTitle") : String(localized: "state.permission.title"))
+        .style(.compact)
+        .description(String(localized: "state.permission.body", args: ["permission": dashboardPermission(action)]))
+        .action(Button(String(localized: "state.permission.action")).onPress { openExternal(OXY_CONSOLE_URL) })
+    }
+  }
+}

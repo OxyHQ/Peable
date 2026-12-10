@@ -1,0 +1,34 @@
+// A labelled text field with an optional hint (`src/ui/FormField.tsx`): its label, Bloom's `TextField` and the hint under it, the one input
+// every Orbit form uses. (Bloom's `Field` is shadowed in this module by the page's own `Field` row, so the label is drawn as the original's.)
+
+public struct FormField: View {
+  public let label: String
+  public let value: String
+  public let onChange: (String) -> Void
+  public var hint: String? = none
+  public var placeholder: String? = none
+  public var disabled: Bool = false
+  public var invalid: Bool = false
+  /// Capital letters as typed (a country or state code).
+  public var characters: Bool = false
+  /// Words capitalised as typed (a legal name).
+  public var words: Bool = false
+
+  public var body: some View {
+    let text: Binding<String> = Binding(get: value, set: { next in onChange(next) })
+    VStack(alignment: .leading, spacing: "6") {
+      Text(label).font("body-2").weight(.medium)
+      TextField(text, label)
+        .placeholder(placeholder ?? " ")
+        .autocapitalize(characters ? .characters : (words ? .words : .none))
+        .autocorrect(false)
+        .invalid(invalid)
+        .disabled(disabled)
+        .frame(width: .full)
+      if let hint = hint {
+        Text(hint).font("caption-1").foreground(invalid ? .errorText : .muted)
+      }
+    }
+    .frame(width: .full)
+  }
+}

@@ -1,0 +1,146 @@
+// Upload one file for one purpose and hand back its `file_…` (`src/ui/FileUploadField.tsx`).
+//
+// The purpose's policy (types, size) is checked here only to explain a refusal before a round trip; the gateway recognises the format from
+// the bytes and is the authority. The bytes go straight from the picker to the gateway: they are never read into state, logged or cached.
+// Disabled when the person lacks what the purpose's USE needs (`FILE_UPLOAD_ACTION`); the page's `PermissionNotice` says why.
+
+import OrbitApi
+import OrbitSession
+
+/// A stored file (`file_…`), as an upload answers it.
+public struct OrbitFile: Codable, Equatable {
+  public let id: String
+  public let filename: String?
+}
+
+/// What a purpose accepts (`ORBIT_FILE_POLICIES`, restated from the gateway's `FILE_PURPOSE_POLICIES`).
+public struct FilePolicy: Equatable {
+  public let types: [String]
+  public let maxBytes: Int
+}
+
+public func filePolicy(_ purpose: String) -> FilePolicy {
+  switch purpose {
+  case "business_logo":
+    return FilePolicy(types: ["png", "jpg"], maxBytes: 512 * 1024)
+  case "dispute_evidence":
+    return FilePolicy(types: ["pdf", "png", "jpg"], maxBytes: 5 * 1024 * 1024)
+  default:
+    // identity_document, additional_verification, tax_document.
+    return FilePolicy(types: ["pdf", "png", "jpg"], maxBytes: 10 * 1024 * 1024)
+  }
+}
+
+/// The dashboard action a purpose's use needs (`FILE_UPLOAD_ACTION`): a logo is configuration, everything else money.
+public func fileUploadAction(_ purpose: String) -> String { purpose == "business_logo" ? "configure" : "money" }
+
+/// The file name extensions a purpose accepts (`allowedExtensions`): a JPEG is `.jpg` or `.jpeg`.
+public func allowedExtensions(_ purpose: String) -> [String] {
+  var out: [String] = []
+  for type in filePolicy(purpose).types {
+    out = out + (type == "jpg" ? ["jpg", "jpeg"] : [type])
+  }
+  return out
+}
+
+/// `5 MB`, `512 KB`, `12 B` (`formatBytes`).
+public func formatBytes(_ bytes: Int) -> String {
+  if bytes >= 1024 * 1024 {
+    let tenths = (bytes * 10 + 1024 * 1024 / 2) / (1024 * 1024)
+    return tenths % 10 == 0 ? "\(tenths / 10) MB" : "\(tenths / 10).\(tenths % 10) MB"
+  }
+  if bytes >= 1024 { return "\((bytes + 512) / 1024) KB" }
+  return "\(bytes) B"
+}
+
+/// Why a picked file cannot be used for `purpose`, in the merchant's words; none when it can (`fileRefusal`).
+public func fileRefusal(name: String, size: Int?, purpose: String) -> String? {
+  let policy = filePolicy(purpose)
+  let parts = name.components(separatedBy: ".")
+  let ext = parts.count > 1 ? (parts.last ?? "").lowercased() : ""
+  if ext.isEmpty || !allowedExtensions(purpose).contains(ext) {
+    return String(localized: "files.refusal.type", args: ["types": policy.types.map { $0.uppercased() }.joined(separator: ", ")])
+  }
+  if let size = size {
+    if size > policy.maxBytes { return String(localized: "files.refusal.size", args: ["size": formatBytes(policy.maxBytes)]) }
+    if size == 0 { return String(localized: "files.refusal.empty") }
+  }
+  return none
+}
+
+func pickerTypes(_ purpose: String) -> [UTType] {
+  var out: [UTType] = []
+  for type in filePolicy(purpose).types {
+    if type == "pdf" { out = out + [UTType.pdf] }
+    if type == "png" || type == "jpg" { out = out.contains(UTType.image) ? out : out + [UTType.image] }
+  }
+  return out
+}
+
+public struct FileUploadField: View {
+  public let scope: DashboardScope
+  /// Only a purpose a merchant may upload: a report's CSV is Peable's own output.
+  public let purpose: String
+  public let label: String
+  public var disabled: Bool = false
+  public let onUploaded: (OrbitFile) -> Void
+  @State private var picked: String? = none
+  @State private var progress = 0.0
+  @State private var uploading = false
+
+  func upload(_ document: PickedDocument) async {
+    picked = document.name
+    progress = 0.1
+    uploading = true
+    do {
+      let client = OrbitSession.shared.dashboard().transport.client
+      let response = try await client.upload(
+        .post,
+        dashboardPath(scope, "/files"),
+        file: document.url,
+        name: document.name,
+        fields: ["purpose": purpose],
+        query: ["environment": scope.environment.rawValue],
+        onProgress: { share in progress = max(0.1, share) },
+      )
+      let stored = try response.decode(OrbitFile.self)
+      progress = 1.0
+      onUploaded(stored)
+    } catch {
+      toast.error(describeError(error, fallback: String(localized: "files.failed")))
+    }
+    document.release()
+    picked = none
+    progress = 0.0
+    uploading = false
+  }
+
+  func choose() async {
+    guard let document = (try? await DocumentPicker.pick(pickerTypes(purpose)))?.first else { return }
+    if let refusal = fileRefusal(name: document.name, size: document.size, purpose: purpose) {
+      document.release()
+      toast.error(refusal)
+      return
+    }
+    await upload(document)
+  }
+
+  public var body: some View {
+    let allowed = dashboardCan(fileUploadAction(purpose))
+    // TODO(bloom: a drop zone): the original is Bloom's `FileUpload` drop zone (a press opens the picker, a file can be dropped); the
+    // press opens the picker here, and the file shows with its progress while it uploads.
+    VStack(alignment: .leading, spacing: "6") {
+      Button(label) { Task { await choose() } }
+        .style(.outline)
+        .disabled(disabled || !allowed || uploading)
+        .label(label)
+      if let name = picked {
+        HStack(alignment: .center, spacing: .sm) {
+          Text(name).font("caption-1").lines(1).grow()
+          ProgressBar(progress).frame(width: "96")
+        }
+      }
+    }
+    .frame(width: .full)
+  }
+}

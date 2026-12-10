@@ -1,0 +1,35 @@
+import OrbitPage
+
+test("accepts a purpose's types by their extension, a JPEG as .jpg or .jpeg") {
+  #expect(allowedExtensions("tax_document") == ["pdf", "png", "jpg", "jpeg"])
+  #expect(allowedExtensions("business_logo") == ["png", "jpg", "jpeg"])
+  #expect(fileRefusal(name: "certificate.PDF", size: 1000, purpose: "tax_document") == none)
+  #expect(fileRefusal(name: "photo.jpeg", size: 1000, purpose: "business_logo") == none)
+}
+
+test("refuses a type, a size or an empty file before a round trip") {
+  #expect(fileRefusal(name: "notes.txt", size: 10, purpose: "tax_document") != none)
+  #expect(fileRefusal(name: "noextension", size: 10, purpose: "tax_document") != none)
+  #expect(fileRefusal(name: "logo.png", size: 600 * 1024, purpose: "business_logo") != none)
+  #expect(fileRefusal(name: "empty.pdf", size: 0, purpose: "tax_document") != none)
+  #expect(fileRefusal(name: "unknown-size.pdf", size: none, purpose: "tax_document") == none)
+}
+
+test("writes sizes as the original does") {
+  #expect(formatBytes(512 * 1024) == "512 KB")
+  #expect(formatBytes(10 * 1024 * 1024) == "10 MB")
+  #expect(formatBytes(1536 * 1024) == "1.5 MB")
+  #expect(formatBytes(12) == "12 B")
+}
+
+test("a logo is configuration, everything else money") {
+  #expect(fileUploadAction("business_logo") == "configure")
+  #expect(fileUploadAction("dispute_evidence") == "money")
+}
+
+test("billing:manage contains billing:read") {
+  #expect(allowsDashboardAction(["billing:manage"], "taxRead"))
+  #expect(allowsDashboardAction(["billing:read"], "taxRead"))
+  #expect(!allowsDashboardAction(["billing:read"], "money"))
+  #expect(!allowsDashboardAction([], "read"))
+}
