@@ -214,11 +214,20 @@ public struct PaymentMethodChoice: View {
     if methods.count >= 2 || unavailable != none {
       VStack(alignment: .leading, spacing: .xs) {
         SectionHeading(text: t("paymentMethod", locale))
-        Segmented($value) {
-          if methods.contains("card") { Option("card", t("methodCard", locale)) }
-          if methods.contains("faircoin") { Option("faircoin", t("methodFaircoin", locale)).disabled(unavailable != none) }
+        // The DOM's segmented control reads its options once, as written: so both are written, and an order without
+        // the card (a FAIR order whose FairCoin cannot be paid now) shows FairCoin alone, disabled, with its reason.
+        if methods.contains("card") {
+          Segmented($value) {
+            Option("card", t("methodCard", locale))
+            Option("faircoin", t("methodFaircoin", locale)).disabled(unavailable != none)
+          }
+          .disabled(disabled)
+        } else {
+          Segmented($value) {
+            Option("faircoin", t("methodFaircoin", locale)).disabled(unavailable != none)
+          }
+          .disabled(disabled)
         }
-        .disabled(disabled)
         if let reason = unavailable { HintLine(text: reason) }
       }
       .frame(width: .full)

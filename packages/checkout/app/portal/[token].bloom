@@ -275,14 +275,14 @@ private struct PortalDetailsForm: View {
   var body: some View {
     let locale = pageLocale.identifier
     VStack(alignment: .leading, spacing: .sm) {
-      if allowed.contains("name") { FieldBlock(label: t("name", locale)) { TextField($name, t("name", locale)).placeholder(none) } }
-      if allowed.contains("email") { FieldBlock(label: t("email", locale)) { TextField($email, t("email", locale)).placeholder(none) } }
-      if allowed.contains("phone") { FieldBlock(label: t("phone", locale)) { TextField($phone, t("phone", locale)).placeholder(none) } }
+      if allowed.contains("name") { FieldBlock(label: t("name", locale)) { TextField($name, t("name", locale)).placeholder(" ") } }
+      if allowed.contains("email") { FieldBlock(label: t("email", locale)) { TextField($email, t("email", locale)).placeholder(" ") } }
+      if allowed.contains("phone") { FieldBlock(label: t("phone", locale)) { TextField($phone, t("phone", locale)).placeholder(" ") } }
       if allowed.contains("address") {
-        FieldBlock(label: t("address", locale)) { TextField($line1, t("address", locale)).placeholder(none) }
-        FieldBlock(label: t("city", locale)) { TextField($city, t("city", locale)).placeholder(none) }
-        FieldBlock(label: t("postalCode", locale)) { TextField($postalCode, t("postalCode", locale)).placeholder(none) }
-        FieldBlock(label: t("country", locale)) { TextField($country, t("country", locale)).placeholder(none) }
+        FieldBlock(label: t("address", locale)) { TextField($line1, t("address", locale)).placeholder(" ") }
+        FieldBlock(label: t("city", locale)) { TextField($city, t("city", locale)).placeholder(" ") }
+        FieldBlock(label: t("postalCode", locale)) { TextField($postalCode, t("postalCode", locale)).placeholder(" ") }
+        FieldBlock(label: t("country", locale)) { TextField($country, t("country", locale)).placeholder(" ") }
       }
       HStack(spacing: .sm) {
         Button(t("save", locale)).style(.solid).disabled(busy).onPress { submit() }

@@ -60,6 +60,25 @@ Pieces: `BrandHeader`, `OrderSummary`, `DetailsForm`, `PaymentMethodChoice`, `Ch
 the `peable://` link on a phone), `StatusPanel`, `DisplayCurrency`, `CardPayment`, `SetupPayment`, `PortalPaymentMethod`,
 the 15 locales (`src/i18n/locales/*.ts` → `locales/*.json`).
 
+**State.** Every route above is ported (`packages/checkout`: `app/`, `components/checkout-shell`, `order-lines`,
+`details-fields`, `payment-panel`, `checkout-flow`, `lib/*`), the Vite/React app is gone and `package.json` only holds
+`bun.lock`. The money, the payer client, the realtime and the hand-off are PeablePay's. Left, each a `TODO(bloom: …)` in
+the code: the URL fragment (a development build reads `?cs=` / `?client_secret=` against the mock gateway; a release
+shows "missing parameters" until Bloom exposes `location.hash`), the card fields (card rail, setup mode and the portal's
+card say they cannot be completed here), the embed protocol (`postMessage`, the host's restyle, resize), leaving for the
+merchant's `success_url` in the same tab (a Continue link meanwhile), a tab-scoped store for links and contributions, a
+theme from the merchant's hex colour (its hue's preset meanwhile), `DisplayCurrency` (needs exact rational arithmetic on
+big integers, which Bloom has no type for) and the DOM's `Field`, `Picker` and `RadioGroup` (the form lays its label and
+error out itself and uses a `Menu` as its select, `Segmented` as the method choice).
+
+## PeablePay (`packages/pay/bloom`)
+
+`lib/peable-wire` (the payer wire as Codable structs, amounts as base-unit Strings), `lib/peable-money` (exact string
+formatting: `formatFair`, `formatAmount`, `formatBillingAmount`, `formatDate`), `lib/checkout-client` (the anonymous
+client of `@peable.to/sdk/checkout`, its refusals as `PeableError`), `lib/SocketIO` (the gateway's realtime),
+`lib/fair-amount` (`@peable.to/pay/ui`'s typed amount) and `components/pay-handoff` (the `peable://pay` link and its QR).
+The signing half of `@peable.to/pay` stays TS: no key, seed or signature is made in Bloom.
+
 ## orbit → Orbit
 
 The shell (`src/shell`: the sidebar of `destinations.ts`, the search, the merchant scope) and 60 screens under

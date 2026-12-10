@@ -109,7 +109,7 @@ private struct LinkPage: View {
             VStack(alignment: .leading, spacing: "2xs") {
               Text(t("contributionAmount", locale, ["currency": link.currency])).font(.sm).weight(.medium)
               TextField($amount, t("contributionAmount", locale, ["currency": link.currency]))
-                .placeholder(none)
+                .placeholder(" ")
                 .inputMode(.decimal)
                 .disabled(locked || starting)
               Text(t("contributionHint", locale)).font(.xs).foreground(.muted)

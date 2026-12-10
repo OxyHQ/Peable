@@ -25,7 +25,7 @@ public struct DetailsForm: View {
         if asksForEmail(session) {
           FieldBlock(label: t("email", locale), error: errorFor("customer_details.email")) {
             TextField(Binding(get: draft.email, set: { v in var next = draft; next.email = v; update(next) }), t("email", locale))
-              .placeholder(none)
+              .placeholder(" ")
               .keyboard("email-address")
               .contentType(.email)
               .autocapitalize(.none)
@@ -35,7 +35,7 @@ public struct DetailsForm: View {
         }
         FieldBlock(label: t("name", locale), optional: !collectsBillingAddress(session), error: errorFor("customer_details.name")) {
           TextField(Binding(get: draft.name, set: { v in var next = draft; next.name = v; update(next) }), t("name", locale))
-            .placeholder(none)
+            .placeholder(" ")
             .contentType(.name)
             .invalid(errorFor("customer_details.name") != none)
             .disabled(disabled)
@@ -43,7 +43,7 @@ public struct DetailsForm: View {
         if session.phone_number_collection.enabled {
           FieldBlock(label: t("phone", locale), error: errorFor("customer_details.phone")) {
             TextField(Binding(get: draft.phone, set: { v in var next = draft; next.phone = v; update(next) }), t("phone", locale))
-              .placeholder(none)
+              .placeholder(" ")
               .keyboard("phone-pad")
               .contentType(.tel)
               .invalid(errorFor("customer_details.phone") != none)
@@ -58,7 +58,7 @@ public struct DetailsForm: View {
           if let whole = errorFor("shipping_details") ?? errorFor("shipping_details.address") { FieldErrorLine(text: whole) }
           FieldBlock(label: t("shippingName", locale), error: errorFor("shipping_details.name")) {
             TextField(Binding(get: draft.shippingName, set: { v in var next = draft; next.shippingName = v; update(next) }), t("shippingName", locale))
-              .placeholder(none)
+              .placeholder(" ")
               .contentType(.name)
               .invalid(errorFor("shipping_details.name") != none)
               .disabled(disabled)
@@ -105,7 +105,7 @@ public struct DetailsForm: View {
             error: errorFor("customer_details.tax_ids.0.value") ?? errorFor("customer_details.tax_ids"),
           ) {
             TextField(Binding(get: draft.taxIdValue, set: { v in var next = draft; next.taxIdValue = v; update(next) }), t("taxIdValue", locale))
-              .placeholder(none)
+              .placeholder(" ")
               .disabled(disabled)
           }
           .grow()
@@ -172,7 +172,7 @@ struct AddressFields: View {
   func text(_ part: String, _ label: String, optional: Bool = false) -> View {
     FieldBlock(label: label, optional: optional, error: errorFor("\(prefix).\(part)")) {
       TextField(binding(part), label)
-        .placeholder(none)
+        .placeholder(" ")
         .invalid(errorFor("\(prefix).\(part)") != none)
         .disabled(disabled)
     }
@@ -197,7 +197,7 @@ struct AddressFields: View {
       } else {
         FieldBlock(label: t("country", locale), error: errorFor("\(prefix).country")) {
           TextField(Binding(get: value.country, set: { v in value = value.setting("country", v.uppercased().prefix(2)) }), t("country", locale))
-            .placeholder(none)
+            .placeholder(" ")
             .autocapitalize(.characters)
             .invalid(errorFor("\(prefix).country") != none)
             .disabled(disabled)
@@ -238,7 +238,7 @@ struct CustomFieldInput: View {
         )
       } else {
         TextField($value, field.label.custom)
-          .placeholder(none)
+          .placeholder(" ")
           .inputMode(field.type == "numeric" ? .numeric : .text)
           .invalid(error != none)
           .disabled(disabled)

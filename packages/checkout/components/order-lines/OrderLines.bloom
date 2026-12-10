@@ -185,7 +185,7 @@ struct PromotionCode: View {
         Text(t("promoLabel", locale)).font(.sm)
         HStack(spacing: .xs) {
           TextField($code, t("promoLabel", locale))
-            .placeholder(none)
+            .placeholder(" ")
             .invalid(error != none)
             .contentType(.off)
             .onSubmit {
