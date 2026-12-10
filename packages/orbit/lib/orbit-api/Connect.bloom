@@ -1,0 +1,150 @@
+// A marketplace's sellers and their settlements on the wire (`ConnectedAccount`, `Transfer`, `TransferReversal`, `AccountLink` of
+// `@peable.to/shared-types`) and the routes the Connect screens call (`dashboardApi.connectedAccounts` and `dashboardApi.transfers` of
+// `src/api/dashboard.ts`). A seller is a MARKETPLACE's seller (`ca_…`, role seller); the merchant's own account is never one of these.
+
+/// What the provider still wants of an account (`AccountRequirements`): identifiers, never values.
+public struct SellerRequirements: Codable, Equatable {
+  @CodingKey("currently_due") public var currentlyDue: [String] = []
+  @CodingKey("eventually_due") public var eventuallyDue: [String] = []
+  @CodingKey("past_due") public var pastDue: [String] = []
+  @CodingKey("pending_verification") public var pendingVerification: [String] = []
+  @CodingKey("disabled_reason") public let disabledReason: String?
+}
+
+/// A seller's FairCoin half: its chain, whether the seller has registered their key, and the one Oxy user who may.
+public struct ConnectedAccountFaircoin: Codable, Equatable {
+  public let network: String
+  public let status: String
+  @CodingKey("oxy_user_id") public let oxyUserId: String
+  @CodingKey("registered_at") public let registeredAt: Int?
+}
+
+/// A seller (`ca_…`).
+public struct ConnectedAccount: Codable, Equatable {
+  public let id: String
+  @CodingKey("external_ref") public let externalRef: String
+  public var rails: [String] = []
+  public let faircoin: ConnectedAccountFaircoin?
+  public let country: String?
+  @CodingKey("default_currency") public let defaultCurrency: String?
+  public var payable: Bool = false
+  @CodingKey("payouts_enabled") public var payoutsEnabled: Bool = false
+  @CodingKey("charges_enabled") public var chargesEnabled: Bool = false
+  @CodingKey("transfers_capability") public let transfersCapability: String?
+  @CodingKey("card_payments_capability") public let cardPaymentsCapability: String?
+  public let requirements: SellerRequirements
+  @CodingKey("last_synced_at") public let lastSyncedAt: Int?
+  public let created: Int
+}
+
+public struct ConnectedAccountList: Codable, Equatable {
+  public let data: [ConnectedAccount]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// A single-use onboarding link for the SELLER to open: shown and copied, never stored.
+public struct SellerAccountLink: Codable, Equatable {
+  public let url: String
+  @CodingKey("expires_at") public let expiresAt: Int
+}
+
+/// A settlement paid to a seller (`tr_…`).
+public struct Transfer: Codable, Equatable {
+  public let id: String
+  @CodingKey("external_ref") public let externalRef: String
+  /// `ca_…`, or the seller expanded.
+  @CodingKey("connected_account") public let connectedAccount: JSONValue
+  /// `pi_…`, or the payment expanded.
+  @CodingKey("payment_intent") public let paymentIntent: JSONValue
+  public let amount: String
+  public let currency: String
+  /// CUMULATIVE: the provider's own total, never a sum of the reversals.
+  @CodingKey("amount_reversed") public var amountReversed: String = "0"
+  public let status: String
+  @CodingKey("failure_message") public let failureMessage: String?
+  public let created: Int
+}
+
+public struct TransferList: Codable, Equatable {
+  public let data: [Transfer]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// A reversal of a settlement (`trr_…`).
+public struct TransferReversal: Codable, Equatable {
+  public let id: String
+  @CodingKey("external_ref") public let externalRef: String
+  public let amount: String
+  public let currency: String
+  public let status: String
+  @CodingKey("failure_message") public let failureMessage: String?
+  public let created: Int
+}
+
+public struct TransferReversalList: Codable, Equatable {
+  public let data: [TransferReversal]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// What a reversal answers (`TransferWithReversal`): the settlement, and the leg just made.
+public struct TransferWithReversal: Codable, Equatable {
+  public let id: String
+  public let reversal: TransferReversal
+}
+
+/// Connect's lists, a page at a time (`CONNECT_PAGE_SIZE`).
+public let CONNECT_PAGE_SIZE = 25
+
+/// `POST path` with a JSON body, the answer decoded; `idempotencyKey` keeps a retried write the same write.
+func connectPost<T>(_ transport: OrbitTransport, _ path: String, _ query: [String: String], _ body: JSONValue, as codec: Codec<T>, idempotencyKey: String? = none) async throws -> T {
+  let client = idempotencyKey.map { key in transport.client.adding(header: "Idempotency-Key", value: key) } ?? transport.client
+  let response = try await client.send(.post, path, query: query, json: body)
+  return try response.decode(codec)
+}
+
+extension DashboardApi {
+  /// A page of sellers.
+  public func connectedAccounts(_ scope: DashboardScope, startingAfter: String? = none) async throws -> ConnectedAccountList {
+    var query: [String: String] = ["limit": "\(CONNECT_PAGE_SIZE)"]
+    if let after = startingAfter { query = query.setting("starting_after", after) }
+    return try await transport.get(dashboardPath(scope, "/connected_accounts"), query: scoped(scope, query), as: ConnectedAccountList.self)
+  }
+
+  /// One seller.
+  public func connectedAccount(_ scope: DashboardScope, _ id: String) async throws -> ConnectedAccount {
+    try await transport.get(dashboardPath(scope, "/connected_accounts/\(id)"), query: scoped(scope), as: ConnectedAccount.self)
+  }
+
+  /// A new seller (201), or the one this `external_ref` already names (200); `idempotencyKey` is kept across retries of one form.
+  public func createConnectedAccount(_ scope: DashboardScope, _ body: JSONValue, idempotencyKey: String) async throws -> ConnectedAccount {
+    try await connectPost(transport, dashboardPath(scope, "/connected_accounts"), scoped(scope), body, as: ConnectedAccount.self, idempotencyKey: idempotencyKey)
+  }
+
+  /// Re-read the seller's account from the provider now.
+  public func refreshConnectedAccount(_ scope: DashboardScope, _ id: String) async throws -> ConnectedAccount {
+    try await connectPost(transport, dashboardPath(scope, "/connected_accounts/\(id)/refresh"), scoped(scope), jsonObject([:]), as: ConnectedAccount.self)
+  }
+
+  /// A single-use onboarding link for the SELLER to open.
+  public func createSellerLink(_ scope: DashboardScope, _ id: String, _ body: JSONValue) async throws -> SellerAccountLink {
+    try await connectPost(transport, dashboardPath(scope, "/connected_accounts/\(id)/account_links"), scoped(scope), body, as: SellerAccountLink.self)
+  }
+
+  /// A page of settlements: every one, or one seller's (`ca_…`).
+  public func transfers(_ scope: DashboardScope, seller: String? = none, startingAfter: String? = none) async throws -> TransferList {
+    var query: [String: String] = ["limit": "\(CONNECT_PAGE_SIZE)"]
+    if let seller = seller { query = query.setting("connected_account", seller) }
+    if let after = startingAfter { query = query.setting("starting_after", after) }
+    return try await transport.get(dashboardPath(scope, "/transfers"), query: scoped(scope, query), as: TransferList.self)
+  }
+
+  /// A settlement's reversals: a complete list.
+  public func transferReversals(_ scope: DashboardScope, _ transferId: String) async throws -> TransferReversalList {
+    try await transport.get(dashboardPath(scope, "/transfers/\(transferId)/reversals"), query: scoped(scope), as: TransferReversalList.self)
+  }
+
+  /// Takes some or all of a settlement back; `idempotencyKey` is the reversal's `external_ref`.
+  public func reverseTransfer(_ scope: DashboardScope, _ transferId: String, _ body: JSONValue, idempotencyKey: String) async throws -> TransferWithReversal {
+    try await connectPost(transport, dashboardPath(scope, "/transfers/\(transferId)/reversals"), scoped(scope), body, as: TransferWithReversal.self, idempotencyKey: idempotencyKey)
+  }
+}

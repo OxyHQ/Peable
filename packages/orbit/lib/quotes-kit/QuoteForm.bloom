@@ -1,0 +1,385 @@
+// The quote builder as pure data (`src/quotes/quoteForm.ts`, ADR 0018 §5): the form a screen edits, every rule the gateway would
+// refuse checked here first, the exact request bodies, and what a quote's status allows. The value sets and bounds are restated from
+// `@peable.to/shared-types` (`QUOTE_STATUSES`, `QUOTE_LIMITS`); the tests pin each one.
+
+import OrbitApi
+
+public let ORBIT_QUOTE_STATUSES: [String] = ["draft", "open", "accepted", "canceled"]
+
+/// `QUOTE_LIMITS`.
+public struct QuoteLimits: Equatable {
+  public var lineItemsMax: Int = 20
+  public var quantityMax: Int = 1000000
+  public var headerMax: Int = 50
+  public var footerMax: Int = 500
+  public var descriptionMax: Int = 1500
+  public var defaultExpiryDays: Int = 30
+  public var expiryMaxDays: Int = 365
+  public var trialPeriodDaysMax: Int = 730
+}
+
+public let ORBIT_QUOTE_LIMITS = QuoteLimits()
+
+/// `send_invoice` days, as the invoice settings bound them.
+let DAYS_UNTIL_DUE_MAX = 365
+
+let DAY_SECONDS = 86400
+
+/// A catalog price as the quote builder holds it (a payment link's `LinkPriceChoice` plus its recurrence).
+public struct QuotePriceChoice: Equatable {
+  public let id: String
+  public let currency: String
+  /// `one_time` or `recurring`.
+  public let type: String
+  public let active: Bool
+  /// `19.99 EUR`, formatted by the caller.
+  public let label: String
+  public let productName: String
+  /// `month:1` for a recurring price; `none` for a one-time one.
+  public var interval: String? = none
+}
+
+/// A price's recurrence as one comparable word (`month:3`), or `none`.
+public func intervalOf(_ recurring: QuotePriceRecurring?) -> String? {
+  guard let recurring = recurring else { return none }
+  return "\(recurring.interval):\(recurring.intervalCount)"
+}
+
+public struct QuoteLineForm: Equatable {
+  public let price: QuotePriceChoice
+  public var quantity: String = "1"
+}
+
+/// `none`, `coupon` or `promotion_code`.
+public let QUOTE_DISCOUNT_KINDS: [String] = ["none", "coupon", "promotion_code"]
+
+/// `charge_automatically` or `send_invoice`.
+public let QUOTE_COLLECTION_METHODS: [String] = ["charge_automatically", "send_invoice"]
+
+public struct QuoteForm: Equatable {
+  /// `cus_…`; fixed once the quote exists.
+  public var customer: String = ""
+  public var lines: [QuoteLineForm] = []
+  public var collectionMethod: String = "charge_automatically"
+  /// `send_invoice` only; empty for the billing settings' default.
+  public var daysUntilDue: String = ""
+  public var discountKind: String = "none"
+  /// A coupon id or a promotion code id (`promo_…`).
+  public var discountId: String = ""
+  /// Days from now; empty keeps the quote's own expiry (30 days, on the customer's clock, for a new one).
+  public var expiresInDays: String = ""
+  public var automaticTax: Bool = false
+  /// Days of trial for the subscription a recurring quote starts; empty for none.
+  public var trialDays: String = ""
+  public var header: String = ""
+  public var description: String = ""
+  public var footer: String = ""
+
+  public init() {}
+}
+
+public let EMPTY_QUOTE_FORM = QuoteForm()
+
+/// The refusals, keyed by the gateway's own `param` spelling so a server refusal marks the same field; each value is a code
+/// (`required`, `quantity`, `currency_mismatch`…) the screen words as `quote.error.<code>`.
+public typealias QuoteFormErrors = [String: String]
+
+public func lineForQuote(_ price: QuotePriceChoice) -> QuoteLineForm { QuoteLineForm(price: price, quantity: "1") }
+
+/// The currency the lines are in (the first line's).
+public func quoteCurrency(_ lines: [QuoteLineForm]) -> String? { lines.first?.price.currency }
+
+public func hasRecurring(_ lines: [QuoteLineForm]) -> Bool { lines.contains { $0.price.interval != none } }
+
+/// Why a price cannot be added to these lines, or `none`.
+public func quotePriceRefusal(_ lines: [QuoteLineForm], _ price: QuotePriceChoice) -> String? {
+  if !price.active { return "inactive" }
+  if lines.contains(where: { $0.price.id == price.id }) { return "duplicate" }
+  if lines.count >= ORBIT_QUOTE_LIMITS.lineItemsMax { return "too_many" }
+  if let currency = quoteCurrency(lines), currency != price.currency { return "currency_mismatch" }
+  if let interval = price.interval {
+    if let other = lines.first(where: { $0.price.interval != none }), other.price.interval != interval { return "interval_mismatch" }
+  }
+  return none
+}
+
+/// Digits only, as typed (`^[0-9]+$`).
+func isDigits(_ text: String) -> Bool {
+  if text.isEmpty { return false }
+  for index in 0..<text.count {
+    if Int(text[index..<(index + 1)]) == none { return false }
+  }
+  return true
+}
+
+/// A whole number in `[min, max]`, or `none`.
+public func wholeIn(_ text: String, _ min: Int, _ max: Int) -> Int? {
+  let trimmed = text.trimmed()
+  // Past fifteen digits it is no safe integer, and well past every bound here.
+  if !isDigits(trimmed) || trimmed.count > 15 { return none }
+  guard let value = Int(trimmed) else { return none }
+  return value >= min && value <= max ? value : none
+}
+
+/// One line of a request sent.
+public struct QuoteLineBody: Equatable {
+  public let price: String
+  public let quantity: Int
+}
+
+/// A request body's discounts: one coupon or promotion code, or `""`, which clears it.
+public enum QuoteDiscounts: Equatable {
+  case coupon(String)
+  case promotionCode(String)
+  case clear
+}
+
+/// `POST …/quotes` and `POST …/quotes/:id` bodies (`CreateQuoteParams`, `UpdateQuoteParams`): a field left `none` is not sent.
+public struct QuoteBody: Equatable {
+  public var customer: String? = none
+  public var lineItems: [QuoteLineBody] = []
+  public var collectionMethod: String = "charge_automatically"
+  public var daysUntilDue: Int? = none
+  public var trialPeriodDays: Int? = none
+  public var discounts: QuoteDiscounts? = none
+  public var automaticTax: Bool? = none
+  public var expiresAt: Int? = none
+  public var header: String? = none
+  public var description: String? = none
+  public var footer: String? = none
+
+  public init() {}
+
+  /// The body as the wire spells it.
+  public func json() -> JSONValue {
+    var entries: [String: JSONValue] = [:]
+    if let customer = self.customer { entries["customer"] = String.encode(customer) }
+    entries["line_items"] = quoteJSONList(self.lineItems.map { line in
+      jsonObject(["price": String.encode(line.price), "quantity": Int.encode(line.quantity)])
+    })
+    entries["collection_method"] = String.encode(self.collectionMethod)
+    if let days = self.daysUntilDue { entries["invoice_settings"] = jsonObject(["days_until_due": Int.encode(days)]) }
+    if let trial = self.trialPeriodDays { entries["subscription_data"] = jsonObject(["trial_period_days": Int.encode(trial)]) }
+    if let discounts = self.discounts {
+      switch discounts {
+      case let .coupon(id):
+        entries["discounts"] = quoteJSONList([jsonObject(["coupon": String.encode(id)])])
+      case let .promotionCode(id):
+        entries["discounts"] = quoteJSONList([jsonObject(["promotion_code": String.encode(id)])])
+      case .clear:
+        entries["discounts"] = String.encode("")
+      }
+    }
+    if let tax = self.automaticTax { entries["automatic_tax"] = jsonObject(["enabled": Bool.encode(tax)]) }
+    if let at = self.expiresAt { entries["expires_at"] = Int.encode(at) }
+    if let header = self.header { entries["header"] = String.encode(header) }
+    if let description = self.description { entries["description"] = String.encode(description) }
+    if let footer = self.footer { entries["footer"] = String.encode(footer) }
+    return jsonObject(entries)
+  }
+}
+
+/// A body, or the fields the builder refused before sending.
+public enum QuoteBuild: Equatable {
+  case ok(QuoteBody)
+  case refused(QuoteFormErrors)
+}
+
+struct QuoteChecked {
+  let lines: [QuoteLineBody]
+  let daysUntilDue: Int?
+  let trialDays: Int?
+  let expiresInDays: Int?
+}
+
+func checkQuote(_ form: QuoteForm, requireCustomer: Bool) -> (errors: QuoteFormErrors, checked: QuoteChecked) {
+  var errors: QuoteFormErrors = [:]
+  if requireCustomer && form.customer.trimmed().isEmpty { errors["customer"] = "required" }
+  if form.lines.isEmpty {
+    errors["line_items"] = "required"
+  } else if form.lines.count > ORBIT_QUOTE_LIMITS.lineItemsMax {
+    errors["line_items"] = "too_many"
+  }
+  var seen: [String] = []
+  let currency = quoteCurrency(form.lines)
+  let interval = form.lines.first(where: { $0.price.interval != none })?.price.interval
+  var lines: [QuoteLineBody] = []
+  for (index, line) in form.lines.enumerated() {
+    let at = "line_items[\(index)]"
+    if seen.contains(line.price.id) {
+      errors["\(at)[price]"] = "duplicate"
+    } else if line.price.currency != currency {
+      errors["\(at)[price]"] = "currency_mismatch"
+    } else if line.price.interval != none && line.price.interval != interval {
+      errors["\(at)[price]"] = "interval_mismatch"
+    }
+    seen.append(line.price.id)
+    let quantity = wholeIn(line.quantity, 1, ORBIT_QUOTE_LIMITS.quantityMax)
+    if quantity == none { errors["\(at)[quantity]"] = "quantity" }
+    lines.append(QuoteLineBody(price: line.price.id, quantity: quantity ?? 1))
+  }
+  if currency == "FAIR" && form.collectionMethod == "charge_automatically" { errors["collection_method"] = "faircoin_send" }
+  var daysUntilDue: Int? = none
+  if form.collectionMethod == "send_invoice" && !form.daysUntilDue.trimmed().isEmpty {
+    daysUntilDue = wholeIn(form.daysUntilDue, 0, DAYS_UNTIL_DUE_MAX)
+    if daysUntilDue == none { errors["invoice_settings[days_until_due]"] = "days" }
+  }
+  var trialDays: Int? = none
+  if !form.trialDays.trimmed().isEmpty {
+    trialDays = wholeIn(form.trialDays, 1, ORBIT_QUOTE_LIMITS.trialPeriodDaysMax)
+    if trialDays == none {
+      errors["subscription_data[trial_period_days]"] = "trial"
+    } else if !hasRecurring(form.lines) {
+      errors["subscription_data[trial_period_days]"] = "trial_needs_recurring"
+    }
+  }
+  var expiresInDays: Int? = none
+  if !form.expiresInDays.trimmed().isEmpty {
+    expiresInDays = wholeIn(form.expiresInDays, 1, ORBIT_QUOTE_LIMITS.expiryMaxDays)
+    if expiresInDays == none { errors["expires_at"] = "expiry" }
+  }
+  if form.discountKind != "none" && form.discountId.trimmed().isEmpty { errors["discounts"] = "required" }
+  if form.header.count > ORBIT_QUOTE_LIMITS.headerMax { errors["header"] = "length" }
+  if form.description.count > ORBIT_QUOTE_LIMITS.descriptionMax { errors["description"] = "length" }
+  if form.footer.count > ORBIT_QUOTE_LIMITS.footerMax { errors["footer"] = "length" }
+  return (errors: errors, checked: QuoteChecked(lines: lines, daysUntilDue: daysUntilDue, trialDays: trialDays, expiresInDays: expiresInDays))
+}
+
+func discountsOf(_ form: QuoteForm) -> QuoteDiscounts? {
+  let id = form.discountId.trimmed()
+  if form.discountKind == "coupon" { return .coupon(id) }
+  if form.discountKind == "promotion_code" { return .promotionCode(id) }
+  return none
+}
+
+func nonEmptyTrimmed(_ text: String) -> String? {
+  let trimmed = text.trimmed()
+  return trimmed.isEmpty ? none : trimmed
+}
+
+/// `POST …/quotes`. `now` is Unix seconds.
+public func buildCreateQuoteBody(_ form: QuoteForm, now: Int) -> QuoteBuild {
+  let result = checkQuote(form, requireCustomer: true)
+  if !result.errors.isEmpty { return .refused(result.errors) }
+  let checked = result.checked
+  var sent = QuoteBody()
+  sent.customer = form.customer.trimmed()
+  sent.lineItems = checked.lines
+  sent.collectionMethod = form.collectionMethod
+  if let days = checked.daysUntilDue { sent.daysUntilDue = days }
+  if let trial = checked.trialDays { sent.trialPeriodDays = trial }
+  if let discounts = discountsOf(form) { sent.discounts = discounts }
+  if form.automaticTax { sent.automaticTax = true }
+  if let days = checked.expiresInDays { sent.expiresAt = now + days * DAY_SECONDS }
+  if let text = nonEmptyTrimmed(form.header) { sent.header = text }
+  if let text = nonEmptyTrimmed(form.description) { sent.description = text }
+  if let text = nonEmptyTrimmed(form.footer) { sent.footer = text }
+  return .ok(sent)
+}
+
+/// `POST …/quotes/:id` for a draft: every field restated (`line_items` replaces the lines); an emptied text or discount is sent as
+/// `""`, which clears it.
+public func buildUpdateQuoteBody(_ form: QuoteForm, now: Int) -> QuoteBuild {
+  let result = checkQuote(form, requireCustomer: false)
+  if !result.errors.isEmpty { return .refused(result.errors) }
+  let checked = result.checked
+  var sent = QuoteBody()
+  sent.lineItems = checked.lines
+  sent.collectionMethod = form.collectionMethod
+  if let days = checked.daysUntilDue { sent.daysUntilDue = days }
+  if let trial = checked.trialDays { sent.trialPeriodDays = trial }
+  sent.discounts = discountsOf(form) ?? .clear
+  sent.automaticTax = form.automaticTax
+  if let days = checked.expiresInDays { sent.expiresAt = now + days * DAY_SECONDS }
+  sent.header = form.header.trimmed()
+  sent.description = form.description.trimmed()
+  sent.footer = form.footer.trimmed()
+  return .ok(sent)
+}
+
+/// A stored quote (and its lines' prices) as the form that edits it.
+public func quoteFormOf(_ quote: Quote, _ lines: [QuoteLineForm]) -> QuoteForm {
+  var form = QuoteForm()
+  form.customer = referenceId(quote.customer) ?? ""
+  form.lines = lines
+  form.collectionMethod = quote.collectionMethod
+  form.daysUntilDue = quote.invoiceSettings.daysUntilDue.map { "\($0)" } ?? ""
+  if let discount = quote.discount {
+    form.discountKind = discount.promotionCode != none ? "promotion_code" : "coupon"
+    form.discountId = discount.promotionCode ?? discount.coupon
+  }
+  // Empty: the stored `expires_at` stays unless a new number of days is typed.
+  form.expiresInDays = ""
+  form.automaticTax = quote.automaticTax.enabled
+  form.trialDays = quote.subscriptionData.trialPeriodDays.map { "\($0)" } ?? ""
+  form.header = quote.header ?? ""
+  form.description = quote.description ?? ""
+  form.footer = quote.footer ?? ""
+  return form
+}
+
+/// `[N]` at the start of `text`, N digits: what is left after it, or `none`.
+func afterIndex(_ text: String) -> String? {
+  guard text.hasPrefix("[") else { return none }
+  guard let close = text.firstIndex(of: "]") else { return none }
+  if !isDigits(text[1..<close]) { return none }
+  return text[(close + 1)...]
+}
+
+/// The fields a gateway `param` names (its own spelling), or none when no field shows it.
+public func serverQuoteErrors(_ param: String?) -> QuoteFormErrors {
+  guard let param = param, !param.isEmpty else { return [:] }
+  let plain = [
+    "customer", "line_items", "collection_method", "invoice_settings[days_until_due]", "subscription_data[trial_period_days]", "discounts",
+    "expires_at", "header", "description", "footer",
+  ]
+  var known = plain.contains(param)
+  if !known && param.hasPrefix("line_items") {
+    if let rest = afterIndex(param.droppingPrefix("line_items")) { known = rest == "[price]" || rest == "[quantity]" }
+  }
+  if !known && param.hasPrefix("discounts[0]") {
+    let rest = param.droppingPrefix("discounts[0]")
+    known = rest == "[coupon]" || rest == "[promotion_code]"
+  }
+  if !known { return [:] }
+  return [param.hasPrefix("discounts") ? "discounts" : param: "server"]
+}
+
+/// A quote status's badge tone (`QUOTE_TONES`).
+public func quoteStatusTone(_ status: String) -> Tone {
+  switch status {
+  case "open":
+    return .info
+  case "accepted":
+    return .success
+  default:
+    return .neutral
+  }
+}
+
+/// What the gateway accepts from where the quote stands, the buttons a detail offers: only a draft is edited and finalized; an open
+/// quote is accepted or cancelled; an accepted or cancelled one is history.
+public func quoteActions(_ status: String) -> [String] {
+  switch status {
+  case "draft":
+    return ["edit", "finalize", "cancel"]
+  case "open":
+    return ["accept", "cancel"]
+  default:
+    return []
+  }
+}
+
+/// The actions a person confirms before they are sent.
+public let CONFIRMED_QUOTE_ACTIONS: [String] = ["accept", "cancel"]
+
+/// The PDF's file name: the quote's number once finalized, else its id.
+public func quotePdfFilename(id: String, number: String?) -> String { "\(number ?? id).pdf" }
+
+/// The draft's tax cannot be calculated yet, so finalizing it would fail closed.
+public func quoteTaxProblem(_ quote: Quote) -> Bool {
+  quote.status == "draft" && (quote.automaticTax.status == "failed" || quote.automaticTax.status == "requires_location_inputs")
+}
+
+/// `values` as one JSON array.
+func quoteJSONList(_ values: [JSONValue]) -> JSONValue { Array.encode(values) { $0 } }
