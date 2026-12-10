@@ -1,0 +1,153 @@
+import CatalogKit
+import OrbitApi
+
+let PRODUCT = Product(
+  id: "prod_1", active: true, name: "Plus", description: "Everything", defaultPrice: none, unitLabel: none, statementDescriptor: "PLUS",
+  created: 1, updated: 1,
+)
+
+func json(_ value: JSONValue?) -> String {
+  guard let value = value else { return "absent" }
+  return JSON.encode(JSONValue.self, value)
+}
+
+func price(unitAmount: String? = "1999", currency: String = "EUR", recurring: PriceRecurring? = none, billingScheme: String = "per_unit", tiersMode: String? = none) -> Price {
+  Price(
+    id: "price_1", active: true, product: none, currency: currency, unitAmount: unitAmount, billingScheme: billingScheme, tiersMode: tiersMode,
+    type: recurring == none ? "one_time" : "recurring", recurring: recurring, lookupKey: none, nickname: none, created: 1,
+  )
+}
+
+test("decimalToBaseUnits moves digits by the currency decimals, exactly") {
+  #expect(decimalToBaseUnits("19.99", "EUR") == "1999")
+  #expect(decimalToBaseUnits("19.9", "EUR") == "1990")
+  #expect(decimalToBaseUnits("19", "USD") == "1900")
+  #expect(decimalToBaseUnits(" 0.5 ", "EUR") == "50")
+  #expect(decimalToBaseUnits("0", "EUR") == "0")
+  #expect(decimalToBaseUnits("0.00", "EUR") == "0")
+  #expect(decimalToBaseUnits("007.10", "EUR") == "710")
+  #expect(decimalToBaseUnits("1.", "EUR") == "100")
+}
+
+test("decimalToBaseUnits keeps FAIR exact at eight decimals and beyond a float") {
+  #expect(decimalToBaseUnits("1", "FAIR") == "100000000")
+  #expect(decimalToBaseUnits("0.00000001", "FAIR") == "1")
+  #expect(decimalToBaseUnits("123456789.12345678", "FAIR") == "12345678912345678")
+}
+
+test("decimalToBaseUnits refuses more decimals than the currency, signs, separators and words") {
+  for text in ["19.999", "-1", "1,50", "1e3", "abc", "", ".5"] {
+    #expect(decimalToBaseUnits(text, "EUR") == none)
+  }
+  #expect(decimalToBaseUnits("0.000000001", "FAIR") == none)
+}
+
+test("a monthly price leaves interval_count and tax_behavior to their defaults") {
+  var form = EMPTY_PRICE_FORM
+  form.amount = "4.99"
+  let out = bodyOf(buildPriceData(form)) ?? [:]
+  #expect(out["currency"]?.string == "EUR")
+  #expect(out["unit_amount"]?.string == "499")
+  #expect(json(out["recurring"]) == "{\"interval\":\"month\"}")
+  #expect(out["tax_behavior"] == none)
+}
+
+test("a quarterly, tax-inclusive price says both") {
+  var form = EMPTY_PRICE_FORM
+  form.amount = "12.50"
+  form.intervalCount = "3"
+  form.taxBehavior = "inclusive"
+  let out = bodyOf(buildPriceData(form)) ?? [:]
+  #expect(out["unit_amount"]?.string == "1250")
+  #expect(out["recurring"]?["interval"]?.string == "month")
+  #expect(out["recurring"]?["interval_count"]?.int == 3)
+  #expect(out["tax_behavior"]?.string == "inclusive")
+}
+
+test("a one-time price has no recurring") {
+  var form = EMPTY_PRICE_FORM
+  form.type = "one_time"
+  form.currency = "FAIR"
+  form.amount = "2"
+  let out = bodyOf(buildPriceData(form)) ?? [:]
+  #expect(out["currency"]?.string == "FAIR")
+  #expect(out["unit_amount"]?.string == "200000000")
+  #expect(out["recurring"] == none)
+}
+
+test("buildPriceData names the field a person got wrong") {
+  var form = EMPTY_PRICE_FORM
+  form.amount = "1.234"
+  #expect(refusalOf(buildPriceData(form)) == "amount")
+  form.amount = "1"
+  form.intervalCount = "0"
+  #expect(refusalOf(buildPriceData(form)) == "intervalCount")
+  form.intervalCount = "1.5"
+  #expect(refusalOf(buildPriceData(form)) == "intervalCount")
+}
+
+test("buildCreatePriceBody names the product it prices") {
+  var form = EMPTY_PRICE_FORM
+  form.type = "one_time"
+  form.amount = "3"
+  let out = bodyOf(buildCreatePriceBody("prod_1", form)) ?? [:]
+  #expect(out["product"]?.string == "prod_1")
+  #expect(out["unit_amount"]?.string == "300")
+}
+
+test("buildCreateProductBody trims, omits empty optionals, and adds a first price when given") {
+  var form = EMPTY_PRODUCT_FORM
+  form.name = " Plus "
+  form.description = "  "
+  form.unitLabel = "seat"
+  var first = EMPTY_PRICE_FORM
+  first.amount = "5"
+  let out = bodyOf(buildCreateProductBody(form, first)) ?? [:]
+  #expect(out["name"]?.string == "Plus")
+  #expect(out["description"] == none)
+  #expect(out["unit_label"]?.string == "seat")
+  #expect(out["default_price_data"]?["unit_amount"]?.string == "500")
+  #expect(out["default_price_data"]?["recurring"]?["interval"]?.string == "month")
+  var plain = EMPTY_PRODUCT_FORM
+  plain.name = "Plus"
+  let only = bodyOf(buildCreateProductBody(plain, none)) ?? [:]
+  #expect(only.count == 1)
+}
+
+test("buildCreateProductBody refuses a missing name or a bad first price") {
+  #expect(refusalOf(buildCreateProductBody(EMPTY_PRODUCT_FORM, none)) == "name")
+  var form = EMPTY_PRODUCT_FORM
+  form.name = "Plus"
+  #expect(refusalOf(buildCreateProductBody(form, EMPTY_PRICE_FORM)) == "amount")
+}
+
+test("buildUpdateProductBody sends nothing when nothing changed") {
+  #expect((bodyOf(buildUpdateProductBody(productFormOf(PRODUCT), PRODUCT)) ?? ["x": JSONValue.null]).isEmpty)
+}
+
+test("buildUpdateProductBody sends what changed, and '' for a field that was emptied") {
+  let form = ProductForm(name: "Plus+", description: "", unitLabel: "seat", statementDescriptor: "PLUS")
+  let out = bodyOf(buildUpdateProductBody(form, PRODUCT)) ?? [:]
+  #expect(out.count == 3)
+  #expect(out["name"]?.string == "Plus+")
+  #expect(out["description"]?.string == "")
+  #expect(out["unit_label"]?.string == "seat")
+}
+
+test("buildUpdateProductBody refuses an empty name") {
+  var form = productFormOf(PRODUCT)
+  form.name = " "
+  #expect(refusalOf(buildUpdateProductBody(form, PRODUCT)) == "name")
+}
+
+// The catalogs are not loaded under `bloom test`: the words are checked as they are composed.
+test("formatPriceLabel reads one-time, per-interval and every-n-intervals prices") {
+  #expect(formatPriceLabel(price()) == "19.99 EUR")
+  #expect(formatPriceLabel(price(recurring: PriceRecurring(interval: "month", intervalCount: 1))) == String(localized: "price.label.per", args: ["amount": "19.99 EUR", "interval": catalogLabel("price.unit.one", "month")]))
+  #expect(formatPriceLabel(price(unitAmount: "1250", recurring: PriceRecurring(interval: "month", intervalCount: 3))) == String(localized: "price.label.every", args: ["amount": "12.50 EUR", "count": "3", "intervals": catalogLabel("price.unit.other", "month")]))
+  #expect(formatPriceLabel(price(unitAmount: "150000000", currency: "FAIR")) == "1.50 FAIR")
+}
+
+test("formatPriceLabel names a tiered price by its mode") {
+  #expect(formatPriceLabel(price(unitAmount: none, billingScheme: "tiered", tiersMode: "graduated")) == "\(String(localized: "product.price.tiered")) (\(catalogLabel("price.tiersMode", "graduated"))) · EUR")
+}

@@ -1,0 +1,202 @@
+import CatalogKit
+import OrbitApi
+
+let EUR = LinkPriceChoice(id: "price_eur", currency: "EUR", type: "one_time", active: true, label: "10.00 EUR", productName: "Mug")
+let EUR2 = LinkPriceChoice(id: "price_eur2", currency: "EUR", type: "one_time", active: true, label: "10.00 EUR", productName: "Shirt")
+let USD = LinkPriceChoice(id: "price_usd", currency: "USD", type: "one_time", active: true, label: "10.00 EUR", productName: "Mug")
+
+func text(_ value: JSONValue?) -> String {
+  guard let value = value else { return "absent" }
+  return JSON.encode(JSONValue.self, value)
+}
+
+func field(key: String, label: String, type: String = "text", optional: Bool = false, options: String = "", minimumLength: String = "", maximumLength: String = "") -> CustomFieldForm {
+  CustomFieldForm(key: key, label: label, type: type, optional: optional, options: options, minimumLength: minimumLength, maximumLength: maximumLength)
+}
+
+func link(_ json: String) -> PaymentLink {
+  (try? JSON.decode(PaymentLink.self, from: json)) ?? PaymentLink(id: "x", active: false, currency: "EUR", contribution: none, locale: none, shippingAddressCollection: none, consentCollection: none, restrictions: none, url: "", created: 0, updatedAt: 0)
+}
+
+test("priceRefusal keeps one currency, one-time active prices, each once") {
+  let lines = [lineFor(EUR)]
+  #expect(priceRefusal(lines, EUR2) == none)
+  #expect(priceRefusal(lines, USD) == "currency_mismatch")
+  #expect(priceRefusal(lines, EUR) == "duplicate")
+  #expect(priceRefusal([], LinkPriceChoice(id: "r", currency: "EUR", type: "recurring", active: true, label: "", productName: "")) == "not_one_time")
+  #expect(priceRefusal([], LinkPriceChoice(id: "i", currency: "EUR", type: "one_time", active: false, label: "", productName: "")) == "inactive")
+  var full: [LinkLineForm] = []
+  for index in 0..<20 {
+    full.append(lineFor(LinkPriceChoice(id: "price_\(index)", currency: "EUR", type: "one_time", active: true, label: "", productName: "")))
+  }
+  #expect(priceRefusal(full, EUR2) == "too_many")
+}
+
+test("reads countries separated by commas or spaces, uppercased and deduplicated") {
+  #expect(parseCountries("es, fr  DE,es") == ["ES", "FR", "DE"])
+  #expect(parseCountries("") == [])
+  #expect(parseCountries("ES, Spain") == none)
+}
+
+test("reads dropdown options with an optional value") {
+  #expect(parseDropdownOptions("Small\nExtra large = xl\n\n") == [DropdownOption(label: "Small", value: "small"), DropdownOption(label: "Extra large", value: "xl")])
+}
+
+test("slugs a label into a key") {
+  #expect(keyFromLabel("Your company name!") == "your_company_name")
+}
+
+test("buildCreateLinkBody builds the whole request") {
+  var line = lineFor(EUR)
+  line.quantity = "2"
+  line.adjustable = true
+  line.minimum = "1"
+  line.maximum = "5"
+  var options = EMPTY_LINK_OPTIONS
+  options.allowPromotionCodes = true
+  options.billingAddress = "required"
+  options.shippingCountries = "es fr"
+  options.phone = true
+  options.taxId = true
+  options.termsOfService = true
+  options.automaticTax = true
+  options.customFields = [
+    field(key: "size", label: "Size", type: "dropdown", options: "S\nM"),
+    field(key: "note", label: "Note", optional: true, maximumLength: "40"),
+  ]
+  options.afterCompletion = "redirect"
+  options.redirectUrl = "https://shop.example/thanks?cs={CHECKOUT_SESSION_ID}"
+  options.sessionsLimit = "100"
+  options.submitType = "book"
+  options.locale = "es"
+  let out = linkBodyOf(buildCreateLinkBody([line, lineFor(EUR2)], options)) ?? [:]
+  let items = out["line_items"]?.array ?? []
+  #expect(items.count == 2)
+  #expect(items[0]["price"]?.string == "price_eur")
+  #expect(items[0]["quantity"]?.int == 2)
+  #expect(items[0]["adjustable_quantity"]?["enabled"]?.bool == true)
+  #expect(items[0]["adjustable_quantity"]?["minimum"]?.int == 1)
+  #expect(items[0]["adjustable_quantity"]?["maximum"]?.int == 5)
+  #expect(items[1]["quantity"]?.int == 1)
+  #expect(items[1]["adjustable_quantity"] == none)
+  #expect(out["allow_promotion_codes"]?.bool == true)
+  #expect(out["billing_address_collection"]?.string == "required")
+  #expect(text(out["shipping_address_collection"]) == "{\"allowed_countries\":[\"ES\",\"FR\"]}")
+  #expect(out["phone_number_collection"]?["enabled"]?.bool == true)
+  #expect(out["tax_id_collection"]?["enabled"]?.bool == true)
+  let fields = out["custom_fields"]?.array ?? []
+  #expect(fields.count == 2)
+  #expect(fields[0]["key"]?.string == "size")
+  #expect(fields[0]["label"]?["custom"]?.string == "Size")
+  #expect(fields[0]["label"]?["type"]?.string == "custom")
+  #expect(fields[0]["optional"] == none)
+  #expect(text(fields[0]["dropdown"]?["options"]) == "[{\"label\":\"S\",\"value\":\"s\"},{\"label\":\"M\",\"value\":\"m\"}]")
+  #expect(fields[1]["optional"]?.bool == true)
+  #expect(text(fields[1]["text"]) == "{\"maximum_length\":40}")
+  #expect(out["consent_collection"]?["terms_of_service"]?.string == "required")
+  #expect(out["automatic_tax"]?["enabled"]?.bool == true)
+  #expect(out["after_completion"]?["type"]?.string == "redirect")
+  #expect(out["after_completion"]?["redirect"]?["url"]?.string == "https://shop.example/thanks?cs={CHECKOUT_SESSION_ID}")
+  #expect(out["restrictions"]?["completed_sessions"]?["limit"]?.int == 100)
+  #expect(out["submit_type"]?.string == "book")
+  #expect(out["locale"]?.string == "es")
+}
+
+test("sends a hosted confirmation with its message, and no optional collections") {
+  var options = EMPTY_LINK_OPTIONS
+  options.confirmationMessage = "  Thanks!  "
+  let out = linkBodyOf(buildCreateLinkBody([lineFor(EUR)], options)) ?? [:]
+  #expect(out["after_completion"]?["type"]?.string == "hosted_confirmation")
+  #expect(out["after_completion"]?["hosted_confirmation"]?["custom_message"]?.string == "Thanks!")
+  #expect(out["after_completion"]?["redirect"] == none)
+  #expect(out["shipping_address_collection"] == none)
+  #expect(out["custom_fields"] == none)
+}
+
+test("names every refusal by the gateway param spelling") {
+  var first = lineFor(EUR)
+  first.quantity = "0"
+  var second = lineFor(USD)
+  second.adjustable = true
+  second.minimum = "9"
+  second.maximum = "2"
+  var options = EMPTY_LINK_OPTIONS
+  options.shippingCountries = "Spain"
+  options.afterCompletion = "redirect"
+  options.redirectUrl = "javascript:alert(1)"
+  options.sessionsLimit = "0"
+  options.customFields = [
+    field(key: "bad key", label: ""),
+    field(key: "x", label: "X", type: "dropdown"),
+    field(key: "y", label: "Y", minimumLength: "9", maximumLength: "2"),
+    field(key: "z", label: "Z"),
+  ]
+  let errors = linkErrorsOf(buildCreateLinkBody([first, second], options))
+  #expect(errors == [
+    "line_items[0][quantity]": "quantity",
+    "line_items[1][price]": "currency_mismatch",
+    "line_items[1][adjustable_quantity]": "bounds",
+    "shipping_address_collection[allowed_countries]": "countries",
+    "after_completion[redirect][url]": "url",
+    "restrictions[completed_sessions][limit]": "limit",
+    "custom_fields": "too_many",
+    "custom_fields[0][key]": "key",
+    "custom_fields[0][label]": "label",
+    "custom_fields[1][dropdown]": "options",
+    "custom_fields[2][text]": "length",
+  ])
+}
+
+test("refuses a link with no lines and duplicate custom field keys") {
+  var options = EMPTY_LINK_OPTIONS
+  options.customFields = [field(key: "a", label: "A"), field(key: "a", label: "B")]
+  #expect(linkErrorsOf(buildCreateLinkBody([], options)) == ["line_items": "required", "custom_fields[1][key]": "key"])
+}
+
+let STORED = "{\"id\":\"link_1\",\"active\":true,\"currency\":\"EUR\",\"line_items\":[],\"locale\":null,\"allow_promotion_codes\":true,\"billing_address_collection\":\"auto\",\"shipping_address_collection\":{\"allowed_countries\":[\"ES\"]},\"phone_number_collection\":{\"enabled\":false},\"tax_id_collection\":{\"enabled\":true},\"custom_fields\":[{\"key\":\"size\",\"label\":{\"type\":\"custom\",\"custom\":\"Size\"},\"type\":\"dropdown\",\"optional\":false,\"dropdown\":{\"options\":[{\"label\":\"Small\",\"value\":\"s\"}],\"value\":null},\"text\":null,\"numeric\":null}],\"consent_collection\":{\"terms_of_service\":\"none\"},\"automatic_tax\":{\"enabled\":false},\"after_completion\":{\"type\":\"hosted_confirmation\",\"redirect\":null,\"hosted_confirmation\":{\"custom_message\":\"Thanks\"}},\"restrictions\":{\"completed_sessions\":{\"limit\":5,\"count\":2}},\"submit_type\":\"pay\",\"url\":\"https://checkout.peable.to/l/link_1\",\"created\":1,\"updated_at\":1}"
+
+test("reads a link back into the form and sends the same options") {
+  let form = linkOptionsOf(link(STORED))
+  #expect(form.shippingCountries == "ES")
+  #expect(form.customFields.first?.options == "Small = s")
+  #expect(form.locale == "auto")
+  let out = linkBodyOf(buildUpdateLinkBody(form)) ?? [:]
+  #expect(out["allow_promotion_codes"]?.bool == true)
+  #expect(text(out["shipping_address_collection"]) == "{\"allowed_countries\":[\"ES\"]}")
+  let fields = out["custom_fields"]?.array ?? []
+  #expect(fields.first?["key"]?.string == "size")
+  #expect(text(fields.first?["dropdown"]?["options"]) == "[{\"label\":\"Small\",\"value\":\"s\"}]")
+  #expect(out["restrictions"]?["completed_sessions"]?["limit"]?.int == 5)
+  #expect(out["after_completion"]?["hosted_confirmation"]?["custom_message"]?.string == "Thanks")
+}
+
+test("unsets what the merchant cleared") {
+  var form = linkOptionsOf(link(STORED))
+  form.shippingCountries = ""
+  form.customFields = []
+  form.sessionsLimit = ""
+  let out = linkBodyOf(buildUpdateLinkBody(form)) ?? [:]
+  #expect(out["shipping_address_collection"]?.string == "")
+  #expect(out["custom_fields"]?.string == "")
+  #expect(out["restrictions"]?.string == "")
+}
+
+test("fieldForParam finds the most specific field a gateway param names") {
+  let fields = linkFormFields(2, 1)
+  #expect(fieldForParam("line_items[1][quantity]", fields) == "line_items[1][quantity]")
+  #expect(fieldForParam("line_items[0][price][currency]", fields) == "line_items[0][price]")
+  #expect(fieldForParam("custom_fields[0][label][custom]", fields) == "custom_fields[0][label]")
+  #expect(fieldForParam("metadata", fields) == none)
+  #expect(fieldForParam(none, fields) == none)
+}
+
+test("serverErrors marks the refused field for the screen") {
+  let fields = linkFormFields(1, 0)
+  #expect(serverErrors("line_items[0][price]", fields) == ["line_items[0][price]": "server"])
+  #expect(serverErrors("metadata", fields) == [:])
+}
+
+test("linkSummary names what the link sells") {
+  let sold = link("{\"id\":\"link_2\",\"active\":true,\"currency\":\"EUR\",\"line_items\":[{\"id\":\"li_1\",\"description\":\"Mug\",\"price\":\"price_1\",\"quantity\":2,\"adjustable_quantity\":null,\"currency\":\"EUR\",\"unit_amount\":\"1000\"},{\"id\":\"li_2\",\"description\":\"Shirt\",\"price\":\"price_2\",\"quantity\":1,\"adjustable_quantity\":null,\"currency\":\"EUR\",\"unit_amount\":\"2000\"}],\"url\":\"u\",\"created\":1,\"updated_at\":1}")
+  #expect(linkSummary(sold) == "Mug × 2, Shirt")
+}

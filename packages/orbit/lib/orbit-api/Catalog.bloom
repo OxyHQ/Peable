@@ -1,0 +1,312 @@
+// The catalog and Payment Links as Orbit reads and writes them (`src/api/dashboard.ts`: `products`, `prices`, `features`,
+// `paymentLinks`), under `/v1/dashboard/applications/:applicationId/*` as the signed-in person. Every request is scoped by Test or Live
+// (`environment` in the query, as `dashboardPath` adds it to every call of the original); a write's body is the wire's own JSON
+// (snake_case, amounts as base-unit strings), built by `CatalogKit`.
+
+// ---- The wire ----------------------------------------------------------------------------------------------------------------------
+
+/// How often a recurring price bills (`PriceRecurring`).
+public struct PriceRecurring: Codable, Equatable {
+  public let interval: String
+  @CodingKey("interval_count") public var intervalCount: Int = 1
+  @CodingKey("usage_type") public var usageType: String = "licensed"
+}
+
+/// How much a product costs, in one currency, once or per interval (`price_…`). Immutable but for `active`, `nickname`, `lookup_key`.
+public struct Price: Codable, Equatable {
+  public let id: String
+  public let active: Bool
+  /// `prod_…`, or the Product expanded.
+  public let product: JSONValue?
+  public let currency: String
+  /// Base units per unit; none on a tiered price.
+  @CodingKey("unit_amount") public let unitAmount: String?
+  @CodingKey("billing_scheme") public var billingScheme: String = "per_unit"
+  @CodingKey("tiers_mode") public let tiersMode: String?
+  public let type: String
+  public let recurring: PriceRecurring?
+  @CodingKey("tax_behavior") public var taxBehavior: String = "unspecified"
+  @CodingKey("lookup_key") public let lookupKey: String?
+  public let nickname: String?
+  public let created: Int
+}
+
+/// What a merchant sells (`prod_…`). A product with prices is archived, not deleted.
+public struct Product: Codable, Equatable {
+  public let id: String
+  public let active: Bool
+  public let name: String
+  public let description: String?
+  /// `price_…`, or the Price expanded; none without a default price.
+  @CodingKey("default_price") public let defaultPrice: JSONValue?
+  @CodingKey("unit_label") public let unitLabel: String?
+  @CodingKey("statement_descriptor") public let statementDescriptor: String?
+  public let created: Int
+  public let updated: Int
+}
+
+public struct ProductList: Codable, Equatable {
+  public let data: [Product]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+public struct PriceList: Codable, Equatable {
+  public let data: [Price]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// An entitlement feature (`feat_…`): what an app checks to grant access.
+public struct CatalogFeature: Codable, Equatable {
+  public let id: String
+  public let name: String
+  @CodingKey("lookup_key") public let lookupKey: String
+  public var active: Bool = true
+}
+
+public struct CatalogFeatureList: Codable, Equatable {
+  public let data: [CatalogFeature]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// A feature a product grants (`prodft_…`).
+public struct CatalogProductFeature: Codable, Equatable {
+  public let id: String
+  @CodingKey("entitlement_feature") public let entitlementFeature: CatalogFeature
+}
+
+public struct CatalogProductFeatureList: Codable, Equatable {
+  public let data: [CatalogProductFeature]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// A quantity the payer may change, within its bounds.
+public struct LinkAdjustableQuantity: Codable, Equatable {
+  public var enabled: Bool = false
+  public let minimum: Int?
+  public let maximum: Int?
+}
+
+/// One line of a payment link (`CheckoutLineItem`).
+public struct LinkLineItem: Codable, Equatable {
+  public let id: String
+  public var description: String = ""
+  /// `price_…`, or the Price expanded; none for an inline line.
+  public let price: JSONValue?
+  public let quantity: Int
+  @CodingKey("adjustable_quantity") public let adjustableQuantity: LinkAdjustableQuantity?
+  public let currency: String
+  @CodingKey("unit_amount") public let unitAmount: String?
+}
+
+/// An organization's contribution, on a contribution link.
+public struct LinkContribution: Codable, Equatable {
+  public let purpose: String
+}
+
+public struct LinkEnabled: Codable, Equatable {
+  public var enabled: Bool = false
+}
+
+public struct LinkShipping: Codable, Equatable {
+  @CodingKey("allowed_countries") public var allowedCountries: [String] = []
+}
+
+public struct LinkConsent: Codable, Equatable {
+  @CodingKey("terms_of_service") public var termsOfService: String = "none"
+}
+
+public struct LinkCustomFieldLabel: Codable, Equatable {
+  public var custom: String = ""
+}
+
+public struct LinkDropdownOption: Codable, Equatable {
+  public let label: String
+  public let value: String
+}
+
+public struct LinkDropdown: Codable, Equatable {
+  public var options: [LinkDropdownOption] = []
+}
+
+public struct LinkFieldBounds: Codable, Equatable {
+  @CodingKey("minimum_length") public let minimumLength: Int?
+  @CodingKey("maximum_length") public let maximumLength: Int?
+}
+
+/// A field the checkout collects (`CheckoutCustomField`).
+public struct LinkCustomField: Codable, Equatable {
+  public let key: String
+  public let label: LinkCustomFieldLabel
+  public let type: String
+  public var optional: Bool = false
+  public let dropdown: LinkDropdown?
+  public let text: LinkFieldBounds?
+  public let numeric: LinkFieldBounds?
+}
+
+public struct LinkRedirect: Codable, Equatable {
+  public let url: String
+}
+
+public struct LinkHostedConfirmation: Codable, Equatable {
+  @CodingKey("custom_message") public let customMessage: String?
+}
+
+public struct LinkAfterCompletion: Codable, Equatable {
+  public var type: String = "hosted_confirmation"
+  public let redirect: LinkRedirect?
+  @CodingKey("hosted_confirmation") public let hostedConfirmation: LinkHostedConfirmation?
+}
+
+public struct LinkCompletedSessions: Codable, Equatable {
+  public let limit: Int
+  public var count: Int = 0
+}
+
+public struct LinkRestrictions: Codable, Equatable {
+  @CodingKey("completed_sessions") public let completedSessions: LinkCompletedSessions
+}
+
+/// A shareable URL over catalog prices (`link_…`, Orbit Phase 3). Its lines are fixed once created; an update changes options and
+/// `active` only.
+public struct PaymentLink: Codable, Equatable {
+  public let id: String
+  public let active: Bool
+  public let currency: String
+  @CodingKey("line_items") public var lineItems: [LinkLineItem] = []
+  /// Present on an organization's contribution link (FairCoin).
+  public let contribution: LinkContribution?
+  public let locale: String?
+  @CodingKey("allow_promotion_codes") public var allowPromotionCodes: Bool = false
+  @CodingKey("billing_address_collection") public var billingAddressCollection: String = "auto"
+  @CodingKey("shipping_address_collection") public let shippingAddressCollection: LinkShipping?
+  @CodingKey("phone_number_collection") public var phoneNumberCollection: LinkEnabled = LinkEnabled()
+  @CodingKey("tax_id_collection") public var taxIdCollection: LinkEnabled = LinkEnabled()
+  @CodingKey("custom_fields") public var customFields: [LinkCustomField] = []
+  @CodingKey("consent_collection") public let consentCollection: LinkConsent?
+  @CodingKey("automatic_tax") public var automaticTax: LinkEnabled = LinkEnabled()
+  @CodingKey("after_completion") public var afterCompletion: LinkAfterCompletion = LinkAfterCompletion(redirect: none, hostedConfirmation: none)
+  public let restrictions: LinkRestrictions?
+  @CodingKey("submit_type") public var submitType: String = "auto"
+  public let url: String
+  public let created: Int
+  @CodingKey("updated_at") public let updatedAt: Int
+}
+
+public struct PaymentLinkList: Codable, Equatable {
+  public let data: [PaymentLink]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+// ---- The routes --------------------------------------------------------------------------------------------------------------------
+
+/// A product's prices on one page: the gateway's list maximum (`PRICES_PAGE_SIZE`).
+public let PRICES_PAGE_SIZE = 100
+/// A page of products or payment links (`PRODUCTS_PAGE_SIZE`, `LINKS_PAGE_SIZE`).
+public let CATALOG_PAGE_SIZE = 25
+
+/// A list's query: the page size, the active filter (none for both) and the cursor.
+func catalogPageQuery(limit: Int, active: Bool?, startingAfter: String?) -> [String: String] {
+  var query: [String: String] = ["limit": "\(limit)"]
+  if let active = active { query = query.setting("active", active ? "true" : "false") }
+  if let after = startingAfter { query = query.setting("starting_after", after) }
+  return query
+}
+
+extension DashboardApi {
+  /// `method path` with a JSON body, the answer decoded as a `T` (the original's `transport.request`).
+  func catalogWrite<T>(_ method: HTTPMethod, _ scope: DashboardScope, _ path: String, _ body: JSONValue?, as codec: Codec<T>) async throws -> T {
+    let response = try await transport.client.send(method, dashboardPath(scope, path), query: scoped(scope), json: body)
+    return try response.decode(codec)
+  }
+
+  /// A page of products; `active` true sellable, false archived, none both.
+  public func products(_ scope: DashboardScope, active: Bool?, startingAfter: String? = none) async throws -> ProductList {
+    try await transport.get(
+      dashboardPath(scope, "/products"),
+      query: scoped(scope, catalogPageQuery(limit: CATALOG_PAGE_SIZE, active: active, startingAfter: startingAfter)),
+      as: ProductList.self,
+    )
+  }
+
+  public func product(_ scope: DashboardScope, _ id: String) async throws -> Product {
+    try await transport.get(dashboardPath(scope, "/products/\(id)"), query: scoped(scope), as: Product.self)
+  }
+
+  /// `POST /products` (a first price as `default_price_data`).
+  public func createProduct(_ scope: DashboardScope, _ body: JSONValue) async throws -> Product {
+    try await catalogWrite(.post, scope, "/products", body, as: Product.self)
+  }
+
+  /// `POST /products/:id`: only what changed; `''` clears a field.
+  public func updateProduct(_ scope: DashboardScope, _ id: String, _ body: JSONValue) async throws -> Product {
+    try await catalogWrite(.post, scope, "/products/\(id)", body, as: Product.self)
+  }
+
+  /// `DELETE /products/:id`: the gateway refuses a product with prices and says so.
+  public func deleteProduct(_ scope: DashboardScope, _ id: String) async throws {
+    let _ = try await transport.client.send(.delete, dashboardPath(scope, "/products/\(id)"), query: scoped(scope))
+  }
+
+  /// A page of one product's prices.
+  public func prices(_ scope: DashboardScope, product: String, startingAfter: String? = none) async throws -> PriceList {
+    var query = catalogPageQuery(limit: PRICES_PAGE_SIZE, active: none, startingAfter: startingAfter)
+    query = query.setting("product", product)
+    return try await transport.get(dashboardPath(scope, "/prices"), query: scoped(scope, query), as: PriceList.self)
+  }
+
+  public func createPrice(_ scope: DashboardScope, _ body: JSONValue) async throws -> Price {
+    try await catalogWrite(.post, scope, "/prices", body, as: Price.self)
+  }
+
+  /// `POST /prices/:id`: `active`, `nickname`, `metadata`, `lookup_key` only.
+  public func updatePrice(_ scope: DashboardScope, _ id: String, _ body: JSONValue) async throws -> Price {
+    try await catalogWrite(.post, scope, "/prices/\(id)", body, as: Price.self)
+  }
+
+  /// The application's entitlement features (`features.list`).
+  public func catalogFeatures(_ scope: DashboardScope) async throws -> CatalogFeatureList {
+    try await transport.get(dashboardPath(scope, "/entitlements/features"), query: scoped(scope, ["limit": "100"]), as: CatalogFeatureList.self)
+  }
+
+  /// The features a product grants (`features.ofProduct`).
+  public func catalogProductFeatures(_ scope: DashboardScope, _ productId: String) async throws -> CatalogProductFeatureList {
+    try await transport.get(dashboardPath(scope, "/products/\(productId)/features"), query: scoped(scope, ["limit": "100"]), as: CatalogProductFeatureList.self)
+  }
+
+  public func attachCatalogFeature(_ scope: DashboardScope, _ productId: String, _ featureId: String) async throws -> CatalogProductFeature {
+    try await catalogWrite(
+      .post,
+      scope,
+      "/products/\(productId)/features",
+      jsonObject(["entitlement_feature": String.encode(featureId)]),
+      as: CatalogProductFeature.self,
+    )
+  }
+
+  public func detachCatalogFeature(_ scope: DashboardScope, _ productId: String, _ attachmentId: String) async throws {
+    let _ = try await transport.client.send(.delete, dashboardPath(scope, "/products/\(productId)/features/\(attachmentId)"), query: scoped(scope))
+  }
+
+  /// A page of payment links; `active` true active, false deactivated, none both.
+  public func paymentLinks(_ scope: DashboardScope, active: Bool?, startingAfter: String? = none) async throws -> PaymentLinkList {
+    try await transport.get(
+      dashboardPath(scope, "/payment_links"),
+      query: scoped(scope, catalogPageQuery(limit: CATALOG_PAGE_SIZE, active: active, startingAfter: startingAfter)),
+      as: PaymentLinkList.self,
+    )
+  }
+
+  public func paymentLink(_ scope: DashboardScope, _ id: String) async throws -> PaymentLink {
+    try await transport.get(dashboardPath(scope, "/payment_links/\(id)"), query: scoped(scope), as: PaymentLink.self)
+  }
+
+  public func createPaymentLink(_ scope: DashboardScope, _ body: JSONValue) async throws -> PaymentLink {
+    try await catalogWrite(.post, scope, "/payment_links", body, as: PaymentLink.self)
+  }
+
+  /// `POST /payment_links/:id`: options (replaced as a whole) and `active`; the lines never change.
+  public func updatePaymentLink(_ scope: DashboardScope, _ id: String, _ body: JSONValue) async throws -> PaymentLink {
+    try await catalogWrite(.post, scope, "/payment_links/\(id)", body, as: PaymentLink.self)
+  }
+}
