@@ -1,0 +1,30 @@
+import ScopeKit
+
+let ACTIONS: [DashboardAction] = [.read, .configure, .webhooks, .money, .taxRead]
+
+test("allows an action to exactly the holder of its permission") {
+  for action in ACTIONS {
+    #expect(allowsDashboardAction([dashboardPermission(action)], action))
+    #expect(!allowsDashboardAction([], action))
+  }
+}
+
+test("lets billing:manage read Peable Tax, and implies nothing else") {
+  #expect(allowsDashboardAction(["billing:manage"], .taxRead))
+  #expect(!allowsDashboardAction(["billing:read"], .money))
+  #expect(!allowsDashboardAction(["app:update"], .read))
+  #expect(!allowsDashboardAction(["app:update"], .webhooks))
+  // The ACCOUNT-lane spelling is not the application permission.
+  #expect(!allowsDashboardAction(["apps:read"], .read))
+}
+
+test("reads the chosen application's membership, and nothing for anything else") {
+  let apps = [
+    OxyApplicationMembership(id: "app_1", callerMembership: jsonObject(["permissions": Array.encode(["app:read", "billing:manage"], { String.encode($0) })])),
+    OxyApplicationMembership(id: "app_2", callerMembership: none),
+  ]
+  #expect(heldPermissions(apps, "app_1") == ["app:read", "billing:manage"])
+  #expect(heldPermissions(apps, "app_2") == [])
+  #expect(heldPermissions(apps, "app_3") == [])
+  #expect(heldPermissions(apps, none) == [])
+}

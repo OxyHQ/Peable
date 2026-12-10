@@ -1,0 +1,217 @@
+// Settings' merchant form (`src/merchant/form.ts`) and Settings › Business details (`src/account/businessForm.ts`): every field as the
+// text a person typed, and the body each save sends, carrying only what was filled in or changed. Webhook endpoints are their own
+// resource (ADR 0014 D4), never a merchant field; and no FairCoin key is sent: the merchant's FairCoin goes to the Peable wallet of the
+// account that owns the application (ADR 0021 D5).
+
+import OrbitApi
+
+/// What the Settings form holds.
+public struct MerchantForm: Equatable {
+  public var displayName: String = ""
+  public var description: String = ""
+  public var requiredConfirmations: String = ""
+}
+
+public let EMPTY_MERCHANT_FORM = MerchantForm()
+
+public func formFromMerchant(_ merchant: MerchantProfile) -> MerchantForm {
+  MerchantForm(displayName: merchant.displayName ?? "", description: merchant.description ?? "", requiredConfirmations: "\(merchant.requiredConfirmations)")
+}
+
+/// A body, or the confirmations field is wrong.
+public enum MerchantFormResult: Equatable {
+  case ok(JSONValue)
+  case invalidConfirmations
+}
+
+/// The confirmations as typed: empty, a whole number of 1 or more, or wrong.
+enum Confirmations: Equatable {
+  case empty
+  case value(Int)
+  case invalid
+}
+
+func parseConfirmations(_ text: String) -> Confirmations {
+  let trimmed = text.trimmed()
+  if trimmed.isEmpty { return .empty }
+  let whole = (try? Regex("^[1-9][0-9]*$"))?.isMatch(trimmed) ?? false
+  // Past fifteen digits a number is no longer exact.
+  if !whole || trimmed.count > 15 { return .invalid }
+  guard let value = Int(trimmed) else { return .invalid }
+  return .value(value)
+}
+
+/// The registration body: only what was filled in, so the gateway's defaults apply to the rest.
+public func buildRegisterBody(_ form: MerchantForm) -> MerchantFormResult {
+  let confirmations = parseConfirmations(form.requiredConfirmations)
+  if confirmations == .invalid { return .invalidConfirmations }
+  var fields: [String: JSONValue] = [:]
+  let displayName = form.displayName.trimmed()
+  let description = form.description.trimmed()
+  if !displayName.isEmpty { fields["display_name"] = String.encode(displayName) }
+  if !description.isEmpty { fields["description"] = String.encode(description) }
+  if case let .value(count) = confirmations { fields["required_confirmations"] = Int.encode(count) }
+  return .ok(jsonObject(fields))
+}
+
+/// A text field as the PATCH sends it: the text, or `null` (the gateway's "unset") when it was cleared.
+func nullable(_ text: String) -> String? {
+  let trimmed = text.trimmed()
+  return trimmed.isEmpty ? none : trimmed
+}
+
+/// A PATCH carrying only what changed, a cleared optional field as `null`.
+public func buildMerchantPatch(_ merchant: MerchantProfile, _ form: MerchantForm) -> MerchantFormResult {
+  let confirmations = parseConfirmations(form.requiredConfirmations)
+  if confirmations == .invalid { return .invalidConfirmations }
+  var fields: [String: JSONValue] = [:]
+  let displayName = nullable(form.displayName)
+  if displayName != merchant.displayName { fields["display_name"] = displayName.map { String.encode($0) } ?? JSONValue.null }
+  let description = nullable(form.description)
+  if description != merchant.description { fields["description"] = description.map { String.encode($0) } ?? JSONValue.null }
+  if case let .value(count) = confirmations, count != merchant.requiredConfirmations { fields["required_confirmations"] = Int.encode(count) }
+  return .ok(jsonObject(fields))
+}
+
+/// Whether a body carries nothing.
+public func isEmptyBody(_ body: JSONValue) -> Bool { (body.object ?? [:]).isEmpty }
+
+// MARK: - Business details
+
+/// The business profile and statement descriptors of the merchant's own account, as typed (`BusinessForm`).
+public struct BusinessForm: Equatable {
+  public var name: String = ""
+  public var url: String = ""
+  public var supportEmail: String = ""
+  public var supportUrl: String = ""
+  public var productDescription: String = ""
+  public var mcc: String = ""
+  public var statementDescriptor: String = ""
+  public var payoutDescriptor: String = ""
+}
+
+/// The profile's fields, in the order the page shows them.
+public let BUSINESS_PROFILE_FIELDS: [String] = ["name", "url", "supportEmail", "supportUrl", "productDescription", "mcc"]
+/// The descriptors' fields.
+public let BUSINESS_DESCRIPTOR_FIELDS: [String] = ["statementDescriptor", "payoutDescriptor"]
+
+/// One field's text.
+public func businessValue(_ form: BusinessForm, _ field: String) -> String {
+  switch field {
+  case "name": return form.name
+  case "url": return form.url
+  case "supportEmail": return form.supportEmail
+  case "supportUrl": return form.supportUrl
+  case "productDescription": return form.productDescription
+  case "mcc": return form.mcc
+  case "statementDescriptor": return form.statementDescriptor
+  case "payoutDescriptor": return form.payoutDescriptor
+  default: return ""
+  }
+}
+
+/// The form with one field changed.
+public func settingBusiness(_ form: BusinessForm, _ field: String, _ value: String) -> BusinessForm {
+  var next = form
+  switch field {
+  case "name": next.name = value
+  case "url": next.url = value
+  case "supportEmail": next.supportEmail = value
+  case "supportUrl": next.supportUrl = value
+  case "productDescription": next.productDescription = value
+  case "mcc": next.mcc = value
+  case "statementDescriptor": next.statementDescriptor = value
+  case "payoutDescriptor": next.payoutDescriptor = value
+  default: break
+  }
+  return next
+}
+
+/// The account's values, unset as empty (`businessFormOf`).
+public func businessFormOf(_ account: Account) -> BusinessForm {
+  let profile = account.businessProfile
+  return BusinessForm(
+    name: profile.name ?? "",
+    url: profile.url ?? "",
+    supportEmail: profile.supportEmail ?? "",
+    supportUrl: profile.supportUrl ?? "",
+    productDescription: profile.productDescription ?? "",
+    mcc: profile.mcc ?? "",
+    statementDescriptor: account.settings.payments.statementDescriptor ?? "",
+    payoutDescriptor: account.settings.payouts.statementDescriptor ?? "",
+  )
+}
+
+func isWebUrl(_ value: String) -> Bool {
+  guard let url = URL.parse(value) else { return false }
+  let scheme = url.scheme.lowercased().droppingSuffix(":")
+  return (scheme == "https" || scheme == "http") && !url.host.isEmpty
+}
+
+func isEmail(_ value: String) -> Bool {
+  let shaped = (try? Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"))?.isMatch(value) ?? false
+  return shaped && value.count <= 320
+}
+
+/// 5 to 22 characters, none of `< > \ ' " *`: the card networks' rule.
+func isDescriptor(_ value: String) -> Bool {
+  (try? Regex("^[^<>\\\\'\"*]{5,22}$"))?.isMatch(value) ?? false
+}
+
+/// Whether a field's text passes the gateway's rule (`updateAccountBodySchema`).
+public func businessFieldValid(_ field: String, _ value: String) -> Bool {
+  switch field {
+  case "name": return value.count >= 1 && value.count <= 200
+  case "url", "supportUrl": return value.count <= 2048 && isWebUrl(value)
+  case "supportEmail": return isEmail(value)
+  case "productDescription": return value.count <= 1000
+  case "mcc": return (try? Regex("^[0-9]{4}$"))?.isMatch(value) ?? false
+  case "statementDescriptor", "payoutDescriptor": return isDescriptor(value)
+  default: return false
+  }
+}
+
+/// A field's wire name in `business_profile`.
+func profileWireName(_ field: String) -> String {
+  switch field {
+  case "supportEmail": return "support_email"
+  case "supportUrl": return "support_url"
+  case "productDescription": return "product_description"
+  default: return field
+  }
+}
+
+public enum BusinessFormResult: Equatable {
+  /// The body carrying only what changed; `none`: nothing changed.
+  case ok(JSONValue?)
+  /// The first wrong field, and why: `invalid` or `cannotClear` (the account API takes no `null`, so a value can be changed, not removed).
+  case invalid(field: String, reason: String)
+}
+
+/// The `POST …/account` body carrying only what changed, or the first field that is wrong (`buildBusinessBody`).
+public func buildBusinessBody(_ form: BusinessForm, _ current: BusinessForm) -> BusinessFormResult {
+  var changed: [String: String] = [:]
+  for field in BUSINESS_PROFILE_FIELDS + BUSINESS_DESCRIPTOR_FIELDS {
+    let value = businessValue(form, field).trimmed()
+    if value == businessValue(current, field).trimmed() { continue }
+    if value.isEmpty { return .invalid(field: field, reason: "cannotClear") }
+    if !businessFieldValid(field, value) { return .invalid(field: field, reason: "invalid") }
+    changed[field] = value
+  }
+  if changed.isEmpty { return .ok(none) }
+  var fields: [String: JSONValue] = [:]
+  var profile: [String: JSONValue] = [:]
+  for field in BUSINESS_PROFILE_FIELDS {
+    if let value = changed[field] { profile[profileWireName(field)] = String.encode(value) }
+  }
+  if !profile.isEmpty { fields["business_profile"] = jsonObject(profile) }
+  var settings: [String: JSONValue] = [:]
+  if let value = changed["statementDescriptor"] {
+    settings["payments"] = jsonObject(["statement_descriptor": String.encode(value)])
+  }
+  if let value = changed["payoutDescriptor"] {
+    settings["payouts"] = jsonObject(["statement_descriptor": String.encode(value)])
+  }
+  if !settings.isEmpty { fields["settings"] = jsonObject(settings) }
+  return .ok(jsonObject(fields))
+}

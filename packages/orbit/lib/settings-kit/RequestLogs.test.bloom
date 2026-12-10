@@ -1,0 +1,69 @@
+import SettingsKit
+
+test("restates the methods the gateway logs") {
+  #expect(ORBIT_REQUEST_LOG_METHODS == ["GET", "POST", "DELETE", "PATCH", "PUT"])
+}
+
+test("paints a status by its class") {
+  #expect(requestStatusToneName(200) == "success")
+  #expect(requestStatusToneName(201) == "success")
+  #expect(requestStatusToneName(302) == "neutral")
+  #expect(requestStatusToneName(404) == "warning")
+  #expect(requestStatusToneName(409) == "warning")
+  #expect(requestStatusToneName(500) == "danger")
+  #expect(requestStatusToneName(503) == "danger")
+}
+
+test("formats a duration for a person") {
+  #expect(formatDuration(42) == "42 ms")
+  #expect(formatDuration(1520) == "1.52 s")
+  #expect(formatDuration(1999) == "2.00 s")
+}
+
+test("links a request and an event to their pages") {
+  #expect(requestLogPath("req_ab12") == "/developers/logs/req_ab12")
+  #expect(eventPath("evt_1") == "/developers/events/evt_1")
+}
+
+test("takes an exact type or a prefix, and nothing for empty or *") {
+  #expect(parseEventTypeFilter(" payment_intent.succeeded ") == EventTypeFilter.valid("payment_intent.succeeded"))
+  #expect(parseEventTypeFilter("charge.dispute.*") == EventTypeFilter.valid("charge.dispute.*"))
+  #expect(parseEventTypeFilter("") == EventTypeFilter.valid(none))
+  #expect(parseEventTypeFilter("*") == EventTypeFilter.valid(none))
+}
+
+test("refuses an event type the gateway would") {
+  #expect(parseEventTypeFilter("Payment Intent") == EventTypeFilter.invalid)
+  #expect(parseEventTypeFilter("payment_intent.%") == EventTypeFilter.invalid)
+}
+
+test("defaults to every event and trims what was typed") {
+  if case let .ok(sent) = buildEndpointBody(EndpointForm(url: " https://shop.example/hook ")) {
+    #expect(sent.url == "https://shop.example/hook")
+    #expect(sent.enabledEvents == ["*"])
+    #expect(sent.description == none)
+  } else {
+    #expect(false)
+  }
+}
+
+test("splits events on spaces and commas, once each, and keeps a description") {
+  let result = buildEndpointBody(
+    EndpointForm(
+      url: "https://shop.example/hook",
+      events: "payment_intent.succeeded, payment_intent.payment_failed payment_intent.succeeded",
+      description: " orders ",
+    ),
+  )
+  #expect(result == EndpointFormResult.ok(EndpointBody(url: "https://shop.example/hook", enabledEvents: ["payment_intent.succeeded", "payment_intent.payment_failed"], description: "orders")))
+}
+
+test("refuses a missing URL or no events") {
+  #expect(buildEndpointBody(EndpointForm(url: "shop.example")) == EndpointFormResult.invalid(field: "url"))
+  #expect(buildEndpointBody(EndpointForm(url: "https://shop.example", events: " , ")) == EndpointFormResult.invalid(field: "events"))
+}
+
+test("reads * as every event") {
+  #expect(describeEnabledEvents(["*"], "All events") == "All events")
+  #expect(describeEnabledEvents(["payment_intent.succeeded", "payment_intent.payment_failed"], "All events") == "payment_intent.succeeded, payment_intent.payment_failed")
+}

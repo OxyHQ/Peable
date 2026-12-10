@@ -1,0 +1,150 @@
+// The Account page's pure parts (`src/money/requirements.ts`, the account half of `src/money/forms.ts`, `capabilityLabel` of
+// `src/money/vocabulary.ts`): requirement identifiers in a person's words (presentation only, it decides nothing), what the onboarding
+// button says, the first `POST …/account` and the onboarding link's body.
+
+import OrbitApi
+
+/// The groups a screen shows, most urgent first. `disabled_reason` is shown apart.
+public let REQUIREMENT_GROUPS: [String] = ["past_due", "currently_due", "eventually_due", "pending_verification"]
+
+/// One group's identifiers.
+public func requirementGroup(_ requirements: AccountRequirements, _ group: String) -> [String] {
+  switch group {
+  case "past_due": return requirements.pastDue
+  case "currently_due": return requirements.currentlyDue
+  case "eventually_due": return requirements.eventuallyDue
+  case "pending_verification": return requirements.pendingVerification
+  default: return []
+  }
+}
+
+/// Parts of a date or an address that are one thing to a person.
+let COLLAPSED_LEAVES: [String] = ["dob", "address"]
+
+/// The catalog keys an identifier may be worded by, longest first: the parts of a date or an address folded into the whole
+/// (`individual.dob.day` → `individual.dob`) and a provider person id read as "a person" (`person_1A2b.first_name` → `person`).
+public func catalogKeyCandidates(_ id: String) -> [String] {
+  var parts = id.components(separatedBy: ".")
+  if let first = parts.first, first.hasPrefix("person_") { parts[0] = "person" }
+  var kept = parts
+  if let collapse = parts.firstIndex(where: { COLLAPSED_LEAVES.contains($0) }) { kept = Array(parts.prefix(collapse + 1)) }
+  var candidates: [String] = []
+  var length = kept.count
+  while length > 0 {
+    candidates.append("requirement.\(kept.prefix(length).joined(separator: "."))")
+    length -= 1
+  }
+  return candidates
+}
+
+/// `company.tax_id` → `Company › tax id`, for an identifier the catalog does not word.
+public func humanizeRequirement(_ id: String) -> String {
+  let words = id.components(separatedBy: ".")
+    .map { part in (part.hasPrefix("person_") ? "person" : part).replacingOccurrences(of: "_", with: " ") }
+    .filter { !$0.isEmpty }
+  guard let first = words.first else { return id }
+  let head = first.prefix(1).uppercased() + first.dropFirst()
+  return ([head] + Array(words.dropFirst())).joined(separator: " › ")
+}
+
+/// One identifier in words.
+public func requirementLabel(_ id: String) -> String {
+  for key in catalogKeyCandidates(id) {
+    let label = String(localized: key)
+    if label != key { return label }
+  }
+  return humanizeRequirement(id)
+}
+
+/// A group's identifiers in words, each said once (`dob.day` and `dob.month` are one date).
+public func requirementLabels(_ ids: [String]) -> [String] {
+  var labels: [String] = []
+  for id in ids {
+    let label = requirementLabel(id)
+    if !labels.contains(label) { labels.append(label) }
+  }
+  return labels
+}
+
+/// The provider's `disabled_reason` in words, or `none` when nothing is disabled.
+public func disabledReasonLabel(_ reason: String?) -> String? {
+  guard let reason = reason else { return none }
+  let key = "disabledReason.\(reason)"
+  let label = String(localized: key)
+  return label == key ? humanizeRequirement(reason) : label
+}
+
+/// Whether the provider is waiting on nothing at all.
+public func requirementsClear(_ requirements: AccountRequirements) -> Bool {
+  requirements.disabledReason == none && REQUIREMENT_GROUPS.allSatisfy { requirementGroup(requirements, $0).isEmpty }
+}
+
+/// What the onboarding button says (`onboardingAction`): `start` before the provider ever enabled anything with information still
+/// owed, `resume` while something is owed, `update` once nothing is (the same hosted page, to change what was sent).
+public func onboardingAction(chargesEnabled: Bool, payoutsEnabled: Bool, requirements: AccountRequirements) -> String {
+  let owed = !requirements.currentlyDue.isEmpty || !requirements.pastDue.isEmpty || !requirements.eventuallyDue.isEmpty
+  if !owed && chargesEnabled && payoutsEnabled { return "update" }
+  if !chargesEnabled && !payoutsEnabled && owed {
+    return requirements.pendingVerification.isEmpty ? "start" : "resume"
+  }
+  return "resume"
+}
+
+/// A capability's status in words (`capabilityLabel`); `none` was never requested, a different fact from a decline.
+public func capabilityLabel(_ status: String?) -> String {
+  guard let status = status else { return String(localized: "capability.none") }
+  let key = "capability.\(status)"
+  let label = String(localized: key)
+  return label == key ? status : label
+}
+
+public func capabilityTone(_ status: String?) -> Tone {
+  switch status ?? "" {
+  case "active": return .success
+  case "pending": return .warning
+  case "inactive": return .danger
+  default: return .neutral
+  }
+}
+
+// MARK: - Opening the account
+
+/// What the account's first form holds.
+public struct CreateAccountForm: Equatable {
+  public var country: String = ""
+  /// `company` or `individual`.
+  public var businessType: String = "company"
+}
+
+/// The first `POST …/account`: an ISO 3166-1 alpha-2 country, upper-cased, and the business type; `none` for a country that is not two
+/// letters.
+public func buildCreateAccountBody(_ form: CreateAccountForm) -> JSONValue? {
+  let country = form.country.trimmed().uppercased()
+  let valid = (try? Regex("^[A-Z]{2}$"))?.isMatch(country) ?? false
+  if !valid { return none }
+  return jsonObject(["country": String.encode(country), "business_type": String.encode(form.businessType)])
+}
+
+/// Where Orbit's Account page lives, so the provider sends the merchant back to it.
+public let ACCOUNT_PATH = "/account"
+
+/// The `POST …/account_links` body: both URLs point back at the Account page; `refresh_url` marks an expired link so the page can mint a
+/// fresh one. Always `account_onboarding`, which the provider also uses to collect what is owed later.
+public func onboardingLinkBody(_ origin: String) -> JSONValue {
+  var base = origin
+  while base.hasSuffix("/") { base = base.droppingSuffix("/") }
+  return jsonObject([
+    "return_url": String.encode("\(base)\(ACCOUNT_PATH)"),
+    "refresh_url": String.encode("\(base)\(ACCOUNT_PATH)?refresh=1"),
+    "type": String.encode("account_onboarding"),
+  ])
+}
+
+/// The origin of a URL (`https://orbit.peable.to/x` → `https://orbit.peable.to`), or it unchanged.
+public func originOf(_ url: String) -> String {
+  let text = url.trimmed()
+  if let found = (try? Regex.compile("^([a-z][a-z0-9+.-]*://[^/?#]+)", flags: "i"))?.firstMatch(in: text), let origin = found.group(1) {
+    return origin
+  }
+  return text
+}

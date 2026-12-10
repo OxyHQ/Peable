@@ -1,0 +1,89 @@
+// What the signed-in person may do on the selected application (`src/scope/permissions.ts` and `useDashboardPermissions.ts`), judged with
+// the gateway's OWN map (`@peable.to/contracts/vocabulary`'s `DASHBOARD_PERMISSIONS` and `allowsDashboardAction`, restated here) over the
+// permissions Oxy hands Orbit: the application's `callerMembership.permissions`. The gateway refuses what this hides, so the two never
+// disagree; nothing chosen, an application not on offer or no membership allow nothing, never everything.
+
+import OrbitSession
+
+/// An action a screen may offer (`DashboardAction`), each needing one Oxy permission on the application lane.
+public enum DashboardAction: String, Equatable {
+  /// Every read, the searches and a report run (`app:read`: membership itself).
+  case read
+  /// The integration's configuration: branding, emails, the catalog, links, payment methods and wallet domains (`app:update`).
+  case configure
+  /// Webhook endpoints, their signing secrets, test events, redelivery (`webhooks:update`).
+  case webhooks
+  /// Money and who receives it: the merchant, the provider account, payouts, sellers, disputes, billing, Peable Tax (`billing:manage`).
+  case money
+  /// Peable Tax reads and previews (`billing:read`).
+  case taxRead
+}
+
+/// The permission an action needs (`DASHBOARD_PERMISSIONS`).
+public func dashboardPermission(_ action: DashboardAction) -> String {
+  switch action {
+  case .read: return "app:read"
+  case .configure: return "app:update"
+  case .webhooks: return "webhooks:update"
+  case .money: return "billing:manage"
+  case .taxRead: return "billing:read"
+  }
+}
+
+/// Whether `held` allows `action` (`allowsDashboardAction`): whoever may manage billing may read it, and nothing else is implied.
+public func allowsDashboardAction(_ held: [String], _ action: DashboardAction) -> Bool {
+  let required = dashboardPermission(action)
+  if held.contains(required) { return true }
+  return required == "billing:read" && held.contains("billing:manage")
+}
+
+/// An application with the person's membership, as `GET /applications` answers it.
+public struct OxyApplicationMembership: Codable, Equatable {
+  @CodingKey("_id") public let id: String
+  public let callerMembership: JSONValue?
+}
+
+public struct OxyApplicationMembershipList: Codable, Equatable {
+  public var applications: [OxyApplicationMembership] = []
+}
+
+/// The permissions the person holds on `applicationId` (`heldPermissions`): its `callerMembership.permissions`, or nothing.
+public func heldPermissions(_ applications: [OxyApplicationMembership], _ applicationId: String?) -> [String] {
+  guard let id = applicationId else { return [] }
+  guard let found = applications.first(where: { $0.id == id }) else { return [] }
+  guard let list = found.callerMembership?["permissions"]?.array else { return [] }
+  return list.compactMap { $0.string }
+}
+
+/// `can(action)` for the selected application (`useDashboardPermissions`): the one place a screen asks whether to offer a write. The
+/// organization's applications are read once per organization with the person's membership on each.
+@Observable
+@MainActor
+public final class DashboardPermissions {
+  public static let shared = DashboardPermissions()
+
+  private var applications: [OxyApplicationMembership] = []
+  private var loadedFor: String? = none
+
+  public init() {}
+
+  /// Whether the person may perform `action` on the selected application. Nothing allows nothing.
+  public func can(_ action: DashboardAction) -> Bool {
+    allowsDashboardAction(heldPermissions(applications, ScopeStore.shared.applicationId), action)
+  }
+
+  /// Reads the chosen organization's applications with the person's membership, once per organization.
+  public func load() async {
+    guard let organization = ScopeStore.shared.organizationId else { return }
+    if loadedFor == organization { return }
+    loadedFor = organization
+    do {
+      let list = try await OrbitSession.shared.oxy().get("/applications", as: OxyApplicationMembershipList.self, query: ["ownerAccountId": organization])
+      applications = list.applications
+    } catch {
+      // Nothing read allows nothing: the gateway's own refusal still speaks when a write is tried.
+      applications = []
+      loadedFor = none
+    }
+  }
+}

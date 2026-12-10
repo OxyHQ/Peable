@@ -1,0 +1,148 @@
+// Developers (`src/developers/requestLogs.ts` and `src/webhooks/endpointForm.ts`): the merchant's own API requests (`req_…`), the event
+// type filter, and what the "Add endpoint" form turns into a `POST /webhook_endpoints` body. Pure, so the rules a person can get wrong are
+// tested apart from the screen.
+
+/// The methods the gateway logs (`REQUEST_LOG_METHODS`).
+public let ORBIT_REQUEST_LOG_METHODS: [String] = ["GET", "POST", "DELETE", "PATCH", "PUT"]
+
+/// The status classes the filter offers; the gateway also takes one exact code.
+public let ORBIT_STATUS_CLASSES: [String] = ["2xx", "4xx", "5xx"]
+
+/// A status tone by name (`StatusTone`): what a test can compare, and the view draws as a `Tone`.
+public func toneNamed(_ name: String) -> Tone {
+  switch name {
+  case "success": return .success
+  case "warning": return .warning
+  case "danger": return .danger
+  case "info": return .info
+  default: return .neutral
+  }
+}
+
+/// Success green, a refusal amber, a failure red.
+public func requestStatusToneName(_ status: Int) -> String {
+  if status >= 500 { return "danger" }
+  if status >= 400 { return "warning" }
+  if status >= 200 && status < 300 { return "success" }
+  return "neutral"
+}
+
+public func requestStatusTone(_ status: Int) -> Tone { toneNamed(requestStatusToneName(status)) }
+
+/// A request's duration, in milliseconds below a second and seconds (two decimals) above.
+public func formatDuration(_ ms: Int) -> String {
+  if ms < 1000 { return "\(ms) ms" }
+  let hundredths = (ms + 5) / 10
+  let fraction = "\(hundredths % 100)".paddingStart(to: 2, with: "0")
+  return "\(hundredths / 100).\(fraction) s"
+}
+
+/// Where a request's log lives in Orbit: what a payment's events link to.
+public func requestLogPath(_ requestId: String) -> String { "/developers/logs/\(percentEncoded(requestId))" }
+
+/// Where an event lives in Orbit.
+public func eventPath(_ eventId: String) -> String { "/developers/events/\(percentEncoded(eventId))" }
+
+/// An event type filter as typed.
+public enum EventTypeFilter: Equatable {
+  /// No filter (`none`), or an exact dotted name or a prefix ending in `.*`.
+  case valid(String?)
+  /// Refused here rather than sent to be refused.
+  case invalid
+}
+
+/// An event `type` filter as typed (`parseEventTypeFilter`): an exact dotted name, or a prefix ending in `.*` (the gateway's own
+/// pattern). Empty or `*` is no filter.
+public func parseEventTypeFilter(_ text: String) -> EventTypeFilter {
+  let value = text.trimmed()
+  if value.isEmpty || value == "*" { return .valid(none) }
+  let pattern = try? Regex("^[a-z_]+(\\.[a-z_]+)*(\\.\\*)?$")
+  if let regex = pattern, regex.isMatch(value), value.count <= 100 { return .valid(value) }
+  return .invalid
+}
+
+// MARK: - Endpoints
+
+/// What the "Add endpoint" form holds.
+public struct EndpointForm: Equatable {
+  public var url: String = ""
+  /// Event types separated by spaces or commas; `*` is every event.
+  public var events: String = "*"
+  public var description: String = ""
+}
+
+public let EMPTY_ENDPOINT_FORM = EndpointForm()
+
+/// How long a rolled secret keeps signing beside its replacement: the gateway's maximum, a day.
+public let ROLL_OVERLAP_SECONDS = 24 * 60 * 60
+
+/// The create body.
+public struct EndpointBody: Equatable {
+  public let url: String
+  public let enabledEvents: [String]
+  public var description: String? = none
+}
+
+/// The body's JSON.
+public func endpointJSON(_ body: EndpointBody) -> JSONValue {
+  var entries: [String: JSONValue] = [
+    "url": String.encode(body.url),
+    "enabled_events": Array.encode(body.enabledEvents, { String.encode($0) }),
+  ]
+  if let description = body.description { entries["description"] = String.encode(description) }
+  return jsonObject(entries)
+}
+
+public enum EndpointFormResult: Equatable {
+  case ok(EndpointBody)
+  /// `url` or `events`.
+  case invalid(field: String)
+}
+
+/// The create body (`buildEndpointBody`). The URL is checked here only for being one; the gateway applies the delivery rules (https in
+/// live mode, a public host, port 443 or 80) and answers what it refuses. Which event types exist is the gateway's to judge too.
+public func buildEndpointBody(_ form: EndpointForm) -> EndpointFormResult {
+  let url = form.url.trimmed()
+  let isUrl = (try? Regex.compile("^https?://\\S+$", flags: "i"))?.isMatch(url) ?? false
+  if !isUrl { return .invalid(field: "url") }
+  var events: [String] = []
+  let parts = (try? Regex("[\\s,]+"))?.split(form.events) ?? [form.events]
+  for part in parts {
+    if !part.isEmpty && !events.contains(part) { events.append(part) }
+  }
+  if events.isEmpty { return .invalid(field: "events") }
+  let description = form.description.trimmed()
+  return .ok(EndpointBody(url: url, enabledEvents: events, description: description.isEmpty ? none : description))
+}
+
+/// `*` reads as "every event"; otherwise the types themselves.
+public func describeEnabledEvents(_ events: [String], _ allLabel: String) -> String {
+  events.contains("*") ? allLabel : events.joined(separator: ", ")
+}
+
+/// An endpoint's status in words, and whether it is enabled (`endpointStatus`).
+public func endpointStatusLabel(_ status: String, _ disabledReason: String?) -> String {
+  if status == "enabled" { return String(localized: "developers.endpoint.enabled") }
+  switch disabledReason ?? "" {
+  case "delivery_failures": return String(localized: "developers.endpoint.disabledFailing")
+  case "disabled_by_merchant": return String(localized: "developers.endpoint.disabledByMerchant")
+  default: return String(localized: "developers.endpoint.disabled")
+  }
+}
+
+/// A delivery's status tone (`DELIVERY_TONES`).
+public func deliveryStatusTone(_ status: String) -> Tone {
+  switch status {
+  case "pending": return .info
+  case "delivered": return .success
+  case "failed", "dead": return .danger
+  default: return .neutral
+  }
+}
+
+/// A delivery's status in words: the catalog's, else the identifier itself.
+public func deliveryStatusLabel(_ status: String) -> String {
+  let key = "deliveryStatus.\(status)"
+  let label = String(localized: key)
+  return label == key ? status : label
+}

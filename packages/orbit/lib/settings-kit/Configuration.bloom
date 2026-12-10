@@ -1,0 +1,91 @@
+// Settings › Payment methods (`src/paymentMethods/configuration.ts`): which methods payers are offered and where wallets run, in words that
+// say the truth: a locked method is shown locked, an unavailable one says why, nothing is hidden.
+
+import OrbitApi
+import OrbitFormat
+
+/// Every method a configuration lists, in the order Orbit shows them (`PAYMENT_METHOD_CONFIGURATION_TYPES`).
+public let ORBIT_PAYMENT_METHOD_TYPES: [String] = ["faircoin", "card", "apple_pay", "google_pay", "sepa_debit", "ideal", "bancontact", "eps", "bizum"]
+
+/// A vocabulary value in words: the catalog's, else the value itself.
+func wordFor(_ prefix: String, _ value: String) -> String {
+  let key = "\(prefix).\(value)"
+  let label = String(localized: key)
+  return label == key ? value : label
+}
+
+public func paymentMethodLabel(_ type: String) -> String { wordFor("methods.type", type) }
+
+/// Why a method cannot be offered, in plain words.
+public func unavailableReasonText(_ reason: String) -> String { wordFor("methods.reason", reason) }
+
+/// "All currencies" when a method takes every fiat currency the card rail does, "EUR only", or "EUR, GBP".
+public func currenciesText(_ currencies: [String]) -> String {
+  let allFiat = ORBIT_CURRENCY_DECIMALS.keys.filter { $0 != "FAIR" }
+  if allFiat.allSatisfy({ currencies.contains($0) }) { return String(localized: "methods.currencies.all") }
+  if currencies.count == 1 { return String(localized: "methods.currencies.only", args: ["currency": currencies[0]]) }
+  return currencies.joined(separator: ", ")
+}
+
+/// What the merchant chose, in one word: their own on or off, or Orbit's default followed by the value it resolves to now.
+public func preferenceText(_ entry: PaymentMethodEntry) -> String {
+  if entry.locked { return String(localized: "methods.preference.locked") }
+  let preference = entry.displayPreference.preference
+  if preference == "none" {
+    return String(localized: "methods.preference.default", args: ["value": wordFor("methods.preference.value", entry.displayPreference.value)])
+  }
+  return preference == "on" ? String(localized: "methods.preference.on") : String(localized: "methods.preference.off")
+}
+
+/// Whether the switch can move at all: a locked method (FairCoin, always offered, ADR 0021) cannot be turned off, and one the provider does
+/// not offer cannot be turned on. A wallet waiting on cards can still be set: its preference takes effect once cards are on.
+public func canToggle(_ entry: PaymentMethodEntry) -> Bool {
+  !entry.locked && entry.unavailableReason != "provider_unsupported"
+}
+
+/// The notes under a method: why a locked one cannot change, and what the owner can do about an unavailable FairCoin.
+public func methodNotes(_ entry: PaymentMethodEntry) -> [String] {
+  var notes: [String] = []
+  if entry.locked { notes.append(String(localized: "methods.locked")) }
+  if entry.unavailableReason == "faircoin_wallet_missing" { notes.append(String(localized: "methods.faircoinWalletMissing")) }
+  if entry.unavailableReason == "faircoin_network_closed" { notes.append(String(localized: "methods.faircoinNetworkClosed")) }
+  return notes
+}
+
+/// The update that turns one method on or off, and nothing else.
+public func preferenceUpdate(_ type: String, _ on: Bool) -> JSONValue {
+  jsonObject([type: jsonObject(["display_preference": jsonObject(["preference": String.encode(on ? "on" : "off")])])])
+}
+
+/// The configuration a screen starts on: the default, else the first.
+public func defaultConfiguration(_ configurations: [PaymentMethodConfiguration]) -> PaymentMethodConfiguration? {
+  configurations.first(where: { $0.isDefault }) ?? configurations.first
+}
+
+/// A wallet's standing on a domain, in words.
+public func walletStatusText(_ status: WalletStatus) -> String {
+  if status.status == "active" { return String(localized: "domains.wallet.active") }
+  if let message = status.statusDetails?.errorMessage, !message.isEmpty {
+    return String(localized: "domains.wallet.inactiveDetail", args: ["message": message])
+  }
+  return String(localized: "domains.wallet.inactive")
+}
+
+public enum DomainInput: Equatable {
+  case ok(domain: String)
+  case invalid(message: String)
+}
+
+/// What a merchant typed as a hostname, normalised, or why not (`parseDomainInput`). The gateway validates again; this catches the common
+/// slips (a scheme, a path, upper case) before a round trip.
+public func parseDomainInput(_ input: String) -> DomainInput {
+  let value = input.trimmed().lowercased()
+  if value.isEmpty { return .invalid(message: String(localized: "domains.invalid.empty")) }
+  if (try? Regex("^[a-z][a-z0-9+.-]*://"))?.isMatch(value) ?? false { return .invalid(message: String(localized: "domains.invalid.scheme")) }
+  if (try? Regex("[/:?#\\s@]"))?.isMatch(value) ?? false { return .invalid(message: String(localized: "domains.invalid.path")) }
+  let labels = value.components(separatedBy: ".")
+  let label = try? Regex("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+  let named = labels.allSatisfy { part in label?.isMatch(part) ?? false }
+  if value.count > 253 || labels.count < 2 || !named { return .invalid(message: String(localized: "domains.invalid.name")) }
+  return .ok(domain: value)
+}

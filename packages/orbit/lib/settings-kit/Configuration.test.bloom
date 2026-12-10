@@ -1,0 +1,106 @@
+import OrbitApi
+import SettingsKit
+
+func entry(
+  available: Bool = true,
+  preference: String = "none",
+  value: String = "on",
+  locked: Bool = false,
+  reason: String? = none,
+  currencies: [String] = ["EUR"],
+) -> PaymentMethodEntry {
+  PaymentMethodEntry(available: available, displayPreference: DisplayPreference(preference: preference, value: value), locked: locked, unavailableReason: reason, currencies: currencies)
+}
+
+let ALL_FIAT_CODES = ["EUR", "USD", "GBP", "CHF", "SEK", "NOK", "DKK", "PLN", "CZK", "CAD", "AUD", "JPY"]
+
+// `bloom test` reads no catalog (a key is its own text there), so the words are compared with the catalog's own lookup.
+test("lists every configurable method, each once") {
+  #expect(ORBIT_PAYMENT_METHOD_TYPES.sorted() == ["apple_pay", "bancontact", "bizum", "card", "eps", "faircoin", "google_pay", "ideal", "sepa_debit"])
+}
+
+test("says why a method cannot be offered") {
+  #expect(unavailableReasonText("provider_unsupported") == wordOr("methods.reason.provider_unsupported", "provider_unsupported"))
+  #expect(unavailableReasonText("requires_card") == wordOr("methods.reason.requires_card", "requires_card"))
+}
+
+func wordOr(_ key: String, _ value: String) -> String {
+  let label = String(localized: key)
+  return label == key ? value : label
+}
+
+test("names the currencies a method applies to") {
+  #expect(currenciesText(["EUR"]) == String(localized: "methods.currencies.only", args: ["currency": "EUR"]))
+  #expect(currenciesText(ALL_FIAT_CODES) == String(localized: "methods.currencies.all"))
+  #expect(currenciesText(["FAIR"] + ALL_FIAT_CODES) == String(localized: "methods.currencies.all"))
+  #expect(currenciesText(["EUR", "GBP"]) == "EUR, GBP")
+}
+
+test("tells the merchant's choice from Orbit's default") {
+  #expect(preferenceText(entry()) == String(localized: "methods.preference.default", args: ["value": wordOr("methods.preference.value.on", "on")]))
+  #expect(preferenceText(entry(preference: "off", value: "off")) == String(localized: "methods.preference.off"))
+}
+
+test("disables only what the provider does not offer") {
+  #expect(!canToggle(entry(available: false, reason: "provider_unsupported")))
+  #expect(canToggle(entry(available: false, reason: "requires_card")))
+}
+
+test("shows FairCoin always on and locked, with the reason in words") {
+  let faircoin = entry(preference: "on", value: "on", locked: true)
+  #expect(!canToggle(faircoin))
+  #expect(preferenceText(faircoin) == String(localized: "methods.preference.locked"))
+  #expect(methodNotes(faircoin) == [String(localized: "methods.locked")])
+  #expect(methodNotes(entry()) == [])
+}
+
+test("points the owner at setting up the Peable wallet that receives FairCoin") {
+  let keyless = entry(available: false, preference: "on", value: "on", locked: true, reason: "faircoin_wallet_missing")
+  #expect(!canToggle(keyless))
+  #expect(methodNotes(keyless) == [String(localized: "methods.locked"), String(localized: "methods.faircoinWalletMissing")])
+}
+
+test("words a wallet status with the provider's detail") {
+  #expect(walletStatusText(WalletStatus(status: "active", statusDetails: none)) == String(localized: "domains.wallet.active"))
+  #expect(
+    walletStatusText(WalletStatus(status: "inactive", statusDetails: WalletStatusDetails(errorMessage: "the verification file is missing")))
+      == String(localized: "domains.wallet.inactiveDetail", args: ["message": "the verification file is missing"]),
+  )
+  #expect(walletStatusText(WalletStatus(status: "inactive", statusDetails: none)) == String(localized: "domains.wallet.inactive"))
+}
+
+test("changes exactly one method") {
+  #expect(preferenceUpdate("ideal", true) == jsonObject(["ideal": jsonObject(["display_preference": jsonObject(["preference": String.encode("on")])])]))
+  #expect(preferenceUpdate("card", false) == jsonObject(["card": jsonObject(["display_preference": jsonObject(["preference": String.encode("off")])])]))
+}
+
+func configuration(_ id: String, _ isDefault: Bool) -> PaymentMethodConfiguration {
+  PaymentMethodConfiguration(
+    id: id, name: id, isDefault: isDefault, faircoin: none, card: none, applePay: none, googlePay: none, sepaDebit: none, ideal: none,
+    bancontact: none, eps: none, bizum: none,
+  )
+}
+
+test("starts on the default configuration, else the first") {
+  #expect(defaultConfiguration([configuration("pmc_a", false), configuration("pmc_b", true)])?.id == "pmc_b")
+  #expect(defaultConfiguration([configuration("pmc_a", false)])?.id == "pmc_a")
+  #expect(defaultConfiguration([]) == none)
+}
+
+test("accepts a hostname and lowercases it") {
+  #expect(parseDomainInput(" Shop.Example.COM ") == DomainInput.ok(domain: "shop.example.com"))
+}
+
+func refused(_ input: String) -> Bool {
+  if case .invalid(_) = parseDomainInput(input) { return true }
+  return false
+}
+
+test("refuses a scheme, a path, a port or a bare word") {
+  #expect(refused("https://shop.example.com"))
+  #expect(refused("shop.example.com/pay"))
+  #expect(refused("shop.example.com:443"))
+  #expect(refused("localhost"))
+  #expect(refused("-bad.example.com"))
+  #expect(refused(""))
+}

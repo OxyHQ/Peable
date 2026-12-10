@@ -1,0 +1,421 @@
+// The gateway's routes the Developers, Settings and Contributions screens use (`src/api/dashboard.ts`: `merchant`, `webhookEndpoints`,
+// `webhookDeliveries`, `events`, `requestLogs`, `paymentMethodConfigurations`, `paymentMethodDomains`; `src/api/contributions.ts`), with
+// the objects they answer in the wire's own form. Every request carries the scope's `environment` in its query, a write too.
+
+// MARK: - The merchant
+
+/// The application's merchant in one environment, every field Settings shows (`Merchant`).
+public struct MerchantProfile: Codable, Equatable {
+  public let id: String
+  public var livemode: Bool = false
+  public let environment: String
+  public let network: String
+  /// The account whose Peable wallet receives FairCoin (ADR 0021 D5); `none` while the gateway cannot tell.
+  @CodingKey("owner_account") public let ownerAccount: String?
+  @CodingKey("required_confirmations") public let requiredConfirmations: Int
+  @CodingKey("display_name") public let displayName: String?
+  public let description: String?
+  public let created: Int
+}
+
+// MARK: - Webhooks
+
+/// Where the merchant's events are sent (`we_…`, ADR 0014 D4).
+public struct WebhookEndpoint: Codable, Equatable {
+  public let id: String
+  public let url: String
+  public let description: String?
+  @CodingKey("enabled_events") public var enabledEvents: [String] = []
+  public let status: String
+  @CodingKey("disabled_reason") public let disabledReason: String?
+  @CodingKey("api_version") public var apiVersion: String = ""
+  public let created: Int
+}
+
+/// An endpoint as `create` and `roll_secret` answer it: its signing secret, shown then or never.
+public struct WebhookEndpointWithSecret: Codable, Equatable {
+  public let id: String
+  public let url: String
+  public let secret: String
+}
+
+public struct WebhookEndpointList: Codable, Equatable {
+  public let data: [WebhookEndpoint]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// One event sent (or to be sent) to one endpoint (`whd_…`).
+public struct WebhookDelivery: Codable, Equatable {
+  public let id: String
+  @CodingKey("event_id") public let eventId: String
+  @CodingKey("event_type") public let eventType: String
+  @CodingKey("webhook_endpoint_id") public let webhookEndpointId: String
+  public let url: String
+  public var attempts: Int = 0
+  @CodingKey("last_status") public let lastStatus: String
+  @CodingKey("last_error") public let lastError: String?
+  @CodingKey("next_attempt_at") public let nextAttemptAt: Int?
+  public let created: Int
+}
+
+public struct WebhookDeliveryList: Codable, Equatable {
+  public let data: [WebhookDelivery]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// What caused an event, when an API request did.
+public struct EventCause: Codable, Equatable {
+  public let id: String?
+  @CodingKey("idempotency_key") public let idempotencyKey: String?
+}
+
+/// An event's `data`: the object as it was then, and what the change moved.
+public struct EventData: Codable, Equatable {
+  public let object: JSONValue
+  @CodingKey("previous_attributes") public let previousAttributes: JSONValue?
+}
+
+/// One event, whole (`evt_…`): what an event's page shows.
+public struct WebhookEventDetail: Codable, Equatable {
+  public let id: String
+  public let type: String
+  public let created: Int
+  @CodingKey("api_version") public var apiVersion: String = ""
+  public let account: String?
+  public let data: EventData
+  public let request: EventCause
+}
+
+/// One of the merchant's own API requests (`req_…`, the `Request-Id`).
+public struct RequestLog: Codable, Equatable {
+  public let id: String
+  public let method: String
+  public let path: String
+  public let status: Int
+  @CodingKey("duration_ms") public var durationMs: Int = 0
+  @CodingKey("idempotency_key") public let idempotencyKey: String?
+  public var livemode: Bool = false
+  public let created: Int
+}
+
+public struct RequestLogList: Codable, Equatable {
+  public let data: [RequestLog]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+// MARK: - Payment methods
+
+/// A method's on/off: the merchant's own choice (`on`, `off`) or Orbit's default (`none`), and what it resolves to.
+public struct DisplayPreference: Codable, Equatable {
+  public let preference: String
+  public let value: String
+}
+
+/// One method of a configuration.
+public struct PaymentMethodEntry: Codable, Equatable {
+  public var available: Bool = false
+  @CodingKey("display_preference") public let displayPreference: DisplayPreference
+  public var locked: Bool = false
+  @CodingKey("unavailable_reason") public let unavailableReason: String?
+  public var currencies: [String] = []
+}
+
+/// Which methods payers are offered (`pmc_…`); exactly one is the default.
+public struct PaymentMethodConfiguration: Codable, Equatable {
+  public let id: String
+  public let name: String
+  public var active: Bool = true
+  @CodingKey("is_default") public var isDefault: Bool = false
+  public let faircoin: PaymentMethodEntry?
+  public let card: PaymentMethodEntry?
+  @CodingKey("apple_pay") public let applePay: PaymentMethodEntry?
+  @CodingKey("google_pay") public let googlePay: PaymentMethodEntry?
+  @CodingKey("sepa_debit") public let sepaDebit: PaymentMethodEntry?
+  public let ideal: PaymentMethodEntry?
+  public let bancontact: PaymentMethodEntry?
+  public let eps: PaymentMethodEntry?
+  public let bizum: PaymentMethodEntry?
+}
+
+/// The entry of one method type (`configuration[type]`).
+public func entryOf(_ configuration: PaymentMethodConfiguration, _ type: String) -> PaymentMethodEntry? {
+  switch type {
+  case "faircoin": return configuration.faircoin
+  case "card": return configuration.card
+  case "apple_pay": return configuration.applePay
+  case "google_pay": return configuration.googlePay
+  case "sepa_debit": return configuration.sepaDebit
+  case "ideal": return configuration.ideal
+  case "bancontact": return configuration.bancontact
+  case "eps": return configuration.eps
+  case "bizum": return configuration.bizum
+  default: return none
+  }
+}
+
+public struct PaymentMethodConfigurationList: Codable, Equatable {
+  public let data: [PaymentMethodConfiguration]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+public struct WalletStatusDetails: Codable, Equatable {
+  @CodingKey("error_message") public let errorMessage: String
+}
+
+/// A wallet's standing on a domain.
+public struct WalletStatus: Codable, Equatable {
+  public let status: String
+  @CodingKey("status_details") public let statusDetails: WalletStatusDetails?
+}
+
+/// A web domain wallets (Apple Pay, Google Pay) may run on (`pmd_…`).
+public struct PaymentMethodDomain: Codable, Equatable {
+  public let id: String
+  @CodingKey("domain_name") public let domainName: String
+  public var enabled: Bool = false
+  @CodingKey("apple_pay") public let applePay: WalletStatus
+  @CodingKey("google_pay") public let googlePay: WalletStatus
+}
+
+public struct PaymentMethodDomainList: Codable, Equatable {
+  public let data: [PaymentMethodDomain]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+// MARK: - Contributions
+
+/// Which organization's contribution links, for which application and environment (`ContributionScope`).
+public struct ContributionScope: Equatable {
+  public let organizationId: String
+  public let applicationId: String
+  public let environment: OrbitEnvironment
+}
+
+public struct ContributionDetails: Codable, Equatable {
+  public let purpose: String
+  @CodingKey("amount_mode") public let amountMode: String
+  @CodingKey("expires_at") public let expiresAt: Int?
+}
+
+/// A contribution link (`link_…`), as its members manage it.
+public struct ContributionLink: Codable, Equatable {
+  public let id: String
+  /// FAIR base units; `"0"` when the payer chooses.
+  public let amount: String
+  public let currency: String
+  public let network: String
+  public let active: Bool
+  public let url: String
+  public let contribution: ContributionDetails
+  public let created: Int
+}
+
+public struct ContributionList: Codable, Equatable {
+  public let data: [ContributionLink]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+public struct ContributionRefund: Codable, Equatable {
+  public let id: String
+  public let amount: String
+  public let status: String
+}
+
+/// A payment made through a contribution link. Non-custodial: Peable cannot refund it.
+public struct ContributionCollection: Codable, Equatable {
+  public let id: String
+  public let amount: String
+  public let currency: String
+  public let status: String
+  public var refunds: [ContributionRefund] = []
+}
+
+public struct ContributionCollectionList: Codable, Equatable {
+  public let data: [ContributionCollection]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// A creation's body (`CreateContribution`), kept beside its operation key until the answer is known.
+public struct ContributionCreate: Codable, Equatable {
+  public let purpose: String
+  @CodingKey("amount_mode") public let amountMode: String
+  public let amount: String?
+  public var currency: String = "FAIR"
+  @CodingKey("expires_at") public let expiresAt: Int?
+}
+
+/// The request body: `amount` only on a fixed contribution (the gateway refuses it on a free one), `expires_at` always, `null` for none.
+public func contributionBody(_ body: ContributionCreate) -> JSONValue {
+  var entries: [String: JSONValue] = [
+    "purpose": String.encode(body.purpose),
+    "amount_mode": String.encode(body.amountMode),
+    "currency": String.encode(body.currency),
+    "expires_at": body.expiresAt.map { Int.encode($0) } ?? JSONValue.null,
+  ]
+  if let amount = body.amount { entries["amount"] = String.encode(amount) }
+  return jsonObject(entries)
+}
+
+/// The contribution routes of one scope (`pathOf`): under the organization, never a merchant credential.
+public func contributionsPath(_ scope: ContributionScope) -> String {
+  "/v1/organizations/\(scope.organizationId)/applications/\(scope.applicationId)/contributions"
+}
+
+/// A page's query (`pageQuery`).
+func contributionPage(_ scope: ContributionScope, _ startingAfter: String?) -> [String: String] {
+  let query = ["environment": scope.environment.rawValue]
+  if let after = startingAfter { return query.setting("starting_after", after) }
+  return query
+}
+
+// MARK: - The routes
+
+/// A page's query: the size and the cursor.
+func pageQuery(_ scope: DashboardScope, limit: Int? = none, startingAfter: String? = none, extra: [String: String] = [:]) -> [String: String] {
+  var query = extra
+  if let limit = limit { query = query.setting("limit", "\(limit)") }
+  if let after = startingAfter { query = query.setting("starting_after", after) }
+  return scoped(scope, query)
+}
+
+extension DashboardApi {
+  /// A write under the application, the scope's environment in its query, the answer decoded as a `T`.
+  func write<T>(_ method: HTTPMethod, _ scope: DashboardScope, _ rest: String, body: JSONValue? = none, as codec: Codec<T>) async throws -> T {
+    let response = try await transport.client.send(method, dashboardPath(scope, rest), query: scoped(scope), json: body)
+    return try response.decode(codec)
+  }
+
+  // The merchant.
+
+  /// The merchant, whole; `none` when the application has none in this environment yet (this route has no other 404).
+  public func merchantProfile(_ scope: DashboardScope) async throws -> MerchantProfile? {
+    do {
+      return try await transport.get(dashboardPath(scope, "/merchant"), query: scoped(scope), as: MerchantProfile.self)
+    } catch {
+      if let refusal = orbitApiError(error), refusal.status == 404 { return none }
+      throw error
+    }
+  }
+
+  /// `POST /merchant`: only what was filled in, so the gateway's defaults apply to the rest.
+  public func registerMerchant(_ scope: DashboardScope, _ body: JSONValue) async throws -> MerchantProfile {
+    try await write(.post, scope, "/merchant", body: body, as: MerchantProfile.self)
+  }
+
+  /// `PATCH /merchant`: only what changed, a cleared field as `null`.
+  public func updateMerchant(_ scope: DashboardScope, _ body: JSONValue) async throws -> MerchantProfile {
+    try await write(.patch, scope, "/merchant", body: body, as: MerchantProfile.self)
+  }
+
+  // Webhook endpoints: `secret` is on the answer of `create` and `rollSecret` only.
+
+  public func webhookEndpoints(_ scope: DashboardScope, limit: Int, startingAfter: String? = none) async throws -> WebhookEndpointList {
+    try await transport.get(dashboardPath(scope, "/webhook_endpoints"), query: pageQuery(scope, limit: limit, startingAfter: startingAfter), as: WebhookEndpointList.self)
+  }
+
+  public func createWebhookEndpoint(_ scope: DashboardScope, _ body: JSONValue) async throws -> WebhookEndpointWithSecret {
+    try await write(.post, scope, "/webhook_endpoints", body: body, as: WebhookEndpointWithSecret.self)
+  }
+
+  public func updateWebhookEndpoint(_ scope: DashboardScope, _ id: String, _ body: JSONValue) async throws -> WebhookEndpoint {
+    try await write(.post, scope, "/webhook_endpoints/\(id)", body: body, as: WebhookEndpoint.self)
+  }
+
+  public func deleteWebhookEndpoint(_ scope: DashboardScope, _ id: String) async throws {
+    _ = try await transport.client.send(.delete, dashboardPath(scope, "/webhook_endpoints/\(id)"), query: scoped(scope))
+  }
+
+  /// `expiresInSeconds` keeps the previous secret signing beside the new one (at most a day).
+  public func rollWebhookSecret(_ scope: DashboardScope, _ id: String, expiresInSeconds: Int) async throws -> WebhookEndpointWithSecret {
+    try await write(.post, scope, "/webhook_endpoints/\(id)/roll_secret", body: jsonObject(["expires_in_seconds": Int.encode(expiresInSeconds)]), as: WebhookEndpointWithSecret.self)
+  }
+
+  /// A `webhook_endpoint.test` event to this endpoint only; answers its delivery.
+  public func sendWebhookTest(_ scope: DashboardScope, _ id: String) async throws -> WebhookDelivery {
+    try await write(.post, scope, "/webhook_endpoints/\(id)/test", body: jsonObject([:]), as: WebhookDelivery.self)
+  }
+
+  // Deliveries, events and request logs.
+
+  public func webhookDeliveries(_ scope: DashboardScope, limit: Int, event: String? = none, startingAfter: String? = none) async throws -> WebhookDeliveryList {
+    let extra = event.map { ["event": $0] } ?? [:]
+    return try await transport.get(dashboardPath(scope, "/webhook_deliveries"), query: pageQuery(scope, limit: limit, startingAfter: startingAfter, extra: extra), as: WebhookDeliveryList.self)
+  }
+
+  /// Sends the same stored event again, now, as a new delivery.
+  public func redeliver(_ scope: DashboardScope, _ id: String) async throws -> WebhookDelivery {
+    try await write(.post, scope, "/webhook_deliveries/\(id)/redeliver", as: WebhookDelivery.self)
+  }
+
+  public func events(_ scope: DashboardScope, limit: Int, type: String? = none, startingAfter: String? = none) async throws -> WebhookEventList {
+    let extra = type.map { ["type": $0] } ?? [:]
+    return try await transport.get(dashboardPath(scope, "/events"), query: pageQuery(scope, limit: limit, startingAfter: startingAfter, extra: extra), as: WebhookEventList.self)
+  }
+
+  public func event(_ scope: DashboardScope, _ id: String) async throws -> WebhookEventDetail {
+    try await transport.get(dashboardPath(scope, "/events/\(id)"), query: scoped(scope), as: WebhookEventDetail.self)
+  }
+
+  public func requestLogs(_ scope: DashboardScope, limit: Int, status: String? = none, method: String? = none, startingAfter: String? = none) async throws -> RequestLogList {
+    var extra: [String: String] = [:]
+    if let status = status { extra = extra.setting("status", status) }
+    if let method = method { extra = extra.setting("method", method) }
+    return try await transport.get(dashboardPath(scope, "/request_logs"), query: pageQuery(scope, limit: limit, startingAfter: startingAfter, extra: extra), as: RequestLogList.self)
+  }
+
+  public func requestLog(_ scope: DashboardScope, _ id: String) async throws -> RequestLog {
+    try await transport.get(dashboardPath(scope, "/request_logs/\(id)"), query: scoped(scope), as: RequestLog.self)
+  }
+
+  // Payment methods and wallet domains.
+
+  public func paymentMethodConfigurations(_ scope: DashboardScope, limit: Int) async throws -> PaymentMethodConfigurationList {
+    try await transport.get(dashboardPath(scope, "/payment_method_configurations"), query: pageQuery(scope, limit: limit), as: PaymentMethodConfigurationList.self)
+  }
+
+  public func updatePaymentMethodConfiguration(_ scope: DashboardScope, _ id: String, _ body: JSONValue) async throws -> PaymentMethodConfiguration {
+    try await write(.post, scope, "/payment_method_configurations/\(id)", body: body, as: PaymentMethodConfiguration.self)
+  }
+
+  public func paymentMethodDomains(_ scope: DashboardScope, limit: Int) async throws -> PaymentMethodDomainList {
+    try await transport.get(dashboardPath(scope, "/payment_method_domains"), query: pageQuery(scope, limit: limit), as: PaymentMethodDomainList.self)
+  }
+
+  public func createPaymentMethodDomain(_ scope: DashboardScope, domainName: String) async throws -> PaymentMethodDomain {
+    try await write(.post, scope, "/payment_method_domains", body: jsonObject(["domain_name": String.encode(domainName)]), as: PaymentMethodDomain.self)
+  }
+
+  public func updatePaymentMethodDomain(_ scope: DashboardScope, _ id: String, enabled: Bool) async throws -> PaymentMethodDomain {
+    try await write(.post, scope, "/payment_method_domains/\(id)", body: jsonObject(["enabled": Bool.encode(enabled)]), as: PaymentMethodDomain.self)
+  }
+
+  /// Asks the provider to check the domain again; answers its new wallet statuses.
+  public func validatePaymentMethodDomain(_ scope: DashboardScope, _ id: String) async throws -> PaymentMethodDomain {
+    try await write(.post, scope, "/payment_method_domains/\(id)/validate", as: PaymentMethodDomain.self)
+  }
+
+  // Contributions: the person's own Oxy session, never a merchant service token.
+
+  /// Creates a link under the caller's own operation key (`Idempotency-Key`), so a retry converges.
+  public func createContribution(_ scope: ContributionScope, _ body: ContributionCreate, idempotencyKey: String) async throws -> ContributionLink {
+    let client = transport.client.adding(header: "Idempotency-Key", value: idempotencyKey)
+    let response = try await client.send(.post, contributionsPath(scope), query: ["environment": scope.environment.rawValue], json: contributionBody(body))
+    return try response.decode(ContributionLink.self)
+  }
+
+  /// One page of the organization's links, newest first.
+  public func contributions(_ scope: ContributionScope, startingAfter: String? = none) async throws -> ContributionList {
+    try await transport.get(contributionsPath(scope), query: contributionPage(scope, startingAfter), as: ContributionList.self)
+  }
+
+  /// Enables or disables a link (`POST`, as every update on this API is).
+  public func setContributionActive(_ scope: ContributionScope, _ id: String, active: Bool) async throws -> ContributionLink {
+    let response = try await transport.client.send(.post, "\(contributionsPath(scope))/\(id)", query: ["environment": scope.environment.rawValue], json: jsonObject(["active": Bool.encode(active)]))
+    return try response.decode(ContributionLink.self)
+  }
+
+  /// One page of the payments made through a link, newest first.
+  public func contributionCollections(_ scope: ContributionScope, _ id: String, startingAfter: String? = none) async throws -> ContributionCollectionList {
+    try await transport.get("\(contributionsPath(scope))/\(id)/collections", query: contributionPage(scope, startingAfter), as: ContributionCollectionList.self)
+  }
+}
