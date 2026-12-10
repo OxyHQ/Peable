@@ -67,3 +67,14 @@ test("reads * as every event") {
   #expect(describeEnabledEvents(["*"], "All events") == "All events")
   #expect(describeEnabledEvents(["payment_intent.succeeded", "payment_intent.payment_failed"], "All events") == "payment_intent.succeeded, payment_intent.payment_failed")
 }
+
+test("indents an event's object as JSON.stringify does") {
+  let value = jsonObject(["id": String.encode("pi_1"), "amount": String.encode("1000"), "tags": Array.encode(["a"], { String.encode($0) }), "meta": jsonObject([:])])
+  let text = prettyJSON(value)
+  #expect(text.hasPrefix("{\n  "))
+  #expect(text.contains("\"id\": \"pi_1\""))
+  #expect(text.contains("\"tags\": [\n    \"a\"\n  ]"))
+  #expect(text.contains("\"meta\": {}"))
+  #expect(text.hasSuffix("\n}"))
+  #expect(prettyJSON(JSONValue.null) == "null")
+}

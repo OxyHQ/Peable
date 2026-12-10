@@ -63,3 +63,13 @@ test("reads the organization's links under its application and environment") {
   let scope = ContributionScope(organizationId: "org_1", applicationId: "app_1", environment: .development)
   #expect(contributionsPath(scope) == "/v1/organizations/org_1/applications/app_1/contributions")
 }
+
+test("says how far an instant is from now in its largest unit") {
+  let now = 1700000000
+  #expect(relativeTime(now, now: now).value == 0)
+  #expect(relativeTime(now + 30, now: now) == RelativeTime(value: 30, unit: "s", future: true))
+  #expect(relativeTime(now + 300, now: now) == RelativeTime(value: 5, unit: "min", future: true))
+  #expect(relativeTime(now - 7200, now: now) == RelativeTime(value: 2, unit: "h", future: false))
+  #expect(relativeTime(now - 3 * 86400, now: now) == RelativeTime(value: 3, unit: "d", future: false))
+  #expect(utcDay(1700000000) == "2023-11-14")
+}

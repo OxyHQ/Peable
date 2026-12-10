@@ -1,0 +1,64 @@
+// Orbit's status badges (`src/ui/StatusBadge.tsx`): Bloom's subtle badge in one of Orbit's tones, each vocabulary with its own words.
+// (The payment's badge is `PaymentStatusBadge` of components/payments.)
+
+/// A badge in one of Orbit's tones, for a vocabulary with its own label (`ToneBadge`).
+public struct ToneBadge: View {
+  public let tone: Tone
+  public let label: String
+
+  public var body: some View {
+    Badge(label).style(.subtle).tint(tone).size(.labelSmall)
+  }
+}
+
+/// A vocabulary value in words: the catalog's, else the identifier itself (a value added after this build still shows).
+func badgeWord(_ prefix: String, _ value: String) -> String {
+  let key = "\(prefix).\(value)"
+  let label = String(localized: key)
+  return label == key ? value : label
+}
+
+/// A webhook delivery's status (`DeliveryStatusBadge`).
+public struct DeliveryStatusBadge: View {
+  public let status: String
+
+  func tone() -> Tone {
+    switch status {
+    case "pending": return .info
+    case "delivered": return .success
+    case "failed", "dead": return .danger
+    default: return .neutral
+    }
+  }
+
+  public var body: some View {
+    Badge(badgeWord("deliveryStatus", status)).style(.subtle).tint(tone()).size(.labelSmall)
+  }
+}
+
+/// A provider capability's status (`CapabilityBadge`); `none` was never requested, a different fact from a decline.
+public struct CapabilityBadge: View {
+  public let status: String?
+
+  func tone() -> Tone {
+    switch status ?? "" {
+    case "active": return .success
+    case "pending": return .warning
+    case "inactive": return .danger
+    default: return .neutral
+    }
+  }
+
+  public var body: some View {
+    Badge(status.map { badgeWord("capability", $0) } ?? String(localized: "capability.none")).style(.subtle).tint(tone()).size(.labelSmall)
+  }
+}
+
+/// `charges_enabled` or `payouts_enabled`, as the provider reports them (`EnabledBadge`).
+public struct EnabledBadge: View {
+  public let enabled: Bool
+
+  public var body: some View {
+    Badge(enabled ? String(localized: "account.enabled") : String(localized: "account.disabled")).style(.subtle).tint(enabled ? .success : .danger).size(.labelSmall)
+  }
+}

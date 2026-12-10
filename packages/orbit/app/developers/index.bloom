@@ -1,0 +1,9 @@
+import Developers
+import OrbitPage
+
+/// Developers (`/developers`): webhooks, events and the API request logs.
+struct DevelopersScreen: View {
+  var body: some View {
+    OrbitScreen(title: String(localized: "developers.title"), content: { scope in DevelopersPage(scope: scope).id("\(scope.applicationId):\(scope.environment.rawValue)") })
+  }
+}

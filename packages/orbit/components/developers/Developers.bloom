@@ -1,0 +1,713 @@
+// Developers (`app/(orbit)/developers/index.tsx`): three views. Webhooks: where the merchant's events go (each endpoint's events, its
+// signing secret shown once, a test event, enable or disable, roll the secret, delete) and every delivery with its redelivery. Events: every
+// event of the last 30 days, filtered by type. Logs: the merchant's own API requests, filtered by status class and method.
+
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+import ScopeKit
+import SettingsKit
+
+/// A page of each list (`PAGE_SIZE`).
+let PAGE_SIZE = 25
+
+/// The application has no merchant in this mode: the list says "Set up payments" instead of a failure.
+func noMerchant(_ state: ErrorState?) -> Bool {
+  guard let found = state else { return false }
+  if case .merchantMissing = found { return true }
+  return false
+}
+
+/// A failure of a write, in the gateway's words (`fail`).
+func failToast(_ error: Error) {
+  toast.error(describeError(error, fallback: String(localized: "error.generic")))
+}
+
+/// The one moment a signing secret is visible: right after a create or a roll (`RevealedSecret`).
+struct RevealedSecret: View {
+  let endpoint: WebhookEndpointWithSecret
+  let onDismiss: () -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .xs) {
+      Text(String(localized: "developers.secret.title", args: ["url": endpoint.url])).font("body-2").weight(.semibold)
+      Text(endpoint.secret).font("mono").selectable()
+      Text(String(localized: "developers.secret.body")).font("caption-1").foreground(.muted)
+      HStack(spacing: .xs) {
+        Button(String(localized: "developers.secret.dismiss")).style(.outline).size(.sm).onPress { onDismiss() }
+      }
+    }
+    .padding(.lg)
+    .border(.border, .hairline)
+    .corner(.xl)
+    .frame(width: .full)
+  }
+}
+
+/// One endpoint with its actions (`EndpointRow`).
+struct EndpointRow: View {
+  let scope: DashboardScope
+  let endpoint: WebhookEndpoint
+  let onSecret: (WebhookEndpointWithSecret) -> Void
+  let onChanged: () -> Void
+  @State private var busy: String? = none
+  private let permissions = DashboardPermissions.shared
+
+  func run(_ action: String, _ work: () async throws -> Void) {
+    if busy != none { return }
+    busy = action
+    Task {
+      do {
+        try await work()
+      } catch {
+        failToast(error)
+      }
+      busy = none
+    }
+  }
+
+  var body: some View {
+    let enabled = endpoint.status == "enabled"
+    let locked = !permissions.can(.webhooks)
+    let api = OrbitSession.shared.dashboard()
+    VStack(alignment: .leading, spacing: .xs) {
+      HStack(alignment: .center, spacing: .xs) {
+        Badge(endpointStatusLabel(endpoint.status, endpoint.disabledReason)).style(.subtle).tint(enabled ? .success : .danger).size(.labelSmall)
+        Text(endpoint.url).font("body-2").weight(.semibold).font("mono").selectable().grow().frame(minWidth: "256")
+      }
+      .wrap()
+      Text("\(String(localized: "developers.endpoint.events")): \(describeEnabledEvents(endpoint.enabledEvents, String(localized: "developers.endpoint.allEvents")))")
+        .font("caption-1")
+        .foreground(.muted)
+      if let description = endpoint.description, !description.isEmpty {
+        Text(description).font("caption-1").foreground(.muted)
+      }
+      Text(endpoint.id).font("caption-1").font("mono").foreground(.muted).selectable()
+      HStack(spacing: .xs) {
+        Button(String(localized: "developers.endpoint.test"))
+          .style(.outline)
+          .size(.sm)
+          .disabled(!enabled || locked || busy != none)
+          .onPress {
+            run("test") {
+              let delivery = try await api.sendWebhookTest(scope, endpoint.id)
+              toast.success(String(localized: "developers.endpoint.tested", args: ["status": deliveryStatusLabel(delivery.lastStatus)]))
+              onChanged()
+            }
+          }
+        Button(enabled ? String(localized: "developers.endpoint.disable") : String(localized: "developers.endpoint.enable"))
+          .style(.outline)
+          .size(.sm)
+          .disabled(locked || busy != none)
+          .onPress {
+            run("toggle") {
+              _ = try await api.updateWebhookEndpoint(scope, endpoint.id, jsonObject(["disabled": Bool.encode(enabled)]))
+              onChanged()
+            }
+          }
+        Button(String(localized: "developers.endpoint.roll"))
+          .style(.outline)
+          .size(.sm)
+          .disabled(locked || busy != none)
+          .onPress {
+            run("roll") {
+              let rolled = try await api.rollWebhookSecret(scope, endpoint.id, expiresInSeconds: ROLL_OVERLAP_SECONDS)
+              onSecret(rolled)
+              onChanged()
+            }
+          }
+        Button(String(localized: "developers.endpoint.delete"))
+          .style(.outline)
+          .tint(.danger)
+          .size(.sm)
+          .disabled(locked || busy != none)
+          .onPress {
+            run("delete") {
+              try await api.deleteWebhookEndpoint(scope, endpoint.id)
+              toast.success(String(localized: "developers.endpoint.deleted"))
+              onChanged()
+            }
+          }
+      }
+      .wrap()
+    }
+    .padding(.vertical, .lg)
+    .border(.border, .hairline, .bottom)
+    .frame(width: .full)
+  }
+}
+
+/// The "Add endpoint" form (`AddEndpoint`).
+struct AddEndpoint: View {
+  let scope: DashboardScope
+  let onCreated: (WebhookEndpointWithSecret) -> Void
+  @State private var form = EMPTY_ENDPOINT_FORM
+  @State private var invalid: String? = none
+  @State private var saving = false
+
+  func submit() {
+    switch buildEndpointBody(form) {
+    case let .invalid(field):
+      invalid = field
+    case let .ok(sent):
+      invalid = none
+      saving = true
+      Task {
+        do {
+          let endpoint = try await OrbitSession.shared.dashboard().createWebhookEndpoint(scope, endpointJSON(sent))
+          toast.success(String(localized: "developers.endpoint.added"))
+          form = EMPTY_ENDPOINT_FORM
+          onCreated(endpoint)
+        } catch {
+          failToast(error)
+        }
+        saving = false
+      }
+    }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .lg) {
+      FormField(
+        label: String(localized: "developers.endpoint.url"),
+        value: Binding(get: form.url, set: { v in form.url = v }),
+        hint: invalid == "url" ? String(localized: "developers.endpoint.invalidUrl") : String(localized: "developers.endpoint.urlHelp"),
+        placeholder: "https://example.com/peable/webhooks",
+        disabled: saving,
+        invalid: invalid == "url",
+        keyboard: .url,
+      )
+      FormField(
+        label: String(localized: "developers.endpoint.events"),
+        value: Binding(get: form.events, set: { v in form.events = v }),
+        hint: invalid == "events" ? String(localized: "developers.endpoint.invalidEvents") : String(localized: "developers.endpoint.eventsHelp"),
+        disabled: saving,
+        invalid: invalid == "events",
+      )
+      FormField(
+        label: String(localized: "developers.endpoint.description"),
+        value: Binding(get: form.description, set: { v in form.description = v }),
+        disabled: saving,
+        capitalize: "sentences",
+      )
+      HStack(spacing: .sm) {
+        Button(String(localized: "developers.endpoint.add")).style(.solid).disabled(saving).onPress { submit() }
+      }
+      .justify(.end)
+      .frame(width: .full)
+    }
+    .padding(.bottom, .xs)
+  }
+}
+
+/// Where the merchant's events are sent (`Endpoints`).
+struct Endpoints: View {
+  let scope: DashboardScope
+  let generation: Int
+  let onChanged: () -> Void
+  @State private var rows: [WebhookEndpoint] = []
+  @State private var hasMore = false
+  @State private var loading = true
+  @State private var loadingMore = false
+  @State private var failure: ErrorState? = none
+  @State private var revealed: WebhookEndpointWithSecret? = none
+  private let permissions = DashboardPermissions.shared
+
+  func load() async {
+    if rows.isEmpty { loading = true }
+    failure = none
+    do {
+      let page = try await OrbitSession.shared.dashboard().webhookEndpoints(scope, limit: PAGE_SIZE)
+      rows = page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func more() async {
+    guard let last = rows.last else { return }
+    loadingMore = true
+    do {
+      let page = try await OrbitSession.shared.dashboard().webhookEndpoints(scope, limit: PAGE_SIZE, startingAfter: last.id)
+      rows = rows + page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loadingMore = false
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .none) {
+      if loading {
+        PageSkeleton(kind: .table, label: String(localized: "developers.endpoints"))
+      } else if let state = failure, rows.isEmpty {
+        StateView(state: state, onRetry: { Task { await load() } })
+      } else {
+        PageSection(
+          title: String(localized: "developers.endpoints"),
+          description: String(localized: "developers.endpointsIntro"),
+          content: VStack(alignment: .leading, spacing: .md) {
+            if let secret = revealed { RevealedSecret(endpoint: secret, onDismiss: { revealed = none }) }
+            if permissions.can(.webhooks) {
+              AddEndpoint(scope: scope, onCreated: { endpoint in
+                revealed = endpoint
+                onChanged()
+              })
+            } else {
+              PermissionNotice(action: .webhooks)
+            }
+            VStack(alignment: .leading, spacing: .none) {
+              if rows.isEmpty {
+                EmptyState(String(localized: "developers.endpoints.empty.title")).style(.compact).description(String(localized: "developers.endpoints.empty.body"))
+              } else {
+                for endpoint in rows {
+                  EndpointRow(scope: scope, endpoint: endpoint, onSecret: { secret in revealed = secret }, onChanged: onChanged).id(endpoint.id)
+                }
+              }
+            }
+            ListFooter(count: rows.count, hasMore: hasMore, loading: loadingMore, onMore: { Task { await more() } })
+          },
+        )
+      }
+    }
+    .frame(width: .full)
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(generation)") { await load() }
+  }
+}
+
+/// One event (`EventRow`): its type, linked to its page, when, its id and the request that caused it.
+struct EventRow: View {
+  let event: WebhookEvent
+  @Environment(\.locale) private var locale
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: "2xs") {
+      HStack(alignment: .center, spacing: .xs) {
+        Button(event.type).style(.plain).size(.sm).link(eventPath(event.id)).label("\(String(localized: "developers.event")) \(event.id)").onPress { push(href: eventPath(event.id)) }
+        Text(formatInstant(event.created, locale: locale.identifier)).font("caption-1").foreground(.muted)
+      }
+      .wrap()
+      HStack(alignment: .center, spacing: .lg) {
+        Text(event.id).font("caption-1").font("mono").foreground(.muted).selectable()
+        if let requestId = event.request?.id {
+          Button(String(localized: "developers.event.request", args: ["id": requestId]))
+            .style(.plain)
+            .size(.sm)
+            .link(requestLogPath(requestId))
+            .onPress { push(href: requestLogPath(requestId)) }
+        }
+      }
+      .wrap()
+    }
+    .padding(.vertical, .md)
+    .border(.border, .hairline, .bottom)
+    .frame(width: .full)
+  }
+}
+
+/// Every event of the last 30 days, filtered by type (`Events`).
+struct Events: View {
+  let scope: DashboardScope
+  @State private var typeText = ""
+  @State private var type: String? = none
+  @State private var invalid = false
+  @State private var rows: [WebhookEvent] = []
+  @State private var hasMore = false
+  @State private var loading = true
+  @State private var loadingMore = false
+  @State private var failure: ErrorState? = none
+
+  func apply() {
+    switch parseEventTypeFilter(typeText) {
+    case let .valid(chosen):
+      invalid = false
+      type = chosen
+    case .invalid:
+      invalid = true
+    }
+  }
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      let page = try await OrbitSession.shared.dashboard().events(scope, limit: PAGE_SIZE, type: type)
+      rows = page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func more() async {
+    guard let last = rows.last else { return }
+    loadingMore = true
+    do {
+      let page = try await OrbitSession.shared.dashboard().events(scope, limit: PAGE_SIZE, type: type, startingAfter: last.id)
+      rows = rows + page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loadingMore = false
+  }
+
+  func listBody() -> View {
+    if loading {
+      PageSkeleton(kind: .table, rows: 3, label: String(localized: "developers.events"))
+    } else if let state = failure, rows.isEmpty {
+      StateView(state: state, onRetry: { Task { await load() } })
+    } else {
+      VStack(alignment: .leading, spacing: .md) {
+        VStack(alignment: .leading, spacing: .none) {
+          if rows.isEmpty {
+            EmptyState(String(localized: "developers.events.empty.title")).style(.compact).description(String(localized: "developers.events.empty.body"))
+          } else {
+            for event in rows { EventRow(event: event).id(event.id) }
+          }
+        }
+        ListFooter(count: rows.count, hasMore: hasMore, loading: loadingMore, onMore: { Task { await more() } })
+      }
+    }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .none) {
+      if noMerchant(failure) {
+        SetupPayments(environment: scope.environment)
+      } else {
+        PageSection(
+          title: String(localized: "developers.events"),
+          description: String(localized: "developers.eventsIntro"),
+          content: VStack(alignment: .leading, spacing: .md) {
+            HStack(alignment: .bottom, spacing: .md) {
+              VStack(alignment: .leading, spacing: .none) {
+                FormField(
+                  label: String(localized: "developers.events.type"),
+                  value: $typeText,
+                  hint: invalid ? String(localized: "developers.events.typeInvalid") : String(localized: "developers.events.typeHelp"),
+                  placeholder: "payment_intent.*",
+                  invalid: invalid,
+                )
+              }
+              .grow()
+              .frame(minWidth: "256")
+              Button(String(localized: "developers.filter")).style(.outline).size(.sm).onPress { apply() }
+            }
+            .wrap()
+            listBody()
+          },
+        )
+      }
+    }
+    .frame(width: .full)
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(type ?? "*")") { await load() }
+  }
+}
+
+/// "All", a filter's first choice.
+let ALL = "all"
+
+/// One API request (`RequestLogRow`).
+struct RequestLogRow: View {
+  let log: RequestLog
+  @Environment(\.locale) private var locale
+
+  var body: some View {
+    HStack(alignment: .center, spacing: .md) {
+      ToneBadge(tone: requestStatusTone(log.status), label: "\(log.status)")
+      Text(log.method).font("body-2").weight(.semibold).font("mono")
+      Text(log.path).font("body-2").font("mono").selectable().grow().frame(minWidth: "192")
+      Text(formatDuration(log.durationMs)).font("caption-1").foreground(.muted)
+      Text(formatInstant(log.created, locale: locale.identifier)).font("caption-1").foreground(.muted)
+      Button(log.id).style(.plain).size(.sm).link(requestLogPath(log.id)).label("\(String(localized: "developers.logs.request")) \(log.id)").onPress { push(href: requestLogPath(log.id)) }
+    }
+    .wrap()
+    .padding(.vertical, .md)
+    .border(.border, .hairline, .bottom)
+    .frame(width: .full)
+  }
+}
+
+/// The merchant's own API requests (`RequestLogs`), filtered by status class and method.
+struct RequestLogs: View {
+  let scope: DashboardScope
+  @State private var status = ALL
+  @State private var method = ALL
+  @State private var rows: [RequestLog] = []
+  @State private var hasMore = false
+  @State private var loading = true
+  @State private var loadingMore = false
+  @State private var failure: ErrorState? = none
+
+  func statusFilter() -> String? { status == ALL ? none : status }
+  func methodFilter() -> String? { method == ALL ? none : method }
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      let page = try await OrbitSession.shared.dashboard().requestLogs(scope, limit: PAGE_SIZE, status: statusFilter(), method: methodFilter())
+      rows = page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func more() async {
+    guard let last = rows.last else { return }
+    loadingMore = true
+    do {
+      let page = try await OrbitSession.shared.dashboard().requestLogs(scope, limit: PAGE_SIZE, status: statusFilter(), method: methodFilter(), startingAfter: last.id)
+      rows = rows + page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loadingMore = false
+  }
+
+  func listBody() -> View {
+    if loading {
+      PageSkeleton(kind: .table, rows: 3, label: String(localized: "developers.logs"))
+    } else if let state = failure, rows.isEmpty {
+      StateView(state: state, onRetry: { Task { await load() } })
+    } else {
+      VStack(alignment: .leading, spacing: .md) {
+        VStack(alignment: .leading, spacing: .none) {
+          if rows.isEmpty {
+            EmptyState(String(localized: "developers.logs.empty.title")).style(.compact).description(String(localized: "developers.logs.empty.body"))
+          } else {
+            for log in rows { RequestLogRow(log: log).id(log.id) }
+          }
+        }
+        ListFooter(count: rows.count, hasMore: hasMore, loading: loadingMore, onMore: { Task { await more() } })
+      }
+    }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .none) {
+      if noMerchant(failure) {
+        SetupPayments(environment: scope.environment)
+      } else {
+        PageSection(
+          title: String(localized: "developers.logs"),
+          description: String(localized: "developers.logsIntro"),
+          content: VStack(alignment: .leading, spacing: .md) {
+            HStack(alignment: .top, spacing: .lg) {
+              VStack(alignment: .leading, spacing: .none) {
+                Choice(
+                  label: String(localized: "developers.logs.status"),
+                  value: status,
+                  options: [ChoiceOption(value: ALL, label: String(localized: "developers.logs.allStatuses"))] + ORBIT_STATUS_CLASSES.map { ChoiceOption(value: $0, label: $0) },
+                  onChange: { next in status = next },
+                  small: true,
+                )
+              }
+              .frame(width: "192")
+              VStack(alignment: .leading, spacing: .none) {
+                Choice(
+                  label: String(localized: "developers.logs.method"),
+                  value: method,
+                  options: [ChoiceOption(value: ALL, label: String(localized: "developers.logs.allMethods"))] + ORBIT_REQUEST_LOG_METHODS.map { ChoiceOption(value: $0, label: $0) },
+                  onChange: { next in method = next },
+                  small: true,
+                )
+              }
+              .frame(width: "192")
+            }
+            .wrap()
+            listBody()
+          },
+        )
+      }
+    }
+    .frame(width: .full)
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(status)|\(method)") { await load() }
+  }
+}
+
+/// One delivery (`DeliveryRow`): its status, the event, when, the attempts and the next one, the endpoint, the last error, redelivery.
+struct DeliveryRow: View {
+  let delivery: WebhookDelivery
+  let redelivering: Bool
+  /// Redelivery needs `webhooks`; the Endpoints section's notice says why.
+  let locked: Bool
+  let onRedeliver: () -> Void
+  @Environment(\.locale) private var locale
+
+  var body: some View {
+    let now = nowSeconds()
+    VStack(alignment: .leading, spacing: .xs) {
+      HStack(alignment: .center, spacing: .xs) {
+        HStack(alignment: .center, spacing: .xs) {
+          DeliveryStatusBadge(status: delivery.lastStatus)
+          Text(delivery.eventType).font("body-2").weight(.semibold).font("mono").selectable()
+          Text(formatInstant(delivery.created, locale: locale.identifier)).font("caption-1").foreground(.muted)
+        }
+        .wrap()
+        .grow()
+        .frame(minWidth: "256")
+        Button(String(localized: "developers.redeliver"))
+          .style(.outline)
+          .size(.sm)
+          .disabled(locked || redelivering)
+          .label("\(String(localized: "developers.redeliver")) \(delivery.id)")
+          .onPress { onRedeliver() }
+      }
+      .wrap()
+      .justify(.between)
+      HStack(alignment: .center, spacing: .lg) {
+        Text(String(localized: "developers.attempts", args: ["count": "\(delivery.attempts)"])).font("caption-1").foreground(.muted)
+        if let next = delivery.nextAttemptAt {
+          Text(String(localized: "developers.nextAttempt", args: ["at": "\(formatInstant(next, locale: locale.identifier)) (\(formatRelative(next, now: now)))"]))
+            .font("caption-1")
+            .foreground(.muted)
+        }
+        Text("\(String(localized: "developers.event")): \(delivery.eventId)").font("caption-1").font("mono").foreground(.muted).selectable()
+      }
+      .wrap()
+      Text("\(String(localized: "developers.endpoint")): \(delivery.url) (\(delivery.webhookEndpointId))").font("caption-1").foreground(.muted).selectable()
+      if let error = delivery.lastError, !error.isEmpty {
+        Text(String(localized: "developers.lastError", args: ["error": error])).font("caption-1").foreground(.errorText).selectable()
+      }
+    }
+    .padding(.vertical, .lg)
+    .border(.border, .hairline, .bottom)
+    .frame(width: .full)
+  }
+}
+
+/// Every delivery, newest first, with its redelivery (`Deliveries`).
+struct Deliveries: View {
+  let scope: DashboardScope
+  let generation: Int
+  @State private var rows: [WebhookDelivery] = []
+  @State private var hasMore = false
+  @State private var loading = true
+  @State private var loadingMore = false
+  @State private var failure: ErrorState? = none
+  @State private var redelivering: String? = none
+  @State private var refreshed = 0
+  private let permissions = DashboardPermissions.shared
+
+  func load() async {
+    if rows.isEmpty { loading = true }
+    failure = none
+    do {
+      let page = try await OrbitSession.shared.dashboard().webhookDeliveries(scope, limit: PAGE_SIZE)
+      rows = page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func more() async {
+    guard let last = rows.last else { return }
+    loadingMore = true
+    do {
+      let page = try await OrbitSession.shared.dashboard().webhookDeliveries(scope, limit: PAGE_SIZE, startingAfter: last.id)
+      rows = rows + page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loadingMore = false
+  }
+
+  func redeliver(_ id: String) {
+    if redelivering != none { return }
+    redelivering = id
+    Task {
+      do {
+        _ = try await OrbitSession.shared.dashboard().redeliver(scope, id)
+        toast.success(String(localized: "developers.redelivered"))
+        refreshed += 1
+      } catch {
+        failToast(error)
+      }
+      redelivering = none
+    }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .none) {
+      if loading {
+        PageSkeleton(kind: .table, label: String(localized: "developers.webhooks"))
+      } else if let state = failure, rows.isEmpty {
+        // No merchant: the Endpoints section already says "Set up payments".
+        if noMerchant(state) {
+          EmptyView()
+        } else {
+          StateView(state: state, onRetry: { Task { await load() } })
+        }
+      } else {
+        PageSection(
+          title: String(localized: "developers.webhooks"),
+          description: String(localized: "developers.webhooksIntro"),
+          content: VStack(alignment: .leading, spacing: .md) {
+            VStack(alignment: .leading, spacing: .none) {
+              if rows.isEmpty {
+                EmptyState(String(localized: "developers.empty.title")).style(.compact).description(String(localized: "developers.empty.body"))
+              } else {
+                for delivery in rows {
+                  DeliveryRow(
+                    delivery: delivery,
+                    redelivering: redelivering == delivery.id,
+                    locked: !permissions.can(.webhooks),
+                    onRedeliver: { redeliver(delivery.id) },
+                  )
+                  .id(delivery.id)
+                }
+              }
+            }
+            ListFooter(count: rows.count, hasMore: hasMore, loading: loadingMore, onMore: { Task { await more() } })
+          },
+        )
+      }
+    }
+    .frame(width: .full)
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(generation)|\(refreshed)") { await load() }
+  }
+}
+
+/// The Developers page: the view switch, then the chosen view.
+public struct DevelopersPage: View {
+  public let scope: DashboardScope
+  @State private var shown = "webhooks"
+  /// Bumped by every change on the Webhooks view, so its two lists read again.
+  @State private var generation = 0
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      Segmented(
+        $shown,
+        Option("webhooks", String(localized: "developers.view.webhooks")),
+        Option("events", String(localized: "developers.view.events")),
+        Option("logs", String(localized: "developers.view.logs")),
+      )
+      .size(.sm)
+      .label(String(localized: "developers.title"))
+      if shown == "webhooks" {
+        Endpoints(scope: scope, generation: generation, onChanged: { generation += 1 })
+        Deliveries(scope: scope, generation: generation)
+      } else if shown == "events" {
+        Events(scope: scope)
+      } else {
+        RequestLogs(scope: scope)
+      }
+    }
+    .frame(width: .full)
+    .task(id: ScopeStore.shared.organizationId ?? "") { await DashboardPermissions.shared.load() }
+  }
+}

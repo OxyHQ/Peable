@@ -1,0 +1,25 @@
+// The skeleton a form loads under (`PageSkeleton variant="form"`, its `FormBones`): up to five labels over their fields, in a card. Kept
+// beside `PageSkeleton` until that one takes a `.form` kind.
+
+public struct FormSkeleton: View {
+  public var rows: Int = 6
+  public var label: String? = none
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: .xl) {
+      for row in Array(0..<max(1, min(rows, 5))) {
+        VStack(alignment: .leading, spacing: .sm) {
+          Skeleton("rect").frame(width: "140", height: "10")
+          Skeleton("rect").frame(width: .full, height: "36")
+        }
+        .id("field-\(row)")
+      }
+    }
+    .padding(.lg)
+    .when(.md) { v in v.padding("2xl") }
+    .border(.border, .hairline)
+    .corner(.xl)
+    .frame(width: .full)
+    .label(label ?? String(localized: "state.loading"))
+  }
+}

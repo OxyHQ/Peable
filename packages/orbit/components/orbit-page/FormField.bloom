@@ -1,0 +1,55 @@
+// The one labelled text input every Orbit form uses (`src/ui/FormField.tsx`): Bloom's text field under its label, with an optional hint
+// that turns into the field's error while it is invalid.
+
+/// What a field asks the keyboard for (the original's `keyboardType`).
+public enum FormKeyboard: Equatable {
+  case text
+  case url
+  case email
+  case number
+  case decimal
+}
+
+public struct FormField: View {
+  public let label: String
+  @Binding public var value: String
+  public var hint: String? = none
+  public var placeholder: String? = none
+  public var disabled: Bool = false
+  public var invalid: Bool = false
+  public var multiline: Bool = false
+  public var keyboard: FormKeyboard = .text
+  /// `none`, `sentences`, `words` or `characters` (the original's `autoCapitalize`, `none` by default).
+  public var capitalize: String = "none"
+
+  // The label is drawn once, above: an empty field shows the placeholder, never the label again inside it.
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "6") {
+      Label(label).size(.sm)
+      switch keyboard {
+      case .url:
+        TextField($value, label).placeholder(placeholder ?? " ").invalid(invalid).disabled(disabled).multiline(multiline).autocorrect(false).keyboard(.url).autocapitalize(.none).frame(width: .full)
+      case .email:
+        TextField($value, label).placeholder(placeholder ?? " ").invalid(invalid).disabled(disabled).multiline(multiline).autocorrect(false).keyboard(.emailAddress).autocapitalize(.none).frame(width: .full)
+      case .number:
+        TextField($value, label).placeholder(placeholder ?? " ").invalid(invalid).disabled(disabled).multiline(multiline).autocorrect(false).keyboard(.numberPad).frame(width: .full)
+      case .decimal:
+        TextField($value, label).placeholder(placeholder ?? " ").invalid(invalid).disabled(disabled).multiline(multiline).autocorrect(false).keyboard(.decimalPad).frame(width: .full)
+      case .text:
+        if capitalize == "sentences" {
+          TextField($value, label).placeholder(placeholder ?? " ").invalid(invalid).disabled(disabled).multiline(multiline).autocorrect(false).autocapitalize(.sentences).frame(width: .full)
+        } else if capitalize == "words" {
+          TextField($value, label).placeholder(placeholder ?? " ").invalid(invalid).disabled(disabled).multiline(multiline).autocorrect(false).autocapitalize(.words).frame(width: .full)
+        } else if capitalize == "characters" {
+          TextField($value, label).placeholder(placeholder ?? " ").invalid(invalid).disabled(disabled).multiline(multiline).autocorrect(false).autocapitalize(.characters).frame(width: .full)
+        } else {
+          TextField($value, label).placeholder(placeholder ?? " ").invalid(invalid).disabled(disabled).multiline(multiline).autocorrect(false).autocapitalize(.none).frame(width: .full)
+        }
+      }
+      if let hint = hint {
+        Text(hint).font("caption-1").foreground(invalid ? .errorText : .muted).role(invalid ? .alert : .none)
+      }
+    }
+    .frame(width: .full)
+  }
+}

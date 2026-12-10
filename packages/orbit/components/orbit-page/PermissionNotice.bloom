@@ -1,0 +1,21 @@
+// A write the person may not make (`PermissionNotice` of `src/ui/states.tsx`): said once per section, before anything is asked. It
+// draws nothing when they hold the permission, and "view, not change" for a write on a page they can read.
+
+import OrbitApi
+import ScopeKit
+
+public struct PermissionNotice: View {
+  public let action: DashboardAction
+  private let permissions = DashboardPermissions.shared
+
+  public var body: some View {
+    if !permissions.can(action) {
+      // A write the person can see but not change is "view, not change"; a read they lack is "you need permission".
+      let readOnly = action != .read && action != .taxRead
+      EmptyState(readOnly ? String(localized: "state.permission.readOnlyTitle") : String(localized: "state.permission.title"))
+        .style(.compact)
+        .description(String(localized: "state.permission.body", args: ["permission": dashboardPermission(action)]))
+        .action(Button(String(localized: "state.permission.action")).onPress { openExternal(OXY_CONSOLE_URL) })
+    }
+  }
+}

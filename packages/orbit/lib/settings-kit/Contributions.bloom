@@ -113,3 +113,29 @@ public func isValidPending(_ pending: PendingContribution) -> Bool {
   let amountOk = body.amount.map { amount in ((try? Regex("^[1-9][0-9]{0,15}$"))?.isMatch(amount) ?? false) && withinMaximum(amount) } ?? true
   return uuid && !purpose.isEmpty && purpose.count <= 500 && modeOk && amountOk && body.currency == "FAIR"
 }
+
+/// How far an instant is from now, in its largest whole unit (`formatRelative`'s parts).
+public struct RelativeTime: Equatable {
+  public let value: Int
+  /// `s`, `min`, `h` or `d`.
+  public let unit: String
+  public let future: Bool
+}
+
+func roundedDivision(_ value: Int, _ by: Int) -> Int { (value * 2 + by) / (by * 2) }
+
+public func relativeTime(_ seconds: Int, now: Int) -> RelativeTime {
+  let delta = seconds - now
+  let magnitude = delta < 0 ? -delta : delta
+  if magnitude < 60 { return RelativeTime(value: magnitude, unit: "s", future: delta >= 0) }
+  if magnitude < 3600 { return RelativeTime(value: roundedDivision(magnitude, 60), unit: "min", future: delta >= 0) }
+  if magnitude < 86400 { return RelativeTime(value: roundedDivision(magnitude, 3600), unit: "h", future: delta >= 0) }
+  return RelativeTime(value: roundedDivision(magnitude, 86400), unit: "d", future: delta >= 0)
+}
+
+/// `in 5 min`, `2 h ago`, `now` (`formatRelative` of `src/format/time.ts`).
+public func formatRelative(_ seconds: Int, now: Int) -> String {
+  let parts = relativeTime(seconds, now: now)
+  if parts.value == 0 { return String(localized: "time.now") }
+  return String(localized: parts.future ? "time.future" : "time.past", args: ["value": "\(parts.value)", "unit": parts.unit])
+}

@@ -130,19 +130,26 @@ public func endpointStatusLabel(_ status: String, _ disabledReason: String?) -> 
   }
 }
 
-/// A delivery's status tone (`DELIVERY_TONES`).
-public func deliveryStatusTone(_ status: String) -> Tone {
-  switch status {
-  case "pending": return .info
-  case "delivered": return .success
-  case "failed", "dead": return .danger
-  default: return .neutral
-  }
-}
-
 /// A delivery's status in words: the catalog's, else the identifier itself.
 public func deliveryStatusLabel(_ status: String) -> String {
   let key = "deliveryStatus.\(status)"
   let label = String(localized: key)
   return label == key ? status : label
+}
+
+/// A JSON value as an indented block (`JSON.stringify(value, null, 2)`), for reading, never for editing: an event's object.
+public func prettyJSON(_ value: JSONValue, _ indent: String = "") -> String {
+  let inner = "\(indent)  "
+  if let object = value.object {
+    let keys = jsonKeysOf(value)
+    if keys.isEmpty { return "{}" }
+    let lines = keys.map { key in "\(inner)\(JSON.encode(JSONValue.self, String.encode(key))): \(prettyJSON(object[key] ?? JSONValue.null, inner))" }
+    return "{\n\(lines.joined(separator: ",\n"))\n\(indent)}"
+  }
+  if let items = value.array {
+    if items.isEmpty { return "[]" }
+    let lines = items.map { item in "\(inner)\(prettyJSON(item, inner))" }
+    return "[\n\(lines.joined(separator: ",\n"))\n\(indent)]"
+  }
+  return JSON.encode(JSONValue.self, value)
 }

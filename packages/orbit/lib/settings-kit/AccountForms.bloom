@@ -1,6 +1,6 @@
-// The Account page's pure parts (`src/money/requirements.ts`, the account half of `src/money/forms.ts`, `capabilityLabel` of
-// `src/money/vocabulary.ts`): requirement identifiers in a person's words (presentation only, it decides nothing), what the onboarding
-// button says, the first `POST …/account` and the onboarding link's body.
+// The Account page's pure parts (`src/money/requirements.ts` and the account half of `src/money/forms.ts`): requirement identifiers in
+// a person's words (presentation only, it decides nothing), what the onboarding button says, the first `POST …/account` and the
+// onboarding link's body.
 
 import OrbitApi
 
@@ -88,23 +88,6 @@ public func onboardingAction(chargesEnabled: Bool, payoutsEnabled: Bool, require
     return requirements.pendingVerification.isEmpty ? "start" : "resume"
   }
   return "resume"
-}
-
-/// A capability's status in words (`capabilityLabel`); `none` was never requested, a different fact from a decline.
-public func capabilityLabel(_ status: String?) -> String {
-  guard let status = status else { return String(localized: "capability.none") }
-  let key = "capability.\(status)"
-  let label = String(localized: key)
-  return label == key ? status : label
-}
-
-public func capabilityTone(_ status: String?) -> Tone {
-  switch status ?? "" {
-  case "active": return .success
-  case "pending": return .warning
-  case "inactive": return .danger
-  default: return .neutral
-  }
 }
 
 // MARK: - Opening the account
