@@ -1,0 +1,44 @@
+// A labelled select over plain value-and-label options (`src/ui/Choice.tsx`), for the platforms whose backend does not draw Bloom's
+// `Picker` yet (Android's Compose): Bloom's menu with a selection, its trigger the choice in view. `Choice.web.bloom` is the web's `Picker`.
+//
+// TODO(bloom: Compose draws `Picker`): then this file goes and `Choice.web.bloom` becomes `Choice.bloom`.
+
+/// One option of a `Choice`.
+public struct ChoiceOption: Equatable {
+  public let value: String
+  public let label: String
+}
+
+public struct Choice: View {
+  public let label: String
+  @Binding public var value: String
+  public let options: [ChoiceOption]
+  public var disabled: Bool = false
+  public var small: Bool = false
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "6") {
+      Text(label).font("caption-1").weight(.medium).foreground(.muted)
+      Menu(
+        Button {
+          Text(options.first(where: { $0.value == value })?.label ?? label).lines(1)
+          Spacer()
+          Icon(.arrowDownS).size(.sm)
+        }
+        .style(.outline)
+        .size(small ? .sm : .md)
+        .disabled(disabled)
+        .frame(width: .full)
+        .label(label),
+      ) {
+        Section {
+          for option in options {
+            Item(option.label).tag(option.value).id(option.value)
+          }
+        }
+        .selection($value)
+      }
+    }
+    .frame(width: .full)
+  }
+}

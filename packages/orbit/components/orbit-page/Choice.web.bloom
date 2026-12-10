@@ -1,0 +1,32 @@
+// A labelled select over plain value-and-label options (`src/ui/Choice.tsx`): on the web, Bloom's `Picker` under its caption
+// (`Choice.bloom` is the platforms whose backend does not draw `Picker` yet).
+
+/// One option of a `Choice`.
+public struct ChoiceOption: Equatable {
+  public let value: String
+  public let label: String
+}
+
+public struct Choice: View {
+  public let label: String
+  @Binding public var value: String
+  public let options: [ChoiceOption]
+  public var disabled: Bool = false
+  public var small: Bool = false
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "6") {
+      Text(label).font("caption-1").weight(.medium).foreground(.muted)
+      Picker($value) {
+        for option in options {
+          Option(option.value, option.label)
+        }
+      }
+      .placeholder(label)
+      .size(small ? .sm : .md)
+      .disabled(disabled)
+      .label(label)
+    }
+    .frame(width: .full)
+  }
+}

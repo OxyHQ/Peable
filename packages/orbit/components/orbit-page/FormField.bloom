@@ -1,0 +1,29 @@
+// The one text input every Orbit form uses (`src/ui/FormField.tsx`): its label above, Bloom's text field, and a hint under it that turns
+// to the error's colour when the field is refused.
+
+public struct FormField: View {
+  public let label: String
+  @Binding public var value: String
+  public var hint: String? = none
+  public var placeholder: String? = none
+  public var invalid: Bool = false
+  public var disabled: Bool = false
+  public var keyboard: Keyboard = .default
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "6") {
+      Text(label).font("caption-1").weight(.medium)
+      TextField($value, label)
+        .placeholder(placeholder ?? "")
+        .invalid(invalid)
+        .keyboard(keyboard)
+        .autocapitalize(.none)
+        .autocorrect(false)
+        .disabled(disabled)
+      if let hint = hint {
+        Text(hint).font("caption-1").foreground(invalid ? .destructive : .muted)
+      }
+    }
+    .frame(width: .full)
+  }
+}
