@@ -1,0 +1,189 @@
+import OrbitApi
+import TerminalKit
+
+func repeated(_ unit: String, _ count: Int) -> String {
+  var out = ""
+  for _ in 0..<count { out += unit }
+  return out
+}
+
+func s(_ value: String) -> JSONValue { String.encode(value) }
+
+let SHOP = TerminalLocation(
+  id: "tml_1",
+  displayName: "Shop",
+  address: TerminalAddress(line1: "1 Main St", line2: none, city: "Springfield", state: "IL", postalCode: "62701", country: "US"),
+)
+
+func action(status: String = "in_progress", code: String? = none, message: String? = none) -> TerminalReaderAction {
+  TerminalReaderAction(
+    type: "process_payment_intent",
+    status: status,
+    failureCode: code,
+    failureMessage: message,
+    processPaymentIntent: ReaderProcessPaymentIntent(paymentIntent: "pi_1"),
+  )
+}
+
+func reader(_ act: TerminalReaderAction?, location: JSONValue? = none) -> TerminalReader {
+  TerminalReader(id: "tmr_1", label: "Till", deviceType: "simulated_wisepos_e", serialNumber: "s", status: "online", lastSeenAt: none, location: location, action: act)
+}
+
+test("the restated value sets") {
+  #expect(ORBIT_READER_STATUSES == ["online", "offline"])
+  #expect(ORBIT_READER_ACTION_STATUSES == ["in_progress", "succeeded", "failed"])
+  for code in ORBIT_SIMULATED_CODES { #expect(code.hasPrefix(ORBIT_SIMULATED_PREFIX) == true) }
+  #expect(READER_CURRENCIES.contains("FAIR") == false)
+  #expect(READER_CURRENCIES.count == 12)
+}
+
+test("buildLocationBody sends the trimmed name and only the address lines filled in, the country upper-cased") {
+  let form = LocationForm(displayName: " Front shop ", line1: " 1 Main St ", city: "Springfield", postalCode: " 62701 ", country: "us")
+  #expect(buildLocationBody(form) == LocationBody.ok(jsonObject([
+      "display_name": s("Front shop"),
+      "address": jsonObject(["country": s("US"), "line1": s("1 Main St"), "city": s("Springfield"), "postal_code": s("62701")]),
+    ])))
+}
+
+test("buildLocationBody refuses what the gateway would refuse") {
+  let named = LocationForm(displayName: "Shop", country: "ES")
+  var blank = named
+  blank.displayName = "  "
+  #expect(buildLocationBody(blank) == LocationBody.invalid(.displayName))
+  var long = named
+  long.displayName = repeated("x", 101)
+  #expect(buildLocationBody(long) == LocationBody.invalid(.displayName))
+  var three = named
+  three.country = "ESP"
+  #expect(buildLocationBody(three) == LocationBody.invalid(.country))
+  var empty = named
+  empty.country = ""
+  #expect(buildLocationBody(empty) == LocationBody.invalid(.country))
+  var line = named
+  line.line1 = repeated("x", 501)
+  #expect(buildLocationBody(line) == LocationBody.invalid(.line))
+  var postal = named
+  postal.postalCode = repeated("1", 41)
+  #expect(buildLocationBody(postal) == LocationBody.invalid(.postalCode))
+}
+
+test("an edit starts from the location, and its address reads on one line") {
+  #expect(locationFormOf(SHOP) == LocationForm(displayName: "Shop", line1: "1 Main St", line2: "", city: "Springfield", state: "IL", postalCode: "62701", country: "US"))
+  #expect(buildLocationBody(locationFormOf(SHOP)) == LocationBody.ok(jsonObject([
+      "display_name": s("Shop"),
+      "address": jsonObject(["country": s("US"), "line1": s("1 Main St"), "city": s("Springfield"), "state": s("IL"), "postal_code": s("62701")]),
+    ])))
+  #expect(addressLine(SHOP.address) == "1 Main St, 62701 Springfield, IL, US")
+}
+
+test("buildReaderBody registers with the code, the location and an optional label") {
+  let form = ReaderForm(registrationCode: " simulated-wpe ", location: "tml_1")
+  #expect(buildReaderBody(form, .development) == ReaderBody.ok(jsonObject(["registration_code": s("simulated-wpe"), "location": s("tml_1")])))
+  let live = ReaderForm(registrationCode: "apple-banana-kiwi", location: "tml_1", label: " Till 1 ")
+  #expect(buildReaderBody(live, .production) == ReaderBody.ok(jsonObject(["registration_code": s("apple-banana-kiwi"), "location": s("tml_1"), "label": s("Till 1")])))
+}
+
+test("buildReaderBody refuses a simulated code in live mode, a missing code or location, a long label") {
+  let form = ReaderForm(registrationCode: " simulated-wpe ", location: "tml_1")
+  #expect(buildReaderBody(form, .production) == ReaderBody.invalid(.simulatedInLive))
+  var blank = form
+  blank.registrationCode = " "
+  #expect(buildReaderBody(blank, .development) == ReaderBody.invalid(.registrationCode))
+  var nowhere = form
+  nowhere.location = ""
+  #expect(buildReaderBody(nowhere, .development) == ReaderBody.invalid(.location))
+  var long = form
+  long.label = repeated("x", 101)
+  #expect(buildReaderBody(long, .development) == ReaderBody.invalid(.label))
+}
+
+test("gives a reader status its tone") {
+  #expect(readerStatusTone("online") == StatusTone.success)
+  #expect(readerStatusTone("offline") == StatusTone.neutral)
+  #expect(readerStatusTone(none) == StatusTone.neutral)
+}
+
+test("parses a new label, and tells test mode from live") {
+  #expect(parseLabel(" Till 2 ") == "Till 2")
+  #expect(parseLabel("  ") == none)
+  #expect(parseLabel(repeated("x", 101)) == none)
+  #expect(isTestMode(.development) == true)
+  #expect(isTestMode(.production) == false)
+}
+
+test("buildCollectBody converts the amount to base units exactly, by the currency") {
+  #expect(buildCollectBody(CollectForm(amount: "12.50", currency: "usd")) == CollectBody.ok(jsonObject(["amount": s("1250"), "currency": s("USD")])))
+  #expect(buildCollectBody(CollectForm(amount: "1500", currency: "JPY")) == CollectBody.ok(jsonObject(["amount": s("1500"), "currency": s("JPY")])))
+  #expect(buildCollectBody(CollectForm(amount: "0.05", currency: "usd", description: " Coffee ", manualCapture: true)) == CollectBody.ok(jsonObject(["amount": s("5"), "currency": s("USD"), "description": s("Coffee"), "capture_method": s("manual")])))
+  #expect(buildCollectBody(CollectForm(amount: "1,000.5", currency: "EUR")) == CollectBody.ok(jsonObject(["amount": s("100050"), "currency": s("EUR")])))
+}
+
+test("buildCollectBody refuses FairCoin, a zero or over-precise amount, a long description") {
+  #expect(buildCollectBody(CollectForm(amount: "12.50", currency: "FAIR")) == CollectBody.invalid(.currency))
+  #expect(buildCollectBody(CollectForm(amount: "0", currency: "USD")) == CollectBody.invalid(.amount))
+  #expect(buildCollectBody(CollectForm(amount: "1.005", currency: "USD")) == CollectBody.invalid(.amount))
+  #expect(buildCollectBody(CollectForm(amount: "12.5", currency: "JPY")) == CollectBody.invalid(.amount))
+  #expect(buildCollectBody(CollectForm(amount: "-3", currency: "USD")) == CollectBody.invalid(.amount))
+  #expect(buildCollectBody(CollectForm(amount: "12.50", currency: "USD", description: repeated("x", 501))) == CollectBody.invalid(.description))
+}
+
+test("suggests the location country's currency") {
+  #expect(defaultCurrencyFor("US") == "USD")
+  #expect(defaultCurrencyFor("gb") == "GBP")
+  #expect(defaultCurrencyFor("ES") == "EUR")
+  #expect(defaultCurrencyFor(none) == "EUR")
+}
+
+test("follows the reader while it collects") {
+  #expect(collectionOutcome(none, status: none, paymentError: none) == CollectionOutcome.idle)
+  #expect(collectionOutcome(action(), status: none, paymentError: none) == CollectionOutcome.collecting)
+  #expect(isCollecting(reader(action())) == true)
+  #expect(isCollecting(reader(none)) == false)
+  #expect(actionPaymentIntent(reader(action())) == "pi_1")
+  #expect(actionPaymentIntent(reader(none)) == none)
+}
+
+test("reads the payment once the reader is done") {
+  let done = action(status: "succeeded")
+  #expect(collectionOutcome(done, status: none, paymentError: none) == CollectionOutcome.settling)
+  #expect(collectionOutcome(done, status: "processing", paymentError: none) == CollectionOutcome.settling)
+  #expect(collectionOutcome(done, status: "succeeded", paymentError: none) == CollectionOutcome.succeeded)
+  #expect(collectionOutcome(done, status: "requires_capture", paymentError: none) == CollectionOutcome.authorized)
+  #expect(collectionOutcome(done, status: "canceled", paymentError: none) == CollectionOutcome.canceled)
+  #expect(collectionOutcome(done, status: "requires_payment_method", paymentError: "The card was declined.") == CollectionOutcome.declined(message: "The card was declined."))
+}
+
+test("says why a failed collection collected nothing") {
+  #expect(collectionOutcome(action(status: "failed", code: "card_declined", message: "The card was declined."), status: "requires_payment_method", paymentError: none) == CollectionOutcome.declined(message: "The card was declined."))
+  #expect(collectionOutcome(action(status: "failed"), status: "requires_payment_method", paymentError: "The card was declined.") == CollectionOutcome.declined(message: "The card was declined."))
+  #expect(collectionOutcome(action(status: "failed", code: "customer_canceled"), status: none, paymentError: none) == CollectionOutcome.stopped)
+  #expect(collectionOutcome(action(status: "failed", code: "reader_timeout", message: "The reader did not answer in time."), status: none, paymentError: none) == CollectionOutcome.failed(message: "The reader did not answer in time."))
+}
+
+test("gives each outcome a tone") {
+  #expect(outcomeTone(.succeeded) == StatusTone.success)
+  #expect(outcomeTone(.collecting) == StatusTone.info)
+  #expect(outcomeTone(.declined(message: none)) == StatusTone.danger)
+  #expect(outcomeTone(.stopped) == StatusTone.warning)
+}
+
+test("reads a reader's location id, expanded or not") {
+  #expect(readerLocationId(reader(none, location: s("tml_1"))) == "tml_1")
+  #expect(readerLocationId(reader(none, location: jsonObject(["id": s("tml_2")]))) == "tml_2")
+  #expect(readerLocationId(reader(none)) == none)
+}
+
+test("names each Terminal refusal and nothing else") {
+  func refusal(_ status: Int, _ code: String? = none, _ param: String? = none) -> OrbitApiError {
+    OrbitApiError(status: status, type: "invalid_request_error", message: "m", code: code, param: param)
+  }
+  #expect(terminalRefusalOf(refusal(503, "terminal_unavailable")) == TerminalRefusal.unavailable)
+  #expect(terminalRefusalOf(refusal(409, "terminal_location_in_use")) == TerminalRefusal.locationInUse)
+  #expect(terminalRefusalOf(refusal(409, "terminal_reader_busy")) == TerminalRefusal.readerBusy)
+  #expect(terminalRefusalOf(refusal(409, "terminal_reader_offline")) == TerminalRefusal.readerOffline)
+  #expect(terminalRefusalOf(refusal(403, "live_payments_gated")) == TerminalRefusal.liveGated)
+  #expect(terminalRefusalOf(refusal(403, "test_mode_only")) == TerminalRefusal.testOnly)
+  #expect(terminalRefusalOf(refusal(400, "parameter_invalid", "registration_code")) == TerminalRefusal.registrationCode)
+  #expect(terminalRefusalOf(refusal(400, "parameter_invalid", "amount")) == none)
+  #expect(terminalRefusalOf(none) == none)
+}

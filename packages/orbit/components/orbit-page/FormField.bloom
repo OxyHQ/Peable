@@ -1,0 +1,42 @@
+// The one text input every Orbit form uses (`src/ui/FormField.tsx`): its label, Bloom's text field, and a hint under it that turns into
+// the field's error while it is invalid.
+
+/// A labelled Bloom text field with an optional hint (`FormField`).
+public struct FormField: View {
+  public let label: String
+  @Binding public var value: String
+  public var hint: String? = none
+  public var placeholder: String? = none
+  public var disabled: Bool = false
+  public var invalid: Bool = false
+  /// `none`, `words`, `sentences` or `characters` (the original's `autoCapitalize`, `none` by default).
+  public var autocapitalize: Autocapitalize = .none
+  /// The keyboard it asks for (`decimal-pad` for an amount); the default one when none.
+  public var keyboard: Keyboard? = none
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "6") {
+      Label(label)
+      if let kind = keyboard {
+        TextField($value, label)
+          .placeholder(placeholder)
+          .autocapitalize(autocapitalize)
+          .autocorrect(false)
+          .keyboard(kind)
+          .invalid(invalid)
+          .disabled(disabled)
+      } else {
+        TextField($value, label)
+          .placeholder(placeholder)
+          .autocapitalize(autocapitalize)
+          .autocorrect(false)
+          .invalid(invalid)
+          .disabled(disabled)
+      }
+      if let text = hint {
+        Text(text).font("caption-1").foreground(invalid ? .errorText : .muted)
+      }
+    }
+    .frame(width: .full)
+  }
+}

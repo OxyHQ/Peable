@@ -1,0 +1,380 @@
+// Terminal as pure data (`src/terminal/terminalForm.ts`, ADR 0024): the location, reader and "collect a payment" forms with their exact
+// request bodies, where a collection stands, and which refusal a gateway answer is. The value sets are restated from
+// `@peable.to/shared-types` (`TERMINAL_READER_STATUSES`, `TERMINAL_LIMITS`, `SIMULATED_READER_REGISTRATION_PREFIX`), as the original does.
+
+import OrbitApi
+import OrbitFormat
+
+public let ORBIT_READER_STATUSES: [String] = ["online", "offline"]
+
+public let ORBIT_READER_ACTION_STATUSES: [String] = ["in_progress", "succeeded", "failed"]
+
+/// `SIMULATED_READER_REGISTRATION_PREFIX`: a code the provider answers with a simulated reader.
+public let ORBIT_SIMULATED_PREFIX = "simulated-"
+
+/// The simulated codes the form suggests in test mode.
+public let ORBIT_SIMULATED_CODES: [String] = ["simulated-wpe", "simulated-s700"]
+
+/// Field bounds (`TERMINAL_LIMITS`).
+public let DISPLAY_NAME_MAX = 100
+public let LABEL_MAX = 100
+public let REGISTRATION_CODE_MAX = 100
+
+/// Address bounds the gateway checks (`addressParams`).
+let ADDRESS_LINE_MAX = 500
+let POSTAL_CODE_MAX = 40
+let DESCRIPTION_MAX = 500
+
+/// How often the reader is asked again while its action runs, in milliseconds.
+public let READER_POLL_MS = 2000.0
+/// How many times a collected payment's status is read again before Orbit stops asking.
+public let PAYMENT_POLL_LIMIT = 30
+
+/// A page of a Terminal list.
+public let TERMINAL_PAGE_SIZE = 25
+/// Every location a merchant has, for the reader form's picker and the readers' location names.
+public let LOCATION_OPTIONS_LIMIT = 100
+
+/// Test mode: the only mode with simulated readers and the "Simulate tap" helper.
+public func isTestMode(_ environment: OrbitEnvironment) -> Bool { environment != .production }
+
+/// A key for one attempt of a write (`Idempotency-Key`): a version 4 UUID from the platform's secure random source, kept by the form
+/// while the outcome is unknown.
+public func newIdempotencyKey() -> String {
+  var bytes = SecureRandom.bytes(16)
+  bytes[6] = (bytes[6] % 16) + 64
+  bytes[8] = (bytes[8] % 64) + 128
+  let digits = "0123456789abcdef".characters
+  var hex = ""
+  for (index, byte) in bytes.enumerated() {
+    if index == 4 || index == 6 || index == 8 || index == 10 { hex += "-" }
+    hex += digits[byte / 16] + digits[byte % 16]
+  }
+  return hex
+}
+
+let UPPER_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+let DIGITS = "0123456789"
+
+func allIn(_ text: String, _ alphabet: String) -> Bool {
+  for index in 0..<text.count {
+    if !alphabet.contains(text[index..<(index + 1)]) { return false }
+  }
+  return true
+}
+
+// --- Locations -----------------------------------------------------------
+
+public struct LocationForm: Equatable {
+  public var displayName: String = ""
+  public var line1: String = ""
+  public var line2: String = ""
+  public var city: String = ""
+  public var state: String = ""
+  public var postalCode: String = ""
+  /// ISO 3166-1 alpha-2, any case as typed.
+  public var country: String = ""
+}
+
+/// A location's fields as its edit form starts.
+public func locationFormOf(_ location: TerminalLocation) -> LocationForm {
+  let address = location.address
+  return LocationForm(
+    displayName: location.displayName,
+    line1: address.line1 ?? "",
+    line2: address.line2 ?? "",
+    city: address.city ?? "",
+    state: address.state ?? "",
+    postalCode: address.postalCode ?? "",
+    country: address.country ?? "",
+  )
+}
+
+/// The first field the gateway would refuse (`terminal.location.error.<raw>`).
+public enum LocationFormError: String, Equatable {
+  case displayName
+  case country
+  case line
+  case postalCode
+}
+
+public enum LocationBody: Equatable {
+  case ok(JSONValue)
+  case invalid(LocationFormError)
+}
+
+/// The create (and full update) body, or the first field the gateway would refuse. The address is sent whole (an update replaces it)
+/// with only the lines that were filled in.
+public func buildLocationBody(_ form: LocationForm) -> LocationBody {
+  let displayName = form.displayName.trimmed()
+  if displayName.isEmpty || displayName.count > DISPLAY_NAME_MAX { return .invalid(.displayName) }
+  let country = form.country.trimmed().uppercased()
+  if country.count != 2 || !allIn(country, UPPER_LETTERS) { return .invalid(.country) }
+  let lines: [(String, String)] = [
+    ("line1", form.line1.trimmed()),
+    ("line2", form.line2.trimmed()),
+    ("city", form.city.trimmed()),
+    ("state", form.state.trimmed()),
+  ]
+  for (_, value) in lines {
+    if value.count > ADDRESS_LINE_MAX { return .invalid(.line) }
+  }
+  let postalCode = form.postalCode.trimmed()
+  if postalCode.count > POSTAL_CODE_MAX { return .invalid(.postalCode) }
+  var address: [String: JSONValue] = ["country": String.encode(country)]
+  for (key, value) in lines {
+    if !value.isEmpty { address[key] = String.encode(value) }
+  }
+  if !postalCode.isEmpty { address["postal_code"] = String.encode(postalCode) }
+  return .ok(jsonObject(["display_name": String.encode(displayName), "address": jsonObject(address)]))
+}
+
+/// One line for a location's address: `1 Main St, 62701 Springfield, IL, US`.
+public func addressLine(_ address: TerminalAddress) -> String {
+  let town = [address.postalCode ?? "", address.city ?? ""].filter { !$0.isEmpty }.joined(" ")
+  let parts = [address.line1 ?? "", address.line2 ?? "", town, address.state ?? "", address.country ?? ""]
+  return parts.filter { !$0.trimmed().isEmpty }.joined(", ")
+}
+
+// --- Readers -------------------------------------------------------------
+
+public struct ReaderForm: Equatable {
+  public var registrationCode: String = ""
+  /// The location's `tml_…`, or empty before one is picked.
+  public var location: String = ""
+  public var label: String = ""
+}
+
+/// Why a reader cannot be registered (`terminal.reader.error.<raw>`).
+public enum ReaderFormError: String, Equatable {
+  case registrationCode
+  case simulatedInLive
+  case location
+  case label
+}
+
+public enum ReaderBody: Equatable {
+  case ok(JSONValue)
+  case invalid(ReaderFormError)
+}
+
+/// The register body, or why not. A simulated code is refused in live mode here, before the gateway refuses it: a live reader is a
+/// device someone holds.
+public func buildReaderBody(_ form: ReaderForm, _ environment: OrbitEnvironment) -> ReaderBody {
+  let code = form.registrationCode.trimmed()
+  if code.isEmpty || code.count > REGISTRATION_CODE_MAX { return .invalid(.registrationCode) }
+  if !isTestMode(environment) && code.lowercased().hasPrefix(ORBIT_SIMULATED_PREFIX) { return .invalid(.simulatedInLive) }
+  if !form.location.hasPrefix("tml_") { return .invalid(.location) }
+  let label = form.label.trimmed()
+  if label.count > LABEL_MAX { return .invalid(.label) }
+  var fields: [String: JSONValue] = ["registration_code": String.encode(code), "location": String.encode(form.location)]
+  if !label.isEmpty { fields["label"] = String.encode(label) }
+  return .ok(jsonObject(fields))
+}
+
+/// A new label for a reader, or `none` when the gateway would refuse it.
+public func parseLabel(_ text: String) -> String? {
+  let label = text.trimmed()
+  return label.isEmpty || label.count > LABEL_MAX ? none : label
+}
+
+/// The `tml_…` a reader is registered to, whether or not the location was expanded.
+public func readerLocationId(_ reader: TerminalReader) -> String? { referenceId(reader.location) }
+
+/// One of Orbit's status tones (`StatusTone` of `src/payments/status.ts`): a badge's or a notice's colour.
+public enum StatusTone: String, Equatable {
+  case success
+  case info
+  case danger
+  case warning
+  case neutral
+}
+
+/// A reader's status tone: online is good news, offline (or not seen yet) neutral.
+public func readerStatusTone(_ status: String?) -> StatusTone { status == "online" ? .success : .neutral }
+
+// --- Collect a payment ---------------------------------------------------
+
+/// The currencies a reader can be asked for: every fiat currency Orbit knows. FairCoin never.
+public let READER_CURRENCIES: [String] = ["EUR", "USD", "GBP", "CHF", "SEK", "NOK", "DKK", "PLN", "CZK", "CAD", "AUD", "JPY"]
+
+let COUNTRY_CURRENCY: [String: String] = [
+  "US": "USD",
+  "CA": "CAD",
+  "GB": "GBP",
+  "AU": "AUD",
+  "CH": "CHF",
+  "SE": "SEK",
+  "NO": "NOK",
+  "DK": "DKK",
+  "PL": "PLN",
+  "CZ": "CZK",
+  "JP": "JPY",
+]
+
+/// The currency a reader at `country` most likely takes: its own, else EUR.
+public func defaultCurrencyFor(_ country: String?) -> String { COUNTRY_CURRENCY[(country ?? "").uppercased()] ?? "EUR" }
+
+/// A typed amount in base units, exactly (`parseAmountInput` of `src/format/money.ts`): digits, an optional point and at most the
+/// currency's decimals, thousands commas ignored; `none` for anything else, an unknown currency, or zero.
+func parseAmountInput(_ text: String, _ currency: String) -> String? {
+  guard let decimals = ORBIT_CURRENCY_DECIMALS[normalizeCurrency(currency)] else { return none }
+  let cleaned = text.trimmed().replacingOccurrences(of: ",", with: "")
+  let parts = cleaned.components(separatedBy: ".")
+  if parts.count > 2 { return none }
+  let whole = parts[0]
+  let fraction = parts.count == 2 ? parts[1] : ""
+  if whole.isEmpty || !allIn(whole, DIGITS) || !allIn(fraction, DIGITS) { return none }
+  if fraction.count > decimals { return none }
+  var padded = fraction
+  while padded.count < decimals { padded += "0" }
+  var units = whole + padded
+  while units.count > 1 && units.hasPrefix("0") { units = String(units.dropFirst()) }
+  return units == "0" ? none : units
+}
+
+public struct CollectForm: Equatable {
+  /// As typed: `12.50`.
+  public var amount: String = ""
+  public var currency: String = "EUR"
+  public var description: String = ""
+  /// Authorize now and capture later (`capture_method: manual`).
+  public var manualCapture: Bool = false
+}
+
+/// The first field at fault (`collect.error.<raw>`).
+public enum CollectFormError: String, Equatable {
+  case currency
+  case amount
+  case description
+}
+
+public enum CollectBody: Equatable {
+  case ok(JSONValue)
+  case invalid(CollectFormError)
+}
+
+/// The collect body, the amount converted to base units exactly, or the first field at fault.
+public func buildCollectBody(_ form: CollectForm) -> CollectBody {
+  let currency = normalizeCurrency(form.currency)
+  if !READER_CURRENCIES.contains(currency) { return .invalid(.currency) }
+  guard let amount = parseAmountInput(form.amount, currency) else { return .invalid(.amount) }
+  let description = form.description.trimmed()
+  if description.count > DESCRIPTION_MAX { return .invalid(.description) }
+  var fields: [String: JSONValue] = ["amount": String.encode(amount), "currency": String.encode(currency)]
+  if !description.isEmpty { fields["description"] = String.encode(description) }
+  if form.manualCapture { fields["capture_method"] = String.encode("manual") }
+  return .ok(jsonObject(fields))
+}
+
+/// The payment the reader is collecting, or last collected.
+public func actionPaymentIntent(_ reader: TerminalReader) -> String? { reader.action?.processPaymentIntent.paymentIntent }
+
+/// Whether the reader is mid-collection: poll it, offer Cancel and (in test mode) Simulate tap.
+public func isCollecting(_ reader: TerminalReader) -> Bool { reader.action?.status == "in_progress" }
+
+let DECLINE_CODES: [String] = ["card_declined"]
+let STOPPED_CODES: [String] = ["customer_canceled", "request_canceled"]
+
+/// Where the reader's last collection stands, from the reader's action and the payment it collected. Every outcome but `succeeded`,
+/// `authorized` and `canceled` leaves nothing charged, and the amount can be collected again.
+public enum CollectionOutcome: Equatable {
+  /// The reader has collected nothing yet.
+  case idle
+  /// The reader is waiting for (or reading) the card.
+  case collecting
+  /// The reader finished; the payment's outcome has not arrived.
+  case settling
+  /// Paid.
+  case succeeded
+  /// Authorized, awaiting capture (manual capture).
+  case authorized
+  /// The payment itself was cancelled.
+  case canceled
+  /// The card was declined: the payment's own sentence.
+  case declined(message: String?)
+  /// Cancelled on the reader or from Orbit before a card was read.
+  case stopped
+  /// The reader could not complete it: why.
+  case failed(message: String?)
+}
+
+/// The outcome of the reader's action, with the payment it collected when Orbit has read it.
+public func collectionOutcome(_ action: TerminalReaderAction?, status: String?, paymentError: String?) -> CollectionOutcome {
+  guard let action = action else { return .idle }
+  if action.status == "in_progress" { return .collecting }
+  if status == "succeeded" { return .succeeded }
+  if status == "requires_capture" { return .authorized }
+  if status == "canceled" { return .canceled }
+  if action.status == "failed" {
+    let code = action.failureCode ?? ""
+    if STOPPED_CODES.contains(code) { return .stopped }
+    if DECLINE_CODES.contains(code) || paymentError != none { return .declined(message: paymentError ?? action.failureMessage) }
+    return .failed(message: action.failureMessage)
+  }
+  // The reader succeeded: the payment's own outcome is on its way.
+  if status == "requires_payment_method" && paymentError != none { return .declined(message: paymentError) }
+  return .settling
+}
+
+/// The reader's outcome with the payment as Orbit last read it (`none` before it has).
+public func readerOutcome(_ reader: TerminalReader, _ intent: PaymentIntent?) -> CollectionOutcome {
+  collectionOutcome(reader.action, status: intent?.status, paymentError: intent?.lastPaymentError?.message)
+}
+
+/// Whether the collected payment's status is worth reading again.
+public func paymentStillSettling(_ outcome: CollectionOutcome) -> Bool { outcome == .settling }
+
+/// An outcome's tone: an Admonition's style follows it.
+public func outcomeTone(_ outcome: CollectionOutcome) -> StatusTone {
+  switch outcome {
+  case .succeeded, .authorized:
+    return .success
+  case .collecting, .settling:
+    return .info
+  case .declined(_), .failed(_):
+    return .danger
+  case .stopped, .canceled:
+    return .warning
+  case .idle:
+    return .neutral
+  }
+}
+
+// --- Refusals ------------------------------------------------------------
+
+/// Which Terminal refusal an error is (`terminal.<raw>`); `none` for anything else, which is the gateway's own message.
+public enum TerminalRefusal: String, Equatable {
+  case unavailable
+  case locationInUse
+  case readerBusy
+  case readerOffline
+  case liveGated
+  case testOnly
+  case registrationCode
+}
+
+/// The refusal a gateway answer is, by its code (and a 400 naming `registration_code`).
+public func terminalRefusalOf(_ refusal: OrbitApiError?) -> TerminalRefusal? {
+  guard let error = refusal else { return none }
+  switch error.code ?? "" {
+  case "terminal_unavailable": return .unavailable
+  case "terminal_location_in_use": return .locationInUse
+  case "terminal_reader_busy": return .readerBusy
+  case "terminal_reader_offline": return .readerOffline
+  case "live_payments_gated": return .liveGated
+  case "test_mode_only": return .testOnly
+  default: break
+  }
+  if error.status == 400 && error.param == "registration_code" { return .registrationCode }
+  return none
+}
+
+/// Which Terminal refusal a thrown value is (`terminalRefusal`).
+public func terminalRefusal(_ error: Error) -> TerminalRefusal? { terminalRefusalOf(orbitApiError(error)) }
+
+/// Whether a failed write had an answer that decided it (a 4xx): then its key is let go; an unknown outcome keeps it for the retry.
+public func writeWasDecided(_ error: Error) -> Bool {
+  guard let refusal = orbitApiError(error) else { return false }
+  return refusal.status > 0 && refusal.status < 500
+}
