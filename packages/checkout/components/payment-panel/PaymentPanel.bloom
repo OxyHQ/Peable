@@ -6,6 +6,7 @@ import CheckoutClient
 import CheckoutConfig
 import CheckoutShell
 import CheckoutText
+import DisplayCurrency
 import PayHandoff
 import PaymentStatus
 import PeableMoney
@@ -175,6 +176,9 @@ public struct PayWithPeable: View {
             .foreground(.muted)
             .textAlign(.center)
         }
+      } else {
+        // A FAIR order: what the amount is worth elsewhere, as an estimate (a fiat order shows the quote instead).
+        DisplayCurrency(amount: intent.amount)
       }
       if let link = try? payDeepLinkFor(intent) {
         PayHandoff(link: link, payLabel: t("payWithPeable", locale), scanHint: t("scanWithPeable", locale), qrLabel: t("qrLabel", locale))

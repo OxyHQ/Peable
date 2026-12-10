@@ -3,6 +3,7 @@ import CheckoutConfig
 import CheckoutErrors
 import CheckoutShell
 import CheckoutText
+import DisplayCurrency
 import FairAmount
 import LinkMemory
 import MerchantBrand
@@ -118,6 +119,7 @@ private struct LinkPage: View {
             }
           } else if let fixed = link.contribution_amount {
             Text(formatAmount(fixed, currency: link.currency, locale: locale)).font("3xl").weight(.bold)
+            if link.currency == "FAIR" { DisplayCurrency(amount: fixed) }
           }
           if locked { Text(t("contributionContinuing", locale)) }
           if let message = startError { ErrorNotice(text: message) }
