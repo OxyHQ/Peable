@@ -1,0 +1,121 @@
+// The money vocabularies of ADR 0015 (`src/money/vocabulary.ts`), restated from `shared-types` and pinned to the originals by the
+// tests beside this file: the values, their words, their tones.
+
+import OrbitApi
+
+public let ORBIT_BALANCE_TRANSACTION_TYPES: [String] = [
+  "charge",
+  "payment",
+  "refund",
+  "payment_refund",
+  "adjustment",
+  "application_fee",
+  "application_fee_refund",
+  "payout",
+  "payout_cancel",
+  "payout_failure",
+  "transfer",
+  "transfer_refund",
+  "dispute",
+  "dispute_reversal",
+  "processing_fee",
+  "faircoin_payment",
+  "faircoin_payment_reversal",
+  "other",
+]
+
+public let ORBIT_BALANCE_TRANSACTION_STATUSES: [String] = ["available", "pending", "informational"]
+
+public let ORBIT_PAYOUT_STATUSES: [String] = ["pending", "in_transit", "paid", "failed", "canceled"]
+
+public let ORBIT_PAYOUT_INTERVALS: [String] = ["manual", "daily", "weekly", "monthly"]
+
+public let ORBIT_WEEKLY_ANCHORS: [String] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+
+public let ORBIT_RECONCILIATION_MISMATCH_KINDS: [String] = [
+  "missing_in_ledger",
+  "amount_mismatch",
+  "status_mismatch",
+  "missing_at_provider",
+  "payout_mismatch",
+  "unbalanced_journal",
+]
+
+/// A label from `prefix.value`, or the raw value for one the catalog does not know (`labelOf`).
+func labelOf(_ prefix: String, _ value: String) -> String {
+  let key = "\(prefix).\(value)"
+  let label = String(localized: key)
+  return label == key ? value : label
+}
+
+public func balanceTransactionTypeLabel(_ type: String) -> String { labelOf("txn.type", type) }
+public func balanceTransactionStatusLabel(_ status: String) -> String { labelOf("txn.status", status) }
+public func payoutStatusLabel(_ status: String) -> String { labelOf("payout.status", status) }
+public func payoutIntervalLabel(_ interval: String) -> String { labelOf("payout.interval", interval) }
+public func weekdayLabel(_ day: String) -> String { labelOf("weekday", day) }
+public func mismatchKindLabel(_ kind: String) -> String { labelOf("mismatch.kind", kind) }
+
+/// A balance transaction's status tone (`TXN_STATUS_TONES`).
+public func balanceTransactionStatusTone(_ status: String) -> Tone {
+  switch status {
+  case "available":
+    return .success
+  case "pending":
+    return .info
+  default:
+    return .neutral
+  }
+}
+
+/// A payout's status tone (`PAYOUT_TONES`).
+public func payoutStatusTone(_ status: String) -> Tone {
+  switch status {
+  case "in_transit":
+    return .info
+  case "paid":
+    return .success
+  case "failed":
+    return .danger
+  case "canceled":
+    return .warning
+  default:
+    return .neutral
+  }
+}
+
+/// Only a `pending` payout can be canceled, and only while the provider still allows it.
+public func canCancelPayout(_ status: String) -> Bool { status == "pending" }
+
+/// A schedule in one line: `Weekly, every Friday · funds payable after 7 day(s)`.
+public func scheduleSummary(_ schedule: PayoutSchedule?) -> String {
+  guard let schedule = schedule else { return String(localized: "schedule.notReported") }
+  var summary = ""
+  if schedule.interval == "weekly", let anchor = schedule.weeklyAnchor, !anchor.isEmpty {
+    summary = String(localized: "schedule.summary.weekly", args: ["day": weekdayLabel(anchor)])
+  } else if schedule.interval == "monthly", let day = schedule.monthlyAnchor {
+    summary = String(localized: "schedule.summary.monthly", args: ["day": "\(day)"])
+  } else {
+    summary = labelOf("schedule.summary", schedule.interval)
+  }
+  guard let days = schedule.delayDays else { return summary }
+  return String(localized: "schedule.summary.delay", args: ["summary": summary, "days": "\(days)"])
+}
+
+/// A capability's status in words: `none` is "never requested", which is not the same as `inactive`.
+public func capabilityLabel(_ status: String?) -> String {
+  guard let status = status else { return String(localized: "capability.none") }
+  return labelOf("capability", status)
+}
+
+public func capabilityTone(_ status: String?) -> Tone {
+  switch status ?? "" {
+  case "active":
+    return .success
+  case "pending":
+    return .warning
+  case "inactive":
+    return .danger
+  default:
+    return .neutral
+  }
+}

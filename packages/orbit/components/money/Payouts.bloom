@@ -1,0 +1,395 @@
+// Payouts (`app/(orbit)/payouts/index.tsx`): on a manual schedule the Pay out form, then the payouts filtered by status a page at a time,
+// then the payout schedule. The provider executes every payout; Orbit instructs a manual one and mirrors the rest.
+//
+// TODO(orbit: permissions): the original hides the writes from a person without `money` (`useDashboardPermissions`, `PermissionNotice`),
+// from the application's `callerMembership.permissions`; Orbit's scope does not read them yet, so the forms are offered and the gateway's
+// 403 is what the person sees.
+
+import MoneyKit
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+
+/// "All statuses", the filter's first choice.
+let ALL_PAYOUT_STATUSES = "all"
+
+func payoutStatusOptions() -> [ChoiceOption] {
+  [ChoiceOption(value: ALL_PAYOUT_STATUSES, label: String(localized: "payouts.allStatuses"))]
+    + ORBIT_PAYOUT_STATUSES.map { status in ChoiceOption(value: status, label: payoutStatusLabel(status)) }
+}
+
+func intervalOptions() -> [ChoiceOption] {
+  ORBIT_PAYOUT_INTERVALS.map { interval in ChoiceOption(value: interval, label: payoutIntervalLabel(interval)) }
+}
+
+func weekdayOptions() -> [ChoiceOption] {
+  ORBIT_WEEKLY_ANCHORS.map { day in ChoiceOption(value: day, label: weekdayLabel(day)) }
+}
+
+/// A schedule refusal's words (`SCHEDULE_ERRORS`).
+func scheduleErrorText(_ error: ScheduleFormError) -> String {
+  switch error {
+  case .delay:
+    return String(localized: "schedule.invalid.delay")
+  case .weekly:
+    return String(localized: "schedule.invalid.weekly")
+  case .monthly:
+    return String(localized: "schedule.invalid.monthly")
+  }
+}
+
+/// The payout schedule (`PayoutSchedule`): what the provider reports, and the form that writes it.
+struct PayoutScheduleSection: View {
+  let scope: DashboardScope
+  let account: MoneyAccount
+  let onSaved: (MoneyAccount) -> Void
+  @State private var form: ScheduleForm = formFromSchedule(account.settings.payouts.schedule)
+  @State private var invalid: ScheduleFormError? = none
+  @State private var saving = false
+
+  func submit() {
+    let built = buildScheduleBody(form)
+    invalid = built.error
+    guard let body = built.body else { return }
+    saving = true
+    Task {
+      do {
+        let saved = try await OrbitSession.shared.dashboard().updateAccount(scope, body: body)
+        onSaved(saved)
+        toast.success(String(localized: "schedule.saved"))
+      } catch {
+        toast.error(describeError(error, fallback: String(localized: "error.generic")))
+      }
+      saving = false
+    }
+  }
+
+  var body: some View {
+    let schedule = account.settings.payouts.schedule
+    PageSection(
+      title: String(localized: "schedule.title"),
+      description: String(localized: "schedule.intro"),
+      content: VStack(alignment: .leading, spacing: .md) {
+        Field(label: String(localized: "schedule.interval"), value: scheduleSummary(schedule))
+        HStack(alignment: .top, spacing: .lg) {
+          Choice(
+            label: String(localized: "schedule.interval"),
+            value: form.interval,
+            options: intervalOptions(),
+            onChange: { next in form.interval = next },
+            disabled: saving,
+          )
+          .frame(width: "224")
+          if form.interval == "weekly" {
+            Choice(
+              label: String(localized: "schedule.weeklyAnchor"),
+              value: form.weeklyAnchor.isEmpty ? none : form.weeklyAnchor,
+              options: weekdayOptions(),
+              onChange: { next in form.weeklyAnchor = next },
+              disabled: saving,
+            )
+            .frame(width: "224")
+          }
+          if form.interval == "monthly" {
+            FormField(
+              label: String(localized: "schedule.monthlyAnchor"),
+              value: $form.monthlyAnchor,
+              disabled: saving,
+              invalid: invalid == .monthly,
+              keyboard: .number,
+            )
+            .frame(width: "224")
+          }
+        }
+        .wrap()
+        FormField(
+          label: String(localized: "schedule.delayDays"),
+          value: $form.delayDays,
+          hint: invalid.map { scheduleErrorText($0) } ?? String(localized: "schedule.delayHelp"),
+          disabled: saving,
+          invalid: invalid != none,
+          keyboard: .number,
+        )
+        HStack(alignment: .center, spacing: .sm) {
+          Button(String(localized: "schedule.save")).style(.solid).loading(saving).disabled(saving).onPress { submit() }
+        }
+        .justify(.end)
+      },
+    )
+    // A saved account resets the form to what the provider now reports.
+    .onChange(of: account.settings.payouts.schedule) { _, next in
+      form = formFromSchedule(next)
+      invalid = none
+    }
+  }
+}
+
+/// A payout refusal's words (`payoutErrorText`).
+func payoutErrorText(_ error: PayoutFormError, _ currency: String) -> String {
+  switch error {
+  case .amount:
+    return String(localized: "payoutCreate.invalid.amount", args: ["decimals": "\(amountDecimals(currency))"])
+  case .exceeds:
+    return String(localized: "payoutCreate.invalid.exceeds")
+  case .currency:
+    return String(localized: "payoutCreate.invalid.currency")
+  }
+}
+
+/// Pay out, for a MANUAL schedule (`PayOut`). The instruction and its `Idempotency-Key` are kept (in storage, per scope) until the gateway
+/// answers, so a retry after a lost response, or a reload, can never pay out twice.
+struct PayOut: View {
+  let scope: DashboardScope
+  let balance: MoneyBalance
+  let onCreated: () -> Void
+  @State private var amount = ""
+  @State private var currency: String = payableCurrencies(balance).first?.currency ?? ""
+  @State private var invalid: PayoutFormError? = none
+  @State private var pending: PendingPayout? = none
+  @State private var failureText: String? = none
+  @State private var creating = false
+
+  func storageKey() -> String { pendingPayoutStorageKey(applicationId: scope.applicationId, environment: scope.environment.rawValue) }
+
+  func forget() {
+    pending = none
+    RawLocalStorage.remove(storageKey())
+  }
+
+  func create(_ operation: PendingPayout) {
+    pending = operation
+    RawLocalStorage.set(JSON.encode(PendingPayout.self, operation), for: storageKey())
+    creating = true
+    Task {
+      do {
+        let payout = try await OrbitSession.shared.dashboard().createPayout(scope, body: payoutBodyJSON(operation.body), idempotencyKey: operation.key)
+        forget()
+        failureText = none
+        amount = ""
+        toast.success(String(localized: "payoutCreate.created", args: ["status": payoutStatusLabel(payout.status)]))
+        onCreated()
+      } catch {
+        failureText = describeError(error, fallback: String(localized: "error.generic"))
+        // An answer means nothing was paid out; only an unknown outcome keeps the key.
+        if !payoutOutcomeUnknown(error) { forget() }
+      }
+      creating = false
+    }
+  }
+
+  func submit() {
+    if let operation = pending {
+      create(operation)
+      return
+    }
+    let built = buildPayoutBody(amount: amount, currency: currency, available: payableCurrencies(balance))
+    invalid = built.error
+    if let body = built.body { create(PendingPayout(key: SecureRandom.hex(byteCount: 16), body: body)) }
+  }
+
+  func hint() -> String? {
+    if let refused = invalid { return payoutErrorText(refused, currency) }
+    if let selected = payableCurrencies(balance).first(where: { $0.currency == currency }) {
+      return String(localized: "payoutCreate.available", args: ["amount": formatSignedAmount(selected.amount, selected.currency)])
+    }
+    return none
+  }
+
+  var body: some View {
+    let payable = payableCurrencies(balance)
+    let locked = pending != none || creating
+    PageSection(
+      title: String(localized: "payoutCreate.title"),
+      description: String(localized: "payoutCreate.intro"),
+      content: VStack(alignment: .leading, spacing: .md) {
+        if let message = failureText {
+          Admonition { Text(message) }.style(.error).frame(width: .full)
+        }
+        if let operation = pending {
+          Admonition {
+            Text("\(String(localized: "payoutCreate.retryHelp")) \(formatSignedAmount(operation.body.amount, operation.body.currency))")
+          }
+          .style(.info)
+          .frame(width: .full)
+        }
+        if payable.isEmpty && pending == none {
+          Text(String(localized: "payoutCreate.nothingAvailable")).font("body-2").foreground(.muted)
+        } else {
+          HStack(alignment: .top, spacing: .lg) {
+            Choice(
+              label: String(localized: "payoutCreate.currency"),
+              value: currency.isEmpty ? none : currency,
+              options: payable.map { entry in ChoiceOption(value: entry.currency, label: entry.currency) },
+              onChange: { next in currency = next },
+              disabled: locked,
+            )
+            .frame(width: "224")
+            FormField(
+              label: String(localized: "payoutCreate.amount"),
+              value: $amount,
+              hint: hint(),
+              disabled: locked,
+              invalid: invalid != none,
+              keyboard: .decimal,
+            )
+            .grow()
+            .frame(minWidth: "224")
+          }
+          .wrap()
+          HStack(alignment: .center, spacing: .sm) {
+            Button(pending != none ? String(localized: "payoutCreate.retry") : String(localized: "payoutCreate.submit"))
+              .style(.solid)
+              .loading(creating)
+              .disabled(creating)
+              .onPress { submit() }
+          }
+          .justify(.end)
+        }
+      },
+    )
+    .task(id: storageKey()) { pending = parsePendingPayout(RawLocalStorage.string(storageKey())) }
+  }
+}
+
+/// The Pay out form over the balance (`ManualPayout`): nothing when there is no account.
+struct ManualPayout: View {
+  let scope: DashboardScope
+  let refresh: Int
+  let onCreated: () -> Void
+  @State private var balance: MoneyBalance? = none
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      balance = try await OrbitSession.shared.dashboard().moneyBalance(scope)
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .none) {
+      if loading {
+        PageSkeleton(kind: .table, label: String(localized: "payoutCreate.title"))
+      } else if let state = failure {
+        StateView(state: state, onRetry: { Task { await load() } })
+      } else if let found = balance {
+        PayOut(scope: scope, balance: found, onCreated: onCreated)
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(refresh)") { await load() }
+  }
+}
+
+/// The payouts, filtered by status, a page at a time (`PayoutList`).
+struct PayoutListSection: View {
+  let scope: DashboardScope
+  let refresh: Int
+  @State private var status = ALL_PAYOUT_STATUSES
+  @State private var rows: [MoneyPayout] = []
+  @State private var hasMore = false
+  @State private var loading = true
+  @State private var loadingMore = false
+  @State private var failure: ErrorState? = none
+
+  func filter() -> String? { status == ALL_PAYOUT_STATUSES ? none : status }
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      let page = try await OrbitSession.shared.dashboard().moneyPayouts(scope, status: filter())
+      rows = page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func more() async {
+    guard let last = rows.last else { return }
+    loadingMore = true
+    do {
+      let page = try await OrbitSession.shared.dashboard().moneyPayouts(scope, status: filter(), startingAfter: last.id)
+      rows = rows + page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loadingMore = false
+  }
+
+  var body: some View {
+    PageSection(
+      title: String(localized: "payouts.list"),
+      actions: Choice(
+        label: String(localized: "payouts.filter"),
+        value: status,
+        options: payoutStatusOptions(),
+        onChange: { next in status = next },
+        small: true,
+      )
+      .frame(width: "224"),
+      content: VStack(alignment: .leading, spacing: .lg) {
+        if loading {
+          PageSkeleton(kind: .table, rows: 3, label: String(localized: "payouts.list"))
+        } else if let state = failure, rows.isEmpty {
+          StateView(state: state, onRetry: { Task { await load() } })
+        } else {
+          PayoutsTable(
+            payouts: rows,
+            empty: EmptyState(String(localized: "payouts.empty.title")).style(.compact).description(String(localized: "payouts.empty.body")),
+          )
+          ListFooter(count: rows.count, hasMore: hasMore, loading: loadingMore, onMore: { Task { await more() } })
+        }
+      },
+    )
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(status)|\(refresh)") { await load() }
+  }
+}
+
+/// The page (`Payouts`): the account decides what is shown; a manual schedule adds the Pay out form.
+public struct Payouts: View {
+  public let scope: DashboardScope
+  @State private var account: MoneyAccount? = none
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+  /// Bumped by a created payout, so the balance and the list are read again (the original's `moneyKeys.all` invalidation).
+  @State private var refresh = 0
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      account = try await OrbitSession.shared.dashboard().payoutAccount(scope)
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      if loading {
+        PageSkeleton(kind: .table, label: String(localized: "payouts.title"))
+      } else if let state = failure {
+        StateView(state: state, onRetry: { Task { await load() } })
+      } else if let found = account {
+        if found.settings.payouts.schedule?.interval == "manual" {
+          ManualPayout(scope: scope, refresh: refresh, onCreated: { refresh += 1 })
+        }
+        PayoutListSection(scope: scope, refresh: refresh)
+        PayoutScheduleSection(scope: scope, account: found, onSaved: { saved in account = saved })
+      } else {
+        AccountMissing(environment: scope.environment)
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)") { await load() }
+  }
+}

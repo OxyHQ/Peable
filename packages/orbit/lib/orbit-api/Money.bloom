@@ -1,0 +1,193 @@
+// The money routes of the dashboard (`src/api/dashboard.ts`'s `account`, `balance`, `balanceTransactions`, `payouts`,
+// `reports.payoutReconciliation` and `reconciliationMismatches`, ADR 0015): the merchant's own fiat account at the provider, mirrored.
+// Orbit never holds these funds; it instructs a manual payout and mirrors the rest. Amounts are signed base-unit strings and stay
+// strings; a fee or net the provider did not report is `none`, never `"0"`.
+
+/// The balance with its informational FairCoin (`Balance`): `available` is payable now, `pending` not yet, `informational` FairCoin
+/// received straight into the merchant's wallet, on the books only and never payable.
+public struct MoneyBalance: Codable, Equatable {
+  public var available: [BalanceAmount] = []
+  public var pending: [BalanceAmount] = []
+  public var informational: [BalanceAmount] = []
+}
+
+/// One movement of the balance (`txn_…`), as the provider reported it.
+public struct BalanceTransaction: Codable, Equatable {
+  public let id: String
+  public let amount: String
+  public let fee: String?
+  public let net: String?
+  public let currency: String
+  public let type: String
+  public let status: String
+  @CodingKey("available_on") public let availableOn: Int?
+  public let created: Int
+  public let description: String?
+  public let source: String?
+  public let payout: String?
+}
+
+public struct BalanceTransactionList: Codable, Equatable {
+  public let data: [BalanceTransaction]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// A payout (`po_…`) with every attribute its detail shows.
+public struct MoneyPayout: Codable, Equatable {
+  public let id: String
+  public let amount: String
+  public let currency: String
+  public let status: String
+  @CodingKey("arrival_date") public let arrivalDate: Int?
+  public var automatic: Bool = false
+  public var method: String = "standard"
+  public var type: String = "bank_account"
+  public let description: String?
+  @CodingKey("statement_descriptor") public let statementDescriptor: String?
+  @CodingKey("failure_code") public let failureCode: String?
+  @CodingKey("balance_transaction") public let balanceTransaction: String?
+  public let created: Int
+}
+
+public struct MoneyPayoutList: Codable, Equatable {
+  public let data: [MoneyPayout]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// The totals of a payout's reconciliation, over EVERY transaction of the payout, not just the page.
+public struct PayoutReconciliationSummary: Codable, Equatable {
+  public let count: Int
+  public let amount: String
+  public let fee: String
+  public let net: String
+}
+
+/// The balance transactions one payout paid out (`PayoutReconciliationReport`): a page of them, `complete` once the payout is paid and
+/// its transactions were read from the provider, `pending` before.
+public struct PayoutReconciliationReport: Codable, Equatable {
+  public let data: [BalanceTransaction]
+  @CodingKey("has_more") public var hasMore: Bool = false
+  public let payout: String
+  public let status: String
+  public let currency: String
+  public let summary: PayoutReconciliationSummary
+}
+
+/// A difference the daily reconciliation found between Orbit's ledger and the provider (`ReconciliationMismatch`). Never corrected
+/// automatically; it clears when a later run no longer sees it.
+public struct ReconciliationMismatch: Codable, Equatable {
+  public let id: String
+  public let kind: String
+  @CodingKey("object_id") public let objectId: String?
+  @CodingKey("detected_at") public let detectedAt: Int
+  @CodingKey("resolved_at") public let resolvedAt: Int?
+}
+
+public struct ReconciliationMismatchList: Codable, Equatable {
+  public let data: [ReconciliationMismatch]
+  @CodingKey("has_more") public var hasMore: Bool = false
+}
+
+/// The provider's payout schedule (`AccountPayoutSchedule`).
+public struct PayoutSchedule: Codable, Equatable {
+  public let interval: String
+  @CodingKey("delay_days") public let delayDays: Int?
+  @CodingKey("weekly_anchor") public let weeklyAnchor: String?
+  @CodingKey("monthly_anchor") public let monthlyAnchor: Int?
+}
+
+public struct MoneyPayoutSettings: Codable, Equatable {
+  public let schedule: PayoutSchedule?
+}
+
+public struct MoneyAccountSettings: Codable, Equatable {
+  public let payouts: MoneyPayoutSettings
+}
+
+/// The part of the merchant's provider account (`Account`, `ca_…`) the payouts screen reads: its payout schedule.
+public struct MoneyAccount: Codable, Equatable {
+  public let id: String
+  public let settings: MoneyAccountSettings
+}
+
+/// The money pages' page size (`MONEY_PAGE_SIZE`) and the gateway's widest page (`MONEY_WIDE_PAGE`): a payout's transactions and the
+/// open mismatches are read in one go.
+public let MONEY_PAGE_SIZE = 25
+public let MONEY_WIDE_PAGE = 100
+
+func pageQuery(_ limit: Int, _ startingAfter: String?) -> [String: String] {
+  var query: [String: String] = ["limit": "\(limit)"]
+  if let after = startingAfter { query = query.setting("starting_after", after) }
+  return query
+}
+
+extension DashboardApi {
+  /// The merchant's provider account; `none` for `account_missing` (no account is shown as such, never as zeros).
+  public func payoutAccount(_ scope: DashboardScope) async throws -> MoneyAccount? {
+    do {
+      return try await transport.get(dashboardPath(scope, "/account"), query: scoped(scope), as: MoneyAccount.self)
+    } catch {
+      if isAccountMissing(error) { return none }
+      throw error
+    }
+  }
+
+  /// `POST …/account` with a settings body (the payout schedule); the account read back.
+  public func updateAccount(_ scope: DashboardScope, body: JSONValue) async throws -> MoneyAccount {
+    let response = try await transport.client.send(.post, dashboardPath(scope, "/account"), query: scoped(scope), json: body)
+    return try response.decode(MoneyAccount.self)
+  }
+
+  /// The balance with its informational FairCoin; `none` for `account_missing`.
+  public func moneyBalance(_ scope: DashboardScope) async throws -> MoneyBalance? {
+    do {
+      return try await transport.get(dashboardPath(scope, "/balance"), query: scoped(scope), as: MoneyBalance.self)
+    } catch {
+      if isAccountMissing(error) { return none }
+      throw error
+    }
+  }
+
+  /// A page of balance transactions, newest first; `type` narrows it.
+  public func balanceTransactions(_ scope: DashboardScope, type: String? = none, startingAfter: String? = none) async throws -> BalanceTransactionList {
+    var query = pageQuery(MONEY_PAGE_SIZE, startingAfter)
+    if let type = type { query = query.setting("type", type) }
+    return try await transport.get(dashboardPath(scope, "/balance_transactions"), query: scoped(scope, query), as: BalanceTransactionList.self)
+  }
+
+  /// A page of payouts with every attribute, newest first; `status` narrows it.
+  public func moneyPayouts(_ scope: DashboardScope, status: String? = none, startingAfter: String? = none) async throws -> MoneyPayoutList {
+    var query = pageQuery(MONEY_PAGE_SIZE, startingAfter)
+    if let status = status { query = query.setting("status", status) }
+    return try await transport.get(dashboardPath(scope, "/payouts"), query: scoped(scope, query), as: MoneyPayoutList.self)
+  }
+
+  /// One payout.
+  public func moneyPayout(_ scope: DashboardScope, _ id: String) async throws -> MoneyPayout {
+    try await transport.get(dashboardPath(scope, "/payouts/\(id)"), query: scoped(scope), as: MoneyPayout.self)
+  }
+
+  /// A payout instruction (`POST …/payouts`), sent with the `Idempotency-Key` the form keeps across retries of the same instruction.
+  public func createPayout(_ scope: DashboardScope, body: JSONValue, idempotencyKey: String) async throws -> MoneyPayout {
+    let client = transport.client.adding(header: "Idempotency-Key", value: idempotencyKey)
+    let response = try await client.send(.post, dashboardPath(scope, "/payouts"), query: scoped(scope), json: body)
+    return try response.decode(MoneyPayout.self)
+  }
+
+  /// Cancels a pending payout, while the provider still allows it.
+  public func cancelPayout(_ scope: DashboardScope, _ id: String) async throws -> MoneyPayout {
+    let response = try await transport.client.send(.post, dashboardPath(scope, "/payouts/\(id)/cancel"), query: scoped(scope), json: jsonObject([:]))
+    return try response.decode(MoneyPayout.self)
+  }
+
+  /// The balance transactions one payout paid out, a wide page at a time, with `summary` over all of them.
+  public func payoutReconciliation(_ scope: DashboardScope, _ payoutId: String, startingAfter: String? = none) async throws -> PayoutReconciliationReport {
+    let query = pageQuery(MONEY_WIDE_PAGE, startingAfter).setting("payout", payoutId)
+    return try await transport.get(dashboardPath(scope, "/reports/payout_reconciliation"), query: scoped(scope, query), as: PayoutReconciliationReport.self)
+  }
+
+  /// The first wide page of what the daily reconciliation found; the screen shows the unresolved ones.
+  public func reconciliationMismatches(_ scope: DashboardScope) async throws -> ReconciliationMismatchList {
+    try await transport.get(dashboardPath(scope, "/reconciliation_mismatches"), query: scoped(scope, pageQuery(MONEY_WIDE_PAGE, none)), as: ReconciliationMismatchList.self)
+  }
+}

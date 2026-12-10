@@ -1,0 +1,241 @@
+// Balances (`app/(orbit)/balances.tsx`): the reconciliation's open differences, the balance by currency, the FairCoin received into the
+// merchant's wallet (on the books only), then every balance transaction, filtered by type, a page at a time. No fiat account is said as
+// such (`AccountMissing`), never as a row of zeros.
+
+import MoneyKit
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+
+/// "All types", the filter's first choice.
+let ALL_TYPES = "all"
+
+func typeOptions() -> [ChoiceOption] {
+  [ChoiceOption(value: ALL_TYPES, label: String(localized: "balances.allTypes"))]
+    + ORBIT_BALANCE_TRANSACTION_TYPES.map { value in ChoiceOption(value: value, label: balanceTransactionTypeLabel(value)) }
+}
+
+/// What the daily reconciliation still sees disagreeing with the provider (`Mismatches`): nothing while it loads, when the merchant or
+/// its account is missing, or when every difference cleared.
+struct Mismatches: View {
+  let scope: DashboardScope
+  @State private var open: [ReconciliationMismatch] = []
+  @State private var failure: ErrorState? = none
+  @Environment(\.locale) private var locale
+
+  func load() async {
+    failure = none
+    do {
+      open = unresolvedMismatches(try await OrbitSession.shared.dashboard().reconciliationMismatches(scope).data)
+    } catch {
+      if isMerchantMissing(error) || isAccountMissing(error) {
+        open = []
+      } else {
+        failure = errorState(error)
+      }
+    }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .none) {
+      if let state = failure {
+        StateView(state: state, onRetry: { Task { await load() } })
+      } else if !open.isEmpty {
+        Admonition {
+          Text(String(localized: "balances.mismatches.title", args: ["count": "\(open.count)"])).font("body-2").weight(.semibold)
+          Text(String(localized: "balances.mismatches.body"))
+          for mismatch in open {
+            Text(
+              String(
+                localized: "balances.mismatches.row",
+                args: [
+                  "kind": mismatchKindLabel(mismatch.kind),
+                  "object": mismatch.objectId ?? String(localized: "balances.mismatches.noObject"),
+                  "at": formatInstant(mismatch.detectedAt, locale: locale.identifier),
+                ],
+              ),
+            )
+            .font("caption-1")
+            .font("mono")
+            .selectable()
+            .id(mismatch.id)
+          }
+        }
+        .style(.warning)
+        .frame(width: .full)
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)") { await load() }
+  }
+}
+
+/// One figure of a balance line (`Figure`): its label and the amount.
+struct Figure: View {
+  let label: String
+  let value: String
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .xs) {
+      Text(label).font("caption-1").weight(.medium).foreground(.muted)
+      Text(value).font("headline").weight(.semibold).monospacedDigit().selectable()
+    }
+    .grow()
+    .frame(minWidth: "160")
+  }
+}
+
+/// The balance by currency and the informational FairCoin (`BalanceSummary`).
+struct BalanceSummary: View {
+  let balance: MoneyBalance
+
+  var body: some View {
+    let rows = balanceRows(balance)
+    let informational = informationalRows(balance)
+    let missing = String(localized: "money.notReported")
+    VStack(alignment: .leading, spacing: "2xl") {
+      PageSection(
+        title: String(localized: "balances.byCurrency"),
+        content: VStack(alignment: .leading, spacing: .none) {
+          if rows.isEmpty {
+            Text(String(localized: "balances.noFunds")).font("body-2").foreground(.muted)
+          } else {
+            for row in rows {
+              HStack(alignment: .top, spacing: .lg) {
+                Figure(label: String(localized: "balances.column.currency"), value: row.currency)
+                Figure(label: String(localized: "balances.available"), value: formatOptionalAmount(row.available, row.currency, missing: missing))
+                Figure(label: String(localized: "balances.pending"), value: formatOptionalAmount(row.pending, row.currency, missing: missing))
+              }
+              .wrap()
+              .padding(.vertical, .md)
+              .border(.border, .hairline, .bottom)
+              .id(row.currency)
+            }
+          }
+        },
+      )
+      if !informational.isEmpty {
+        PageSection(
+          title: String(localized: "balances.informational"),
+          description: String(localized: "balances.informationalHelp"),
+          content: VStack(alignment: .leading, spacing: .none) {
+            for row in informational {
+              HStack(alignment: .top, spacing: .lg) {
+                Figure(label: String(localized: "balances.column.currency"), value: row.currency)
+                Figure(label: String(localized: "balances.informational"), value: formatSignedAmount(row.amount, row.currency))
+              }
+              .wrap()
+              .padding(.vertical, .md)
+              .id(row.currency)
+            }
+          },
+        )
+      }
+    }
+  }
+}
+
+/// Every balance transaction, filtered by type, a page at a time (`Transactions`).
+struct Transactions: View {
+  let scope: DashboardScope
+  @State private var type = ALL_TYPES
+  @State private var rows: [BalanceTransaction] = []
+  @State private var hasMore = false
+  @State private var loading = true
+  @State private var loadingMore = false
+  @State private var failure: ErrorState? = none
+
+  func filter() -> String? { type == ALL_TYPES ? none : type }
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      let page = try await OrbitSession.shared.dashboard().balanceTransactions(scope, type: filter())
+      rows = page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func more() async {
+    guard let last = rows.last else { return }
+    loadingMore = true
+    do {
+      let page = try await OrbitSession.shared.dashboard().balanceTransactions(scope, type: filter(), startingAfter: last.id)
+      rows = rows + page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loadingMore = false
+  }
+
+  var body: some View {
+    PageSection(
+      title: String(localized: "balances.transactions"),
+      description: String(localized: "balances.transactionsIntro"),
+      actions: Choice(
+        label: String(localized: "balances.filter"),
+        value: type,
+        options: typeOptions(),
+        onChange: { next in type = next },
+        small: true,
+      )
+      .frame(width: "224"),
+      content: VStack(alignment: .leading, spacing: .lg) {
+        if loading {
+          PageSkeleton(kind: .table, rows: 3, label: String(localized: "balances.transactions"))
+        } else if let state = failure, rows.isEmpty {
+          StateView(state: state, onRetry: { Task { await load() } })
+        } else {
+          BalanceTransactionsTable(
+            transactions: rows,
+            empty: EmptyState(String(localized: "balances.empty.title")).style(.compact).description(String(localized: "balances.empty.body")),
+          )
+          ListFooter(count: rows.count, hasMore: hasMore, loading: loadingMore, onMore: { Task { await more() } })
+        }
+      },
+    )
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(type)") { await load() }
+  }
+}
+
+/// The page (`Balances`): the balance decides what is shown, a missing merchant or account each said once for the page.
+public struct Balances: View {
+  public let scope: DashboardScope
+  @State private var balance: MoneyBalance? = none
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      balance = try await OrbitSession.shared.dashboard().moneyBalance(scope)
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      if loading {
+        PageSkeleton(kind: .table, label: String(localized: "balances.title"))
+      } else if let state = failure {
+        StateView(state: state, onRetry: { Task { await load() } })
+      } else if let found = balance {
+        Mismatches(scope: scope)
+        BalanceSummary(balance: found)
+        Transactions(scope: scope)
+      } else {
+        // No fiat account: say so and point at Account, never a row of zeros.
+        AccountMissing(environment: scope.environment)
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)") { await load() }
+  }
+}

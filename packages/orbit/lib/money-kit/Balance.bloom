@@ -1,0 +1,109 @@
+// The balance as the money screens read it (`src/money/balance.ts`), and the amount helpers its forms need (`formatOptionalAmount`,
+// `parseAmountInput`, `exceedsBaseUnits` of `src/format/money.ts`). Exact always: amounts are added and compared as `BigInt`, typed
+// amounts become base units digit by digit, never through a `Double`.
+
+import OrbitApi
+import OrbitFormat
+
+/// One currency's line of the balance: each figure, or `none` when the balance has none in it.
+public struct BalanceRow: Equatable {
+  public let currency: String
+  public let available: String?
+  public let pending: String?
+}
+
+/// An informational (FairCoin) figure, or a payable one (`payableCurrencies`): a currency and its amount.
+public struct CurrencyAmount: Equatable {
+  public let currency: String
+  public let amount: String
+}
+
+/// One figure per currency, upper-cased; should one ever repeat, the two are added exactly.
+func byCurrency(_ amounts: [BalanceAmount]) -> [String: String] {
+  var out: [String: String] = [:]
+  for entry in amounts {
+    let currency = normalizeCurrency(entry.currency)
+    if let prior = out[currency], let a = BigInt.parse(prior), let b = BigInt.parse(entry.amount) {
+      out[currency] = (a + b).description
+    } else {
+      out[currency] = entry.amount
+    }
+  }
+  return out
+}
+
+/// The payable balance per currency, alphabetical. A currency present in only one of `available` and `pending` keeps `none` in the
+/// other: absent, not zero.
+public func balanceRows(_ balance: MoneyBalance) -> [BalanceRow] {
+  let available = byCurrency(balance.available)
+  let pending = byCurrency(balance.pending)
+  var currencies: Set<String> = Set()
+  for key in available.keys { currencies.insert(key) }
+  for key in pending.keys { currencies.insert(key) }
+  return Array(currencies).sorted().map { currency in BalanceRow(currency: currency, available: available[currency], pending: pending[currency]) }
+}
+
+/// FairCoin received into the merchant's wallet: on the books, never payable.
+public func informationalRows(_ balance: MoneyBalance) -> [CurrencyAmount] {
+  let figures = byCurrency(balance.informational)
+  return figures.keys.sorted().map { currency in CurrencyAmount(currency: currency, amount: figures[currency] ?? "0") }
+}
+
+/// The mismatches a later reconciliation run still sees, oldest first.
+public func unresolvedMismatches(_ mismatches: [ReconciliationMismatch]) -> [ReconciliationMismatch] {
+  mismatches.filter { $0.resolvedAt == none }.sorted { a, b in a.detectedAt < b.detectedAt }
+}
+
+/// The currencies a payout can be asked in: those with a POSITIVE available figure that Orbit can format, never FairCoin, which
+/// Orbit never holds.
+public func payableCurrencies(_ balance: MoneyBalance) -> [CurrencyAmount] {
+  var out: [CurrencyAmount] = []
+  for row in balanceRows(balance) {
+    guard let available = row.available, let value = BigInt.parse(available) else { continue }
+    if value.signum > 0 && row.currency != "FAIR" && ORBIT_CURRENCY_DECIMALS[row.currency] != none {
+      out.append(CurrencyAmount(currency: row.currency, amount: available))
+    }
+  }
+  return out
+}
+
+/// A ledger figure that may be missing: `none` is "not reported", never zero.
+public func formatOptionalAmount(_ amount: String?, _ currency: String, missing: String) -> String {
+  guard let amount = amount else { return missing }
+  return formatSignedAmount(amount, currency)
+}
+
+/// Whether `text` is one or more ASCII digits.
+func isDigits(_ text: String) -> Bool {
+  if text.isEmpty { return false }
+  for index in 0..<text.count {
+    let character = text[index..<(index + 1)]
+    if character < "0" || character > "9" { return false }
+  }
+  return true
+}
+
+/// What a person typed (`12.5`, `1,000.00`) as base units of `currency` (`"1250"`), exactly, or `none` when it is not a positive amount
+/// with at most the currency's decimals. Never through a float.
+public func parseAmountInput(_ text: String, _ currency: String) -> String? {
+  guard let decimals = ORBIT_CURRENCY_DECIMALS[normalizeCurrency(currency)] else { return none }
+  let cleaned = text.trimmed().replacingOccurrences(of: ",", with: "")
+  let parts = cleaned.components(separatedBy: ".")
+  if parts.count > 2 { return none }
+  let whole = parts[0]
+  let fraction = parts.count == 2 ? parts[1] : ""
+  if !isDigits(whole) { return none }
+  if !fraction.isEmpty && !isDigits(fraction) { return none }
+  if fraction.count > decimals { return none }
+  var padded = fraction
+  while padded.count < decimals { padded += "0" }
+  var units = whole + padded
+  while units.count > 1 && units.hasPrefix("0") { units = String(units.dropFirst()) }
+  return units == "0" ? none : units
+}
+
+/// Whether base-unit amount `a` is greater than `b` (both canonical, `b` may be negative).
+public func exceedsBaseUnits(_ a: String, _ b: String) -> Bool {
+  guard let left = BigInt.parse(a), let right = BigInt.parse(b) else { return false }
+  return right < left
+}

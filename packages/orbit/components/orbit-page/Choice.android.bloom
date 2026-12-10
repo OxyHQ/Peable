@@ -1,0 +1,48 @@
+// `Choice` on Android (`src/ui/Choice.tsx`): the Compose backend does not draw Bloom's `Picker` yet, so the choice is Bloom's menu with a
+// selection, its trigger the option in view. TODO(bloom: Picker on Compose): this file goes once Android draws `Picker` (`Choice.bloom`).
+
+/// One option of a `Choice`.
+public struct ChoiceOption: Equatable {
+  public let value: String
+  public let label: String
+}
+
+public struct Choice: View {
+  public let label: String
+  public let value: String?
+  public let options: [ChoiceOption]
+  public let onChange: (String) -> Void
+  public var placeholder: String? = none
+  public var disabled: Bool = false
+  public var small: Bool = false
+
+  func shown() -> String {
+    options.first(where: { $0.value == value })?.label ?? (placeholder ?? label)
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "6") {
+      Text(label).font("caption-1").weight(.medium).foreground(.muted)
+      Menu(
+        Button {
+          Text(shown()).lines(1)
+          Spacer()
+          Icon(.arrowDownS).size(.sm)
+        }
+        .style(.outline)
+        .size(small ? .sm : .md)
+        .disabled(disabled)
+        .frame(width: .full)
+        .label(label),
+      ) {
+        Section {
+          for option in options {
+            Item(option.label).tag(option.value).id(option.value)
+          }
+        }
+        .selection(Binding(get: value ?? "", set: { next in onChange(next) }))
+      }
+    }
+    .frame(width: .full)
+  }
+}

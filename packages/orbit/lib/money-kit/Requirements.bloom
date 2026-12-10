@@ -1,0 +1,112 @@
+// Requirement IDENTIFIERS (`individual.verification.document`) in a person's words (`src/money/requirements.ts`). The gateway forwards
+// the provider's identifiers and never their values; this is presentation only and decides nothing.
+
+/// What the provider is waiting on (`AccountRequirements`).
+public struct AccountRequirements: Codable, Equatable {
+  @CodingKey("currently_due") public var currentlyDue: [String] = []
+  @CodingKey("eventually_due") public var eventuallyDue: [String] = []
+  @CodingKey("past_due") public var pastDue: [String] = []
+  @CodingKey("pending_verification") public var pendingVerification: [String] = []
+  @CodingKey("disabled_reason") public var disabledReason: String? = none
+}
+
+/// The groups a screen shows, most urgent first. `disabled_reason` is shown apart.
+public let REQUIREMENT_GROUPS: [String] = ["past_due", "currently_due", "eventually_due", "pending_verification"]
+
+/// One group's identifiers.
+public func requirementGroup(_ requirements: AccountRequirements, _ group: String) -> [String] {
+  switch group {
+  case "past_due":
+    return requirements.pastDue
+  case "currently_due":
+    return requirements.currentlyDue
+  case "eventually_due":
+    return requirements.eventuallyDue
+  default:
+    return requirements.pendingVerification
+  }
+}
+
+/// Parts of a date or an address that are one thing to a person.
+let COLLAPSED_LEAVES: [String] = ["dob", "address"]
+
+/// The catalog keys an identifier may be worded by, longest first: the parts of a date or an address folded into the whole
+/// (`individual.dob.day` → `individual.dob`) and a provider person id read as "a person" (`person_1A2b.first_name` → `person`).
+public func catalogKeyCandidates(_ id: String) -> [String] {
+  var parts = id.components(separatedBy: ".")
+  if !parts.isEmpty && parts[0].hasPrefix("person_") { parts[0] = "person" }
+  var kept: [String] = []
+  for part in parts {
+    kept.append(part)
+    if COLLAPSED_LEAVES.contains(part) { break }
+  }
+  var candidates: [String] = []
+  var length = kept.count
+  while length > 0 {
+    candidates.append("requirement.\(kept[0..<length].joined(separator: "."))")
+    length -= 1
+  }
+  return candidates
+}
+
+/// `company.tax_id` → `Company › tax id`, for an identifier the catalog does not word.
+public func humanizeRequirement(_ id: String) -> String {
+  var words: [String] = []
+  for part in id.components(separatedBy: ".") {
+    let word = (part.hasPrefix("person_") ? "person" : part).replacingOccurrences(of: "_", with: " ")
+    if !word.isEmpty { words.append(word) }
+  }
+  guard let first = words.first else { return id }
+  let capitalized = first[0..<1].uppercased() + first[1...]
+  return ([capitalized] + Array(words.dropFirst())).joined(separator: " › ")
+}
+
+/// One identifier in words.
+public func requirementLabel(_ id: String) -> String {
+  for key in catalogKeyCandidates(id) {
+    let label = String(localized: key)
+    if label != key { return label }
+  }
+  return humanizeRequirement(id)
+}
+
+/// A group's identifiers in words, each said once (`dob.day` and `dob.month` are one date).
+public func requirementLabels(_ ids: [String]) -> [String] {
+  var out: [String] = []
+  for id in ids {
+    let label = requirementLabel(id)
+    if !out.contains(label) { out.append(label) }
+  }
+  return out
+}
+
+/// The provider's `disabled_reason` in words, or `none` when nothing is disabled.
+public func disabledReasonLabel(_ reason: String?) -> String? {
+  guard let reason = reason else { return none }
+  let key = "disabledReason.\(reason)"
+  let label = String(localized: key)
+  return label == key ? humanizeRequirement(reason) : label
+}
+
+/// Whether the provider is waiting on nothing at all.
+public func requirementsClear(_ requirements: AccountRequirements) -> Bool {
+  requirements.disabledReason == none && REQUIREMENT_GROUPS.allSatisfy { requirementGroup(requirements, $0).isEmpty }
+}
+
+/// What the onboarding button says.
+public enum OnboardingAction: String, Equatable {
+  case start
+  case resume
+  case update
+}
+
+/// `start` before the provider ever enabled anything with information still owed; `resume` while something is owed; `update` once
+/// nothing is: the same hosted page, to change what was sent.
+public func onboardingAction(chargesEnabled: Bool, payoutsEnabled: Bool, requirements: AccountRequirements) -> OnboardingAction {
+  let owed = !requirements.currentlyDue.isEmpty || !requirements.pastDue.isEmpty || !requirements.eventuallyDue.isEmpty
+  if !owed && chargesEnabled && payoutsEnabled { return .update }
+  if !chargesEnabled && !payoutsEnabled && owed {
+    return requirements.pendingVerification.isEmpty ? .start : .resume
+  }
+  return .resume
+}

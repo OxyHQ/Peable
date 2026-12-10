@@ -1,0 +1,34 @@
+// A labelled choice over plain value and label options (`src/ui/Choice.tsx`): the caption above Bloom's `Picker`.
+
+/// One option of a `Choice`.
+public struct ChoiceOption: Equatable {
+  public let value: String
+  public let label: String
+}
+
+/// A labelled Bloom picker over `{value, label}` options; `value` none shows the placeholder (the label by default).
+public struct Choice: View {
+  public let label: String
+  public let value: String?
+  public let options: [ChoiceOption]
+  public let onChange: (String) -> Void
+  public var placeholder: String? = none
+  public var disabled: Bool = false
+  public var small: Bool = false
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "6") {
+      Text(label).font("caption-1").weight(.medium).foreground(.muted)
+      Picker(Binding(get: value ?? "", set: { next in onChange(next) })) {
+        for option in options {
+          Option(option.value, option.label).id(option.value)
+        }
+      }
+      .placeholder(placeholder ?? label)
+      .size(small ? .sm : .md)
+      .disabled(disabled)
+      .label(label)
+    }
+    .frame(width: .full)
+  }
+}
