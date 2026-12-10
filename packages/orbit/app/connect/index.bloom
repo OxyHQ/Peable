@@ -1,0 +1,19 @@
+import Connect
+import OrbitPage
+
+/// Connect (`/connect`): a marketplace's sellers and every settlement paid to them.
+struct ConnectScreen: View {
+  var body: some View {
+    OrbitScreen(
+      title: String(localized: "connect.title"),
+      description: String(localized: "connect.description"),
+      content: { scope in
+        VStack(alignment: .leading, spacing: "2xl") {
+          Sellers(scope: scope)
+          Transfers(scope: scope, seller: none)
+        }
+        .id("\(scope.applicationId):\(scope.environment.rawValue)")
+      },
+    )
+  }
+}

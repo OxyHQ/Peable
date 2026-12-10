@@ -1,0 +1,11 @@
+import Connect
+import OrbitPage
+
+/// One seller (`/connect/<ca_…>`).
+struct SellerScreen: View {
+  let id: String
+
+  var body: some View {
+    OrbitScreen(title: String(localized: "connect.seller"), content: { scope in SellerDetail(scope: scope, id: id).id("\(scope.applicationId):\(scope.environment.rawValue):\(id)") })
+  }
+}

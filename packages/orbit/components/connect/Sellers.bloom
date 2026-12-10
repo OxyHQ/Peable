@@ -1,0 +1,223 @@
+// Connect (`app/(orbit)/connect/index.tsx`): a marketplace's sellers (open one, the list) and every settlement paid to them.
+
+import ConnectKit
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+
+/// Open a seller (`AddSeller`): its reference, the card half (country, business type) and the FairCoin half (the seller's Oxy user and
+/// the chain). One key per seller being opened, kept across retries of the same form.
+struct AddSeller: View {
+  let scope: DashboardScope
+  let onAdded: () -> Void
+  @State private var form = EMPTY_SELLER_FORM
+  @State private var invalid: String? = none
+  @State private var key = randomUUID()
+  @State private var busy = false
+
+  func hint(_ field: String, _ help: String) -> String {
+    invalid == field ? String(localized: "connect.add.invalid.\(field)") : String(localized: help)
+  }
+
+  func submit() {
+    switch buildSellerBody(form) {
+    case let .refused(field):
+      invalid = field
+    case let .ok(sent):
+      invalid = none
+      busy = true
+      Task {
+        do {
+          let account = try await OrbitSession.shared.dashboard().createConnectedAccount(scope, sent.json(), idempotencyKey: key)
+          toast.success(String(localized: "connect.add.done", args: ["ref": account.externalRef]))
+          form = EMPTY_SELLER_FORM
+          key = randomUUID()
+          onAdded()
+          push(href: sellerPath(account.id))
+        } catch {
+          toast.error(describeError(error, fallback: String(localized: "error.generic")))
+        }
+        busy = false
+      }
+    }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .lg) {
+      FormField(
+        label: String(localized: "connect.add.externalRef"),
+        value: form.externalRef,
+        onChange: { next in form.externalRef = next },
+        hint: hint("externalRef", "connect.add.externalRefHelp"),
+        placeholder: "store-42",
+        disabled: busy,
+        invalid: invalid == "externalRef",
+      )
+      VStack(alignment: .leading, spacing: .sm) {
+        Checkbox(Binding(get: form.card, set: { on in form.card = on }), String(localized: "connect.add.card")).disabled(busy)
+        if form.card {
+          VStack(alignment: .leading, spacing: .lg) {
+            FormField(
+              label: String(localized: "connect.add.country"),
+              value: form.country,
+              onChange: { next in form.country = next },
+              hint: hint("country", "connect.add.countryHelp"),
+              placeholder: "ES",
+              disabled: busy,
+              invalid: invalid == "country",
+              autocapitalize: .characters,
+            )
+            VStack(alignment: .leading, spacing: "6") {
+              Text(String(localized: "connect.add.businessType")).font("caption-1").weight(.medium).foreground(.muted)
+              Segmented(Binding(get: form.businessType, set: { next in form.businessType = next })) {
+                Option("company", String(localized: "account.create.company"))
+                Option("individual", String(localized: "account.create.individual"))
+              }
+              .size(.sm)
+              .disabled(busy)
+              .label(String(localized: "connect.add.businessType"))
+            }
+          }
+          .padding(.leading, "2xl")
+        }
+        Checkbox(Binding(get: form.faircoin, set: { on in form.faircoin = on }), String(localized: "connect.add.faircoin")).disabled(busy)
+        if form.faircoin {
+          VStack(alignment: .leading, spacing: .lg) {
+            FormField(
+              label: String(localized: "connect.add.oxyUserId"),
+              value: form.oxyUserId,
+              onChange: { next in form.oxyUserId = next },
+              hint: hint("oxyUserId", "connect.add.oxyUserIdHelp"),
+              disabled: busy,
+              invalid: invalid == "oxyUserId",
+            )
+            VStack(alignment: .leading, spacing: "6") {
+              Text(String(localized: "settings.network")).font("caption-1").weight(.medium).foreground(.muted)
+              Segmented(Binding(get: form.network, set: { next in form.network = next })) {
+                Option("testnet", "testnet")
+                Option("mainnet", "mainnet")
+              }
+              .size(.sm)
+              .disabled(busy)
+              .label(String(localized: "settings.network"))
+            }
+          }
+          .padding(.leading, "2xl")
+        }
+        if invalid == "rail" {
+          Text(String(localized: "connect.add.invalid.rail")).font("caption-1").foreground(.destructive)
+        }
+      }
+      HStack(alignment: .center, spacing: .none) {
+        Button(String(localized: "connect.add.submit")).style(.solid).loading(busy).onPress { submit() }
+      }
+      .justify(.end)
+      .frame(width: .full)
+    }
+    .padding(.bottom, .sm)
+  }
+}
+
+/// The sellers (`SellersTable`): reference, readiness, rails, id, created; a row opens the seller.
+struct SellersTable: View {
+  let sellers: [ConnectedAccount]
+  @Environment(\.locale) private var locale
+
+  var body: some View {
+    let lang = locale.identifier
+    Table {
+      TableHeader {
+        TableColumn(String(localized: "connect.column.seller")).share(3).minWidth("200")
+        TableColumn(String(localized: "connect.column.status")).share(2).minWidth("128")
+        TableColumn(String(localized: "connect.column.rails")).share(2).minWidth("128")
+        TableColumn(String(localized: "connect.column.id")).share(3).minWidth("200")
+        TableColumn(String(localized: "connect.column.created")).share(2).minWidth("160")
+      }
+      TableBody {
+        for seller in sellers {
+          let readiness = sellerReadiness(seller)
+          TableRow {
+            TableCell(seller.externalRef).share(3).minWidth("200")
+            TableCell(ConnectBadge(label: readinessLabel(readiness), tone: readinessTone(readiness))).share(2).minWidth("128")
+            TableCell(seller.rails.map { sellerRailLabel($0) }.joined(separator: ", ")).share(2).minWidth("128")
+            TableCell(Text(seller.id).font("body-2").font("mono").foreground(.muted).lines(1)).share(3).minWidth("200")
+            TableCell(Text(formatShortInstant(seller.created, locale: lang)).font("body-2").foreground(.muted).help(formatInstant(seller.created, locale: lang)))
+              .share(2)
+              .minWidth("160")
+          }
+          .onPress { push(href: sellerPath(seller.id)) }
+          .cursor(.pointer)
+          .label("\(String(localized: "connect.seller")) \(seller.id)")
+          .id(seller.id)
+        }
+      }
+    }
+    .minWidth("768")
+    .label(String(localized: "connect.sellers"))
+  }
+}
+
+/// The sellers' section (`Sellers`): open a seller, then the list.
+// TODO(orbit: dashboard permissions): the original shows the permission notice instead of the form without `money`; the scope does not read
+// the person's application permissions yet, so the gateway's refusal is what says no.
+public struct Sellers: View {
+  public let scope: DashboardScope
+  @State private var rows: [ConnectedAccount] = []
+  @State private var hasMore = false
+  @State private var loading = true
+  @State private var loadingMore = false
+  @State private var failure: ErrorState? = none
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      let page = try await OrbitSession.shared.dashboard().connectedAccounts(scope)
+      rows = page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func more() async {
+    guard let last = rows.last else { return }
+    loadingMore = true
+    do {
+      let page = try await OrbitSession.shared.dashboard().connectedAccounts(scope, startingAfter: last.id)
+      rows = rows + page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loadingMore = false
+  }
+
+  func content() -> View {
+    VStack(alignment: .leading, spacing: .lg) {
+      AddSeller(scope: scope, onAdded: { Task { await load() } })
+      if rows.isEmpty {
+        EmptyState(String(localized: "connect.sellers.empty.title")).style(.compact).description(String(localized: "connect.sellers.empty.body"))
+      } else {
+        SellersTable(sellers: rows)
+      }
+      ListFooter(count: rows.count, hasMore: hasMore, loading: loadingMore, onMore: { Task { await more() } })
+    }
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: .none) {
+      if loading {
+        PageSkeleton(kind: .table, label: String(localized: "connect.sellers"))
+      } else if let state = failure, rows.isEmpty {
+        StateView(state: state, onRetry: { Task { await load() } })
+      } else {
+        PageSection(title: String(localized: "connect.sellers"), description: String(localized: "connect.sellersIntro"), content: content())
+      }
+    }
+    .frame(width: .full)
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)") { await load() }
+  }
+}

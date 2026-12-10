@@ -1,0 +1,284 @@
+// One seller (`app/(orbit)/connect/[id].tsx`): its reference and readiness, onboarding links for the seller to open, what the provider
+// still wants, its settlements, beside its account's state and its FairCoin half.
+
+import ConnectKit
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+
+/// An attribute whose value is a view (a badge): the row `Field` draws, with a view where its text would be.
+// TODO(orbit: one Field): `OrbitPage.Field` takes text only; the original's `Field` takes any value.
+struct SellerViewField: View {
+  let label: String
+  let value: View
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: "2xs") {
+      Text(label).font("caption-1").weight(.medium).foreground(.muted)
+      value
+    }
+    .padding(.vertical, .sm)
+    .border(.border, .hairline, .bottom)
+    .frame(width: .full)
+  }
+}
+
+/// `charges_enabled` / `payouts_enabled`, as the provider reports them (`EnabledBadge`).
+struct EnabledBadge: View {
+  let enabled: Bool
+
+  var body: some View {
+    ConnectBadge(label: enabled ? String(localized: "account.enabled") : String(localized: "account.disabled"), tone: enabled ? .success : .danger)
+  }
+}
+
+/// A minted onboarding link, shown to be COPIED (`MintedLink`): it is the seller who opens it, not the marketplace. It is never stored: it
+/// expires within minutes at the provider (a FairCoin key link within the hour).
+struct MintedLink: View {
+  let link: SellerAccountLink
+  @Environment(\.locale) private var locale
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .sm) {
+      Text(link.url).font("body-2").font("mono").selectable()
+      Text(String(localized: "connect.link.expires", args: ["at": formatInstant(link.expiresAt, locale: locale.identifier)])).font("caption-1").foreground(.muted)
+      HStack(alignment: .center, spacing: .none) {
+        Button(String(localized: "action.copy")).style(.outline).size(.sm).onPress {
+          Task {
+            await Pasteboard.general.setString(link.url)
+            toast.success(String(localized: "connect.link.copied"))
+          }
+        }
+      }
+    }
+    .padding(.lg)
+    .border(.border, .hairline)
+    .corner(.xl)
+    .frame(width: .full)
+  }
+}
+
+/// Onboarding (`Onboarding`): a link per rail still to finish, for the seller to open.
+struct SellerOnboarding: View {
+  let scope: DashboardScope
+  let seller: ConnectedAccount
+  @State private var links: [String: SellerAccountLink] = [:]
+  @State private var minting: String? = none
+
+  func rails() -> [String] {
+    var out: [String] = []
+    if seller.rails.contains("card") { out.append("card") }
+    if seller.faircoin?.status == "pending" { out.append("faircoin") }
+    return out
+  }
+
+  func mint(_ rail: String) {
+    minting = rail
+    Task {
+      do {
+        let link = try await OrbitSession.shared.dashboard().createSellerLink(scope, seller.id, sellerLinkBody(orbitOrigin(), seller.id, rail).json())
+        links = links.setting(rail, link)
+      } catch {
+        toast.error(describeError(error, fallback: String(localized: "error.generic")))
+      }
+      minting = none
+    }
+  }
+
+  func content() -> View {
+    VStack(alignment: .leading, spacing: .lg) {
+      if rails().isEmpty {
+        Text(String(localized: "connect.onboarding.nothing")).font("body-2").foreground(.muted)
+      } else {
+        for rail in rails() {
+          VStack(alignment: .leading, spacing: .md) {
+            HStack(alignment: .center, spacing: .md) {
+              Button(String(localized: "connect.onboarding.\(rail)"))
+                .style(.outline)
+                .tint(.accent)
+                .size(.sm)
+                .loading(minting == rail)
+                .onPress { mint(rail) }
+              Text(String(localized: "connect.onboarding.\(rail)Help")).font("caption-1").foreground(.muted).grow().frame(minWidth: "192")
+            }
+            .wrap()
+            if let link = links[rail] { MintedLink(link: link) }
+          }
+          .id(rail)
+        }
+      }
+    }
+  }
+
+  var body: some View {
+    PageSection(title: String(localized: "connect.onboarding"), description: String(localized: "connect.onboarding.help"), content: content())
+  }
+}
+
+/// What the provider still wants of the seller's card account (`Requirements`).
+struct SellerRequirementsSection: View {
+  let seller: ConnectedAccount
+
+  func content() -> View {
+    let requirements = seller.requirements
+    VStack(alignment: .leading, spacing: .none) {
+      if requirementsClear(requirements) {
+        Text(String(localized: "account.requirements.allClear")).font("body-2").foreground(.muted)
+      } else {
+        if let reason = disabledReasonLabel(requirements.disabledReason) {
+          Field(label: String(localized: "account.requirements.disabledReason"), value: reason)
+        }
+        for group in REQUIREMENT_GROUPS {
+          let ids = requirementGroup(requirements, group)
+          if !ids.isEmpty {
+            Field(label: String(localized: "account.requirements.\(group)"), value: requirementLabels(ids).map { "• \($0)" }.joined(separator: "\n")).id(group)
+          }
+        }
+      }
+    }
+  }
+
+  var body: some View {
+    PageSection(title: String(localized: "account.requirements"), description: String(localized: "connect.requirementsIntro"), content: content())
+  }
+}
+
+/// The seller's account and its FairCoin half, in the side panel.
+// TODO(orbit: dashboard permissions): the original disables Refresh without `money` and shows the permission notice at the page's top.
+struct SellerAside: View {
+  let scope: DashboardScope
+  let seller: ConnectedAccount
+  let onRefreshed: (ConnectedAccount) -> Void
+  @State private var refreshing = false
+  @Environment(\.locale) private var locale
+
+  func refresh() {
+    refreshing = true
+    Task {
+      do {
+        let fresh = try await OrbitSession.shared.dashboard().refreshConnectedAccount(scope, seller.id)
+        onRefreshed(fresh)
+        toast.success(String(localized: "connect.refreshed"))
+      } catch {
+        toast.error(describeError(error, fallback: String(localized: "error.generic")))
+      }
+      refreshing = false
+    }
+  }
+
+  func status() -> View {
+    let card = seller.rails.contains("card")
+    let notSet = String(localized: "account.notSet")
+    let at = { (seconds: Int?) in formatInstant(seconds, locale: locale.identifier) }
+    VStack(alignment: .leading, spacing: .none) {
+      Field(label: String(localized: "connect.field.id"), value: seller.id, mono: true, stacked: true)
+      Field(label: String(localized: "connect.field.externalRef"), value: seller.externalRef, mono: true, stacked: true)
+      Field(label: String(localized: "connect.column.rails"), value: seller.rails.map { sellerRailLabel($0) }.joined(separator: ", "), stacked: true)
+      if card {
+        SellerViewField(label: String(localized: "connect.field.payable"), value: EnabledBadge(enabled: seller.payable))
+        SellerViewField(label: String(localized: "account.charges"), value: EnabledBadge(enabled: seller.chargesEnabled))
+        SellerViewField(label: String(localized: "account.payouts"), value: EnabledBadge(enabled: seller.payoutsEnabled))
+        SellerViewField(
+          label: String(localized: "account.capability.card_payments"),
+          value: ConnectBadge(label: capabilityLabel(seller.cardPaymentsCapability), tone: capabilityTone(seller.cardPaymentsCapability)),
+        )
+        SellerViewField(
+          label: String(localized: "account.capability.transfers"),
+          value: ConnectBadge(label: capabilityLabel(seller.transfersCapability), tone: capabilityTone(seller.transfersCapability)),
+        )
+        Field(label: String(localized: "account.country"), value: seller.country ?? notSet, stacked: true)
+        Field(label: String(localized: "account.defaultCurrency"), value: seller.defaultCurrency.map { $0.uppercased() } ?? notSet, stacked: true)
+      }
+      Field(
+        label: String(localized: "account.lastSynced"),
+        value: seller.lastSyncedAt == none ? String(localized: "account.never") : at(seller.lastSyncedAt),
+        stacked: true,
+      )
+      Field(label: String(localized: "connect.column.created"), value: at(seller.created), stacked: true)
+    }
+  }
+
+  func faircoin(_ half: ConnectedAccountFaircoin) -> View {
+    VStack(alignment: .leading, spacing: .none) {
+      Field(label: String(localized: "settings.network"), value: half.network, stacked: true)
+      Field(label: String(localized: "connect.field.faircoinStatus"), value: String(localized: "connect.faircoinStatus.\(half.status)"), stacked: true)
+      Field(label: String(localized: "connect.field.oxyUser"), value: half.oxyUserId, mono: true, stacked: true)
+      Field(
+        label: String(localized: "connect.field.registered"),
+        value: half.registeredAt == none ? String(localized: "account.never") : formatInstant(half.registeredAt, locale: locale.identifier),
+        stacked: true,
+      )
+    }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      PageSection(
+        title: String(localized: "account.status"),
+        actions: seller.rails.contains("card")
+          ? Button(String(localized: "connect.refresh")).style(.outline).size(.sm).loading(refreshing).onPress { refresh() }
+          : none,
+        content: status(),
+      )
+      if let half = seller.faircoin {
+        PageSection(title: String(localized: "connect.faircoin"), description: String(localized: "connect.faircoinIntro"), content: faircoin(half))
+      }
+    }
+  }
+}
+
+public struct SellerDetail: View {
+  public let scope: DashboardScope
+  public let id: String
+  @State private var seller: ConnectedAccount? = none
+  @State private var loading = true
+  @State private var failure: ErrorState? = none
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      seller = try await OrbitSession.shared.dashboard().connectedAccount(scope, id)
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func isNotFound(_ state: ErrorState) -> Bool {
+    if case .notFound(_, _) = state { return true }
+    return false
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      if loading {
+        PageSkeleton(kind: .detail, label: String(localized: "connect.seller"))
+      } else if let state = failure {
+        // A 404 for this object (a first run is the page gate's): it does not exist in this mode.
+        if isNotFound(state) {
+          NotFoundState(title: String(localized: "connect.notFound"))
+        } else {
+          StateView(state: state, onRetry: { Task { await load() } })
+        }
+      } else if let found = seller {
+        let readiness = sellerReadiness(found)
+        HStack(alignment: .center, spacing: .md) {
+          Text(found.externalRef).font("title-1").weight(.bold).selectable()
+          ConnectBadge(label: readinessLabel(readiness), tone: readinessTone(readiness))
+        }
+        .wrap()
+        DetailLayout(
+          main: VStack(alignment: .leading, spacing: "2xl") {
+            SellerOnboarding(scope: scope, seller: found)
+            if found.rails.contains("card") { SellerRequirementsSection(seller: found) }
+            Transfers(scope: scope, seller: found.id)
+          },
+          aside: SellerAside(scope: scope, seller: found, onRefreshed: { fresh in seller = fresh }),
+        )
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(id)") { await load() }
+  }
+}
