@@ -1,0 +1,251 @@
+// Branding and customer-email settings as pure data (`src/branding/brandingForm.ts`): the forms, their rules, the patches, and the
+// preview the screen draws. The value sets are restated from `@peable.to/shared-types` (`BRANDING_FONTS`, `BRANDING_BORDER_STYLES`,
+// `BRANDING_COLOR_PATTERN`, `DEFAULT_BRANDING`), as the original restates them; the tests pin them.
+// bloom:colour-data the merchant's own checkout colours, validated and previewed, never Orbit's theme
+
+import OrbitApi
+
+public let ORBIT_BRANDING_FONTS: [String] = ["system", "inter", "roboto", "open_sans", "lato", "source_sans", "noto_sans", "serif", "monospace"]
+
+public let ORBIT_BORDER_STYLES: [String] = ["rounded", "rectangular", "pill"]
+
+/// Peable's defaults (`DEFAULT_BRANDING`).
+public let ORBIT_DEFAULT_PRIMARY_COLOR = "#1f6feb"
+public let ORBIT_DEFAULT_ACCENT_COLOR = "#0b1f33"
+public let ORBIT_DEFAULT_FONT = "system"
+public let ORBIT_DEFAULT_BORDER_STYLE = "rounded"
+
+/// The CSS font stacks checkout renders each font with: the SDK's `FONT_STACKS`, so the preview reads like the real page.
+public let PREVIEW_FONT_STACKS: [String: String] = [
+  "system": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+  "inter": "Inter, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+  "roboto": "Roboto, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+  "open_sans": "\"Open Sans\", system-ui, -apple-system, \"Segoe UI\", sans-serif",
+  "lato": "Lato, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+  "source_sans": "\"Source Sans 3\", \"Source Sans Pro\", system-ui, sans-serif",
+  "noto_sans": "\"Noto Sans\", system-ui, -apple-system, sans-serif",
+  "serif": "Georgia, \"Times New Roman\", Times, serif",
+  "monospace": "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+]
+
+/// The SDK's `BORDER_RADII`.
+public let PREVIEW_RADII: [String: Double] = ["rounded": 8.0, "rectangular": 0.0, "pill": 999.0]
+
+/// The branding form as it is edited.
+public struct BrandingForm: Equatable {
+  public var useAvatarAsIcon: Bool = false
+  public var logo: String = ""
+  /// As typed; empty for Peable's default.
+  public var primaryColor: String = ""
+  public var accentColor: String = ""
+  /// `none` for Peable's default.
+  public var font: String? = none
+  public var borderStyle: String? = none
+  /// `https://…`, or empty for none.
+  public var termsOfServiceUrl: String = ""
+}
+
+/// A field the gateway would refuse, by its wire name.
+public enum BrandingFormError: String, Equatable {
+  case primaryColor = "primary_color"
+  case accentColor = "accent_color"
+  case logo = "logo"
+  case termsOfServiceUrl = "terms_of_service_url"
+}
+
+public func brandingFormOf(_ branding: MerchantBranding) -> BrandingForm {
+  BrandingForm(
+    useAvatarAsIcon: branding.useAvatarAsIcon,
+    logo: branding.logo ?? "",
+    primaryColor: branding.primaryColor ?? "",
+    accentColor: branding.accentColor ?? "",
+    font: branding.font,
+    borderStyle: branding.borderStyle,
+    termsOfServiceUrl: branding.termsOfServiceUrl ?? "",
+  )
+}
+
+/// An `https://` URL with a host, as the gateway accepts for terms of service.
+public func isHttpsUrl(_ text: String) -> Bool {
+  guard let url = URL.parse(text) else { return false }
+  return url.scheme == "https" && !url.host.isEmpty
+}
+
+/// What a typed colour is.
+public enum NormalizedColor: Equatable {
+  /// Empty: Peable's default.
+  case unset
+  /// `#rrggbb`, lowercase.
+  case color(String)
+  /// Anything else: refused.
+  case invalid
+}
+
+let HEX_DIGITS = "0123456789abcdef"
+
+/// A lowercase hexadecimal digit's value, or -1.
+func hexDigit(_ character: String) -> Int {
+  for index in 0..<HEX_DIGITS.count {
+    if HEX_DIGITS[index..<(index + 1)] == character { return index }
+  }
+  return -1
+}
+
+func isHex(_ text: String) -> Bool {
+  for index in 0..<text.count {
+    if hexDigit(text[index..<(index + 1)]) < 0 { return false }
+  }
+  return true
+}
+
+/// `#abc`, `ABCDEF`, ` #AbCdEf ` → `#aabbcc` / `#abcdef`; empty → `.unset`; anything else → `.invalid`.
+public func normalizeColor(_ text: String) -> NormalizedColor {
+  let trimmed = text.trimmed().lowercased()
+  if trimmed.isEmpty { return .unset }
+  let hex = trimmed.hasPrefix("#") ? String(trimmed.dropFirst()) : trimmed
+  if !isHex(hex) { return .invalid }
+  if hex.count == 3 {
+    var full = ""
+    for index in 0..<3 {
+      let digit = hex[index..<(index + 1)]
+      full += digit + digit
+    }
+    return .color("#\(full)")
+  }
+  return hex.count == 6 ? .color("#\(hex)") : .invalid
+}
+
+/// The colour itself, or `none` for both the default and a refusal.
+func colorValue(_ normalized: NormalizedColor) -> String? {
+  if case let .color(value) = normalized { return value }
+  return none
+}
+
+/// A `file_…` (purpose `business_logo`), as the Files API mints it.
+public func isFileId(_ text: String) -> Bool {
+  if !text.hasPrefix("file_") { return false }
+  let rest = String(text.dropFirst(5))
+  if rest.isEmpty || rest.count > 120 { return false }
+  let allowed = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+  for index in 0..<rest.count {
+    if !allowed.contains(rest[index..<(index + 1)]) { return false }
+  }
+  return true
+}
+
+/// What `buildBrandingPatch` answers: the fields that changed (`null` clears one to the default), or every field refused.
+public enum BrandingPatch: Equatable {
+  case ok([String: JSONValue])
+  case invalid([BrandingFormError])
+}
+
+func nullable(_ value: String?) -> JSONValue {
+  guard let text = value else { return JSONValue.null }
+  return String.encode(text)
+}
+
+/// The patch of what changed, or the fields that cannot be sent.
+public func buildBrandingPatch(_ current: MerchantBranding, _ form: BrandingForm) -> BrandingPatch {
+  var errors: [BrandingFormError] = []
+  let primary = normalizeColor(form.primaryColor)
+  let accent = normalizeColor(form.accentColor)
+  if primary == .invalid { errors.append(.primaryColor) }
+  if accent == .invalid { errors.append(.accentColor) }
+  let logo = form.logo.trimmed()
+  if !logo.isEmpty && !isFileId(logo) { errors.append(.logo) }
+  let terms = form.termsOfServiceUrl.trimmed()
+  if !terms.isEmpty && (!isHttpsUrl(terms) || terms.count > 2048) { errors.append(.termsOfServiceUrl) }
+  if !errors.isEmpty { return .invalid(errors) }
+  var patch: [String: JSONValue] = [:]
+  if form.useAvatarAsIcon != current.useAvatarAsIcon { patch["use_avatar_as_icon"] = Bool.encode(form.useAvatarAsIcon) }
+  let logoValue: String? = logo.isEmpty ? none : logo
+  if logoValue != current.logo { patch["logo"] = nullable(logoValue) }
+  let primaryValue = colorValue(primary)
+  if primaryValue != current.primaryColor { patch["primary_color"] = nullable(primaryValue) }
+  let accentValue = colorValue(accent)
+  if accentValue != current.accentColor { patch["accent_color"] = nullable(accentValue) }
+  if form.font != current.font { patch["font"] = nullable(form.font) }
+  if form.borderStyle != current.borderStyle { patch["border_style"] = nullable(form.borderStyle) }
+  let termsValue: String? = terms.isEmpty ? none : terms
+  if termsValue != current.termsOfServiceUrl { patch["terms_of_service_url"] = nullable(termsValue) }
+  return .ok(patch)
+}
+
+/// What the preview draws: the form's values where valid, Peable's defaults elsewhere.
+public struct BrandingPreviewValues: Equatable {
+  public let primaryColor: String
+  public let accentColor: String
+  /// The text colour that reads on `primaryColor` (WCAG relative luminance).
+  public let onPrimary: String
+  public let fontFamily: String
+  public let radius: Double
+  public let showIcon: Bool
+  public let showLogo: Bool
+}
+
+/// A `#rrggbb` channel at `offset` (1, 3 or 5), linearised.
+func channel(_ hex: String, _ offset: Int) -> Double {
+  let value = Double(hexDigit(hex[offset..<(offset + 1)]) * 16 + hexDigit(hex[(offset + 1)..<(offset + 2)])) / 255.0
+  return value <= 0.03928 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+}
+
+func luminance(_ hex: String) -> Double { 0.2126 * channel(hex, 1) + 0.7152 * channel(hex, 3) + 0.0722 * channel(hex, 5) }
+
+/// Black or white, whichever contrasts more with `background` (`#rrggbb`).
+public func readableOn(_ background: String) -> String {
+  let l = luminance(background)
+  // Contrast with white is 1.05/(l+0.05); with black (l+0.05)/0.05.
+  return 1.05 / (l + 0.05) >= (l + 0.05) / 0.05 ? "#ffffff" : "#000000"
+}
+
+public func brandingPreview(_ form: BrandingForm) -> BrandingPreviewValues {
+  let primary = colorValue(normalizeColor(form.primaryColor)) ?? ORBIT_DEFAULT_PRIMARY_COLOR
+  let accent = colorValue(normalizeColor(form.accentColor)) ?? ORBIT_DEFAULT_ACCENT_COLOR
+  let font = form.font ?? ORBIT_DEFAULT_FONT
+  let border = form.borderStyle ?? ORBIT_DEFAULT_BORDER_STYLE
+  return BrandingPreviewValues(
+    primaryColor: primary,
+    accentColor: accent,
+    onPrimary: readableOn(primary),
+    fontFamily: PREVIEW_FONT_STACKS[font] ?? PREVIEW_FONT_STACKS[ORBIT_DEFAULT_FONT] ?? "",
+    radius: PREVIEW_RADII[border] ?? 8.0,
+    showIcon: form.useAvatarAsIcon,
+    showLogo: !form.logo.trimmed().isEmpty,
+  )
+}
+
+/// The customer-email form as it is edited.
+public struct EmailSettingsForm: Equatable {
+  public var paymentReceipts: Bool = false
+  public var refundNotices: Bool = false
+  public var checkoutConfirmations: Bool = false
+  public var supportEmail: String = ""
+}
+
+public func emailSettingsFormOf(_ settings: MerchantEmailSettings) -> EmailSettingsForm {
+  EmailSettingsForm(
+    paymentReceipts: settings.paymentReceipts,
+    refundNotices: settings.refundNotices,
+    checkoutConfirmations: settings.checkoutConfirmations,
+    supportEmail: settings.supportEmail ?? "",
+  )
+}
+
+/// An email address as the original's pattern reads one (`^[^\s@]+@[^\s@]+\.[^\s@]+$`).
+public func isEmailAddress(_ text: String) -> Bool {
+  guard let pattern = try? Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$") else { return false }
+  return pattern.isMatch(text)
+}
+
+/// The patch of what changed; `none` when the support email is not an address.
+public func buildEmailSettingsPatch(_ current: MerchantEmailSettings, _ form: EmailSettingsForm) -> [String: JSONValue]? {
+  let support = form.supportEmail.trimmed()
+  if !support.isEmpty && (!isEmailAddress(support) || support.count > 254) { return none }
+  var patch: [String: JSONValue] = [:]
+  if form.paymentReceipts != current.paymentReceipts { patch["payment_receipts"] = Bool.encode(form.paymentReceipts) }
+  if form.refundNotices != current.refundNotices { patch["refund_notices"] = Bool.encode(form.refundNotices) }
+  if form.checkoutConfirmations != current.checkoutConfirmations { patch["checkout_confirmations"] = Bool.encode(form.checkoutConfirmations) }
+  let supportValue: String? = support.isEmpty ? none : support
+  if supportValue != current.supportEmail { patch["support_email"] = nullable(supportValue) }
+  return patch
+}

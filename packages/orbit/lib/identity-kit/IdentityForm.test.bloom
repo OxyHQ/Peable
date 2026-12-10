@@ -1,0 +1,96 @@
+import IdentityKit
+import OrbitApi
+
+func encoded(_ answer: VerificationBody) -> String {
+  switch answer {
+  case let .ok(json):
+    return JSON.encode(JSONValue.self, json)
+  case let .invalid(field):
+    return "invalid:\(field.rawValue)"
+  }
+}
+
+test("the restated value sets match shared-types") {
+  #expect(ORBIT_VERIFICATION_STATUSES == ["requires_input", "processing", "verified", "canceled"])
+  #expect(ORBIT_VERIFICATION_TYPES == ["document", "id_number"])
+  #expect(ORBIT_DOCUMENT_TYPES == ["driving_license", "id_card", "passport"])
+  #expect(ORBIT_VERIFICATION_CLIENT_REFERENCE_MAX == 255)
+  #expect(ORBIT_VERIFICATION_RETURN_URL_MAX == 2048)
+}
+
+test("an untouched form sends only the type") {
+  #expect(encoded(buildVerificationBody(VerificationForm())) == "{\"type\":\"document\"}")
+}
+
+test("sends the document options turned on, deduplicated, and the trimmed fields") {
+  var form = VerificationForm()
+  form.allowedTypes = ["passport", "passport", "id_card"]
+  form.requireLiveCapture = true
+  form.requireMatchingSelfie = true
+  form.returnUrl = " https://shop.example/verified "
+  form.clientReferenceId = " user_42 "
+  guard case let .ok(sent) = buildVerificationBody(form) else {
+    #expect(false)
+    return
+  }
+  #expect(sent["type"]?.string == "document")
+  let document = sent["options"]?["document"]
+  #expect(document?["allowed_types"]?.array?.map { $0.string ?? "" } == ["passport", "id_card"])
+  #expect(document?["require_live_capture"]?.bool == true)
+  #expect(document?["require_matching_selfie"]?.bool == true)
+  #expect(document?["require_id_number"] == none)
+  #expect(sent["return_url"]?.string == "https://shop.example/verified")
+  #expect(sent["client_reference_id"]?.string == "user_42")
+}
+
+test("never sends document options on an ID number session") {
+  var form = VerificationForm()
+  form.type = "id_number"
+  form.requireLiveCapture = true
+  form.allowedTypes = ["passport"]
+  #expect(encoded(buildVerificationBody(form)) == "{\"type\":\"id_number\"}")
+}
+
+test("refuses what the gateway would refuse") {
+  var form = VerificationForm()
+  form.returnUrl = "http://shop.example"
+  #expect(encoded(buildVerificationBody(form)) == "invalid:returnUrl")
+  var long = VerificationForm()
+  var tooLong = ""
+  for _ in 0..<256 { tooLong += "x" }
+  long.clientReferenceId = tooLong
+  #expect(encoded(buildVerificationBody(long)) == "invalid:clientReferenceId")
+  #expect(isReturnUrl("http://localhost:3000/back"))
+  #expect(!isReturnUrl("not a url"))
+}
+
+test("cancels only while requires_input and redacts anything not processing") {
+  #expect(verificationActions(status: "requires_input", redacted: false) == ["cancel", "redact"])
+  #expect(verificationActions(status: "processing", redacted: false) == [])
+  #expect(verificationActions(status: "verified", redacted: false) == ["redact"])
+  #expect(verificationActions(status: "canceled", redacted: false) == ["redact"])
+  #expect(verificationActions(status: "canceled", redacted: true) == [])
+  #expect(redactWaitsForProcessing(status: "processing", redacted: false))
+  #expect(!redactWaitsForProcessing(status: "verified", redacted: false))
+}
+
+test("shows the hosted link only while the person can still open it") {
+  let url = "https://verify.example/x"
+  #expect(hostedLinkOf(status: "requires_input", redacted: false, url: url) == url)
+  #expect(hostedLinkOf(status: "verified", redacted: false, url: url) == none)
+  #expect(hostedLinkOf(status: "requires_input", redacted: true, url: url) == none)
+}
+
+test("gives each status and check a tone") {
+  #expect(ORBIT_VERIFICATION_STATUSES.map { verificationStatusTone($0) } == ["warning", "info", "success", "neutral"])
+  #expect(checkStatusTone("verified") == "success")
+  #expect(checkStatusTone("unverified") == "danger")
+}
+
+test("names the two identity refusals and nothing else") {
+  let refusal = { (status: Int, code: String) in OrbitApiError(status: status, type: "api_error", message: "m", code: code) }
+  #expect(identityRefusalOf(refusal(503, "identity_unavailable")) == IdentityRefusal.unavailable)
+  #expect(identityRefusalOf(refusal(409, "verification_session_unexpected_state")) == IdentityRefusal.state)
+  #expect(identityRefusalOf(refusal(400, "parameter_invalid")) == none)
+  #expect(identityRefusalOf(none) == none)
+}

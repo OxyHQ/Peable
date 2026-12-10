@@ -1,0 +1,84 @@
+// Branding, customer emails and the business logo's upload (`dashboardApi.branding`, `.emailSettings`, `.files` of `src/api/dashboard.ts`):
+// how the merchant's checkout pages and emails look, which emails are sent, and the `file_…` a logo is uploaded as.
+
+/// The merchant's branding (`branding_settings`); a `none` colour, font or corner style is Peable's default.
+public struct MerchantBranding: Codable, Equatable {
+  @CodingKey("use_avatar_as_icon") public var useAvatarAsIcon: Bool = false
+  public let logo: String?
+  @CodingKey("primary_color") public let primaryColor: String?
+  @CodingKey("accent_color") public let accentColor: String?
+  public let font: String?
+  @CodingKey("border_style") public let borderStyle: String?
+  @CodingKey("terms_of_service_url") public let termsOfServiceUrl: String?
+  @CodingKey("updated_at") public let updatedAt: Int?
+}
+
+/// Which emails Peable sends the merchant's customers in this mode (`email_settings`).
+public struct MerchantEmailSettings: Codable, Equatable {
+  @CodingKey("payment_receipts") public var paymentReceipts: Bool = false
+  @CodingKey("refund_notices") public var refundNotices: Bool = false
+  @CodingKey("checkout_confirmations") public var checkoutConfirmations: Bool = false
+  @CodingKey("support_email") public let supportEmail: String?
+  @CodingKey("updated_at") public let updatedAt: Int?
+}
+
+/// The merchant as the branding page names it (the `merchant` object's `display_name`).
+public struct MerchantProfile: Codable, Equatable {
+  public let id: String
+  @CodingKey("display_name") public let displayName: String?
+}
+
+/// An uploaded file (`file_…`).
+public struct FileObject: Codable, Equatable {
+  public let id: String
+  public let purpose: String?
+  public let filename: String?
+  public let size: Int?
+}
+
+extension DashboardApi {
+  /// The merchant with its display name; `none` when the application has none in this mode (this route has no other 404).
+  public func merchantProfile(_ scope: DashboardScope) async throws -> MerchantProfile? {
+    do {
+      return try await transport.get(dashboardPath(scope, "/merchant"), query: scoped(scope), as: MerchantProfile.self)
+    } catch {
+      if let refusal = orbitApiError(error), refusal.status == 404 { return none }
+      throw error
+    }
+  }
+
+  public func branding(_ scope: DashboardScope) async throws -> MerchantBranding {
+    try await transport.get(dashboardPath(scope, "/branding"), query: scoped(scope), as: MerchantBranding.self)
+  }
+
+  /// Saves the fields `patch` names (`null` clears one to Peable's default).
+  public func updateBranding(_ scope: DashboardScope, _ patch: JSONValue) async throws -> MerchantBranding {
+    let response = try await transport.client.send(.post, dashboardPath(scope, "/branding"), query: scoped(scope), json: patch)
+    return try response.decode(MerchantBranding.self)
+  }
+
+  public func emailSettings(_ scope: DashboardScope) async throws -> MerchantEmailSettings {
+    try await transport.get(dashboardPath(scope, "/email_settings"), query: scoped(scope), as: MerchantEmailSettings.self)
+  }
+
+  public func updateEmailSettings(_ scope: DashboardScope, _ patch: JSONValue) async throws -> MerchantEmailSettings {
+    let response = try await transport.client.send(.post, dashboardPath(scope, "/email_settings"), query: scoped(scope), json: patch)
+    return try response.decode(MerchantEmailSettings.self)
+  }
+
+  /// Uploads a picked file for `purpose` as `multipart/form-data` (`purpose`, `file`); the bytes go from the picker to the gateway.
+  public func uploadFile(_ scope: DashboardScope, purpose: String, file: URL, name: String, mimeType: String?, onProgress: ((Double) -> Void)? = none) async throws -> FileObject {
+    let response = try await transport.client.upload(
+      .post,
+      dashboardPath(scope, "/files"),
+      file: file,
+      name: name,
+      field: "file",
+      mimeType: mimeType,
+      fields: ["purpose": purpose],
+      query: scoped(scope),
+      onProgress: onProgress,
+    )
+    return try response.decode(FileObject.self)
+  }
+}

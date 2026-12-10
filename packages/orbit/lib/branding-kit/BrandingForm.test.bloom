@@ -1,0 +1,118 @@
+// bloom:colour-data the merchant's own checkout colours under test
+import BrandingKit
+import OrbitApi
+
+let stored = MerchantBranding(
+  useAvatarAsIcon: true,
+  logo: none,
+  primaryColor: none,
+  accentColor: "#112233",
+  font: none,
+  borderStyle: "pill",
+  termsOfServiceUrl: none,
+  updatedAt: 1,
+)
+
+func patchOf(_ answer: BrandingPatch) -> [String: JSONValue] {
+  if case let .ok(patch) = answer { return patch }
+  return ["refused": Bool.encode(true)]
+}
+
+test("the restated values are the shared-types originals") {
+  #expect(ORBIT_BRANDING_FONTS == ["system", "inter", "roboto", "open_sans", "lato", "source_sans", "noto_sans", "serif", "monospace"])
+  #expect(ORBIT_BORDER_STYLES == ["rounded", "rectangular", "pill"])
+  #expect(ORBIT_DEFAULT_PRIMARY_COLOR == "#1f6feb")
+  #expect(ORBIT_DEFAULT_ACCENT_COLOR == "#0b1f33")
+  #expect(ORBIT_DEFAULT_FONT == "system")
+  #expect(ORBIT_DEFAULT_BORDER_STYLE == "rounded")
+  for font in ORBIT_BRANDING_FONTS {
+    #expect(PREVIEW_FONT_STACKS[font] != none)
+  }
+  for style in ORBIT_BORDER_STYLES {
+    #expect(PREVIEW_RADII[style] != none)
+  }
+}
+
+test("normalizeColor stores lowercase #rrggbb and expands the short form") {
+  #expect(normalizeColor(" #AbCdEf ") == NormalizedColor.color("#abcdef"))
+  #expect(normalizeColor("ABC") == NormalizedColor.color("#aabbcc"))
+  #expect(normalizeColor("") == NormalizedColor.unset)
+  #expect(normalizeColor("red") == NormalizedColor.invalid)
+  #expect(normalizeColor("#12345") == NormalizedColor.invalid)
+  #expect(normalizeColor("url(x)") == NormalizedColor.invalid)
+}
+
+test("buildBrandingPatch sends only what changed") {
+  var form = brandingFormOf(stored)
+  form.primaryColor = "#FF0000"
+  form.font = "serif"
+  let patch = patchOf(buildBrandingPatch(stored, form))
+  #expect(patch.count == 2)
+  #expect(patch["primary_color"]?.string == "#ff0000")
+  #expect(patch["font"]?.string == "serif")
+  #expect(patchOf(buildBrandingPatch(stored, brandingFormOf(stored))).isEmpty)
+}
+
+test("buildBrandingPatch clears to the default with null") {
+  var form = brandingFormOf(stored)
+  form.accentColor = ""
+  form.borderStyle = none
+  form.useAvatarAsIcon = false
+  form.logo = "file_1"
+  form.termsOfServiceUrl = " https://shop.example/terms "
+  let patch = patchOf(buildBrandingPatch(stored, form))
+  #expect(patch.count == 5)
+  #expect(patch["use_avatar_as_icon"]?.bool == false)
+  #expect(patch["logo"]?.string == "file_1")
+  #expect(patch["accent_color"] == JSONValue.null)
+  #expect(patch["border_style"] == JSONValue.null)
+  #expect(patch["terms_of_service_url"]?.string == "https://shop.example/terms")
+}
+
+test("buildBrandingPatch names every field it refuses") {
+  var form = brandingFormOf(stored)
+  form.primaryColor = "blue"
+  form.accentColor = "#zzzzzz"
+  form.logo = "a b"
+  form.termsOfServiceUrl = "http://shop.example/terms"
+  #expect(buildBrandingPatch(stored, form) == BrandingPatch.invalid([.primaryColor, .accentColor, .logo, .termsOfServiceUrl]))
+}
+
+test("the preview draws defaults where nothing valid is set") {
+  var form = brandingFormOf(stored)
+  form.primaryColor = "nope"
+  let preview = brandingPreview(form)
+  #expect(preview.primaryColor == "#1f6feb")
+  #expect(preview.accentColor == "#112233")
+  #expect(preview.onPrimary == "#ffffff")
+  #expect(preview.fontFamily == PREVIEW_FONT_STACKS["system"])
+  #expect(preview.radius == 999.0)
+  #expect(preview.showIcon)
+  #expect(!preview.showLogo)
+}
+
+test("the preview picks the readable text colour") {
+  #expect(readableOn("#ffffff") == "#000000")
+  #expect(readableOn("#ffeb3b") == "#000000")
+  #expect(readableOn("#000000") == "#ffffff")
+  #expect(readableOn("#0b1f33") == "#ffffff")
+}
+
+let settings = MerchantEmailSettings(paymentReceipts: true, refundNotices: true, checkoutConfirmations: false, supportEmail: none, updatedAt: none)
+
+test("the email settings patch what changed") {
+  var form = emailSettingsFormOf(settings)
+  form.refundNotices = false
+  form.supportEmail = " help@shop.example "
+  let patch = buildEmailSettingsPatch(settings, form) ?? [:]
+  #expect(patch.count == 2)
+  #expect(patch["refund_notices"]?.bool == false)
+  #expect(patch["support_email"]?.string == "help@shop.example")
+  #expect(buildEmailSettingsPatch(settings, emailSettingsFormOf(settings))?.isEmpty == true)
+}
+
+test("the email settings refuse a support email that is not an address") {
+  var form = emailSettingsFormOf(settings)
+  form.supportEmail = "help"
+  #expect(buildEmailSettingsPatch(settings, form) == none)
+}
