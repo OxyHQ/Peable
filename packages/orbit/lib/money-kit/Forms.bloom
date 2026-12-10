@@ -1,0 +1,187 @@
+// The money forms (`src/money/forms.ts`): a payout instruction and its kept idempotency key, the payout schedule, opening the account
+// and its onboarding link. Each builder answers the wire body or why not, before anything is sent.
+
+import OrbitApi
+import OrbitFormat
+
+// --- Pay out -------------------------------------------------------------
+
+/// Why a payout cannot be asked for.
+public enum PayoutFormError: String, Equatable {
+  case amount
+  case currency
+  case exceeds
+}
+
+/// The `POST …/payouts` body: base units and an upper-case currency.
+public struct PayoutBody: Codable, Equatable {
+  public let amount: String
+  public let currency: String
+}
+
+/// What `buildPayoutBody` answered: the body, or the error.
+public struct PayoutBuild: Equatable {
+  public var body: PayoutBody? = none
+  public var error: PayoutFormError? = none
+}
+
+/// The `POST …/payouts` body, or why not. `available` is the payable figure per currency (`payableCurrencies`): asking for more is
+/// refused here, so the merchant is told before the provider is asked. FairCoin is never payable.
+public func buildPayoutBody(amount: String, currency: String, available: [CurrencyAmount]) -> PayoutBuild {
+  let code = normalizeCurrency(currency)
+  guard let balance = available.first(where: { $0.currency == code }), code != "FAIR", ORBIT_CURRENCY_DECIMALS[code] != none else {
+    return PayoutBuild(error: .currency)
+  }
+  guard let units = parseAmountInput(amount, code) else { return PayoutBuild(error: .amount) }
+  if exceedsBaseUnits(units, balance.amount) { return PayoutBuild(error: .exceeds) }
+  return PayoutBuild(body: PayoutBody(amount: units, currency: code))
+}
+
+/// The body as the gateway reads it.
+public func payoutBodyJSON(_ body: PayoutBody) -> JSONValue {
+  jsonObject(["amount": String.encode(body.amount), "currency": String.encode(body.currency)])
+}
+
+/// A payout instruction kept with its `Idempotency-Key` until its outcome is known.
+public struct PendingPayout: Codable, Equatable {
+  public let key: String
+  public let body: PayoutBody
+}
+
+/// Where a scope's unanswered payout instruction is kept across reloads.
+public func pendingPayoutStorageKey(applicationId: String, environment: String) -> String {
+  "peable-orbit:pending-payout:\(applicationId):\(environment)"
+}
+
+/// A stored pending payout, read defensively: anything malformed is no pending payout.
+public func parsePendingPayout(_ raw: String?) -> PendingPayout? {
+  guard let raw = raw, !raw.isEmpty else { return none }
+  guard let value = try? JSON.decode(PendingPayout.self, from: raw) else { return none }
+  let amount = value.body.amount
+  if !isBaseUnits(amount) || amount == "0" { return none }
+  let currency = normalizeCurrency(value.body.currency)
+  if ORBIT_CURRENCY_DECIMALS[currency] == none || currency == "FAIR" { return none }
+  return PendingPayout(key: value.key, body: PayoutBody(amount: amount, currency: currency))
+}
+
+/// Whether a refusal with this HTTP status (`none`: no answer at all) may still have been executed, so the SAME key must be retried
+/// rather than a new instruction made. A 4xx is the gateway's answer: nothing was paid out.
+public func outcomeUnknownForStatus(_ status: Int?) -> Bool {
+  guard let status = status else { return true }
+  return status == 0 || status >= 500
+}
+
+/// Whether a failed payout instruction may still have been executed (`payoutOutcomeUnknown`).
+public func payoutOutcomeUnknown(_ error: Error) -> Bool {
+  outcomeUnknownForStatus(orbitApiError(error)?.status)
+}
+
+/// Decimal places the amount field takes for `currency` (for the hint).
+public func amountDecimals(_ currency: String) -> Int { ORBIT_CURRENCY_DECIMALS[normalizeCurrency(currency)] ?? 0 }
+
+// --- Payout schedule -----------------------------------------------------
+
+/// What the schedule form holds: the interval, the delay in days as typed (empty keeps the provider's), the weekly anchor (empty for
+/// none), the day of the month as typed.
+public struct ScheduleForm: Equatable {
+  public var interval: String
+  public var delayDays: String
+  public var weeklyAnchor: String
+  public var monthlyAnchor: String
+}
+
+public enum ScheduleFormError: String, Equatable {
+  case delay
+  case weekly
+  case monthly
+}
+
+/// What `buildScheduleBody` answered.
+public struct ScheduleBuild: Equatable {
+  public var body: JSONValue? = none
+  public var error: ScheduleFormError? = none
+}
+
+public func formFromSchedule(_ schedule: PayoutSchedule?) -> ScheduleForm {
+  ScheduleForm(
+    interval: schedule?.interval ?? "manual",
+    delayDays: schedule?.delayDays.map { "\($0)" } ?? "",
+    weeklyAnchor: schedule?.weeklyAnchor ?? "",
+    monthlyAnchor: schedule?.monthlyAnchor.map { "\($0)" } ?? "",
+  )
+}
+
+/// A whole number within `[min, max]`, or `none`.
+func wholeIn(_ text: String, _ min: Int, _ max: Int) -> Int? {
+  let trimmed = text.trimmed()
+  if !isDigits(trimmed) || trimmed.count > 9 { return none }
+  guard let value = Int(trimmed) else { return none }
+  return value >= min && value <= max ? value : none
+}
+
+public let MAX_DELAY_DAYS = 365
+
+/// `POST …/account` with `settings.payouts.schedule`, carrying only the anchor its interval uses: the provider refuses a weekly anchor
+/// on a monthly schedule.
+public func buildScheduleBody(_ form: ScheduleForm) -> ScheduleBuild {
+  var schedule: [String: JSONValue] = ["interval": String.encode(form.interval)]
+  if !form.delayDays.trimmed().isEmpty {
+    guard let delay = wholeIn(form.delayDays, 1, MAX_DELAY_DAYS) else { return ScheduleBuild(error: .delay) }
+    schedule["delay_days"] = Int.encode(delay)
+  }
+  if form.interval == "weekly" {
+    if form.weeklyAnchor.isEmpty || !ORBIT_WEEKLY_ANCHORS.contains(form.weeklyAnchor) { return ScheduleBuild(error: .weekly) }
+    schedule["weekly_anchor"] = String.encode(form.weeklyAnchor)
+  }
+  if form.interval == "monthly" {
+    guard let day = wholeIn(form.monthlyAnchor, 1, 31) else { return ScheduleBuild(error: .monthly) }
+    schedule["monthly_anchor"] = Int.encode(day)
+  }
+  return ScheduleBuild(body: jsonObject(["settings": jsonObject(["payouts": jsonObject(["schedule": jsonObject(schedule)])])]))
+}
+
+// --- Opening the account -------------------------------------------------
+
+/// The first `POST …/account`: an ISO 3166-1 alpha-2 country, upper-cased, and the business type (`individual` or `company`); `none`
+/// for anything that is not two letters.
+public func buildCreateAccountBody(country: String, businessType: String) -> JSONValue? {
+  let code = country.trimmed().uppercased()
+  if code.count != 2 { return none }
+  for index in 0..<2 {
+    let letter = code[index..<(index + 1)]
+    if letter < "A" || letter > "Z" { return none }
+  }
+  return jsonObject(["country": String.encode(code), "business_type": String.encode(businessType)])
+}
+
+// --- Onboarding link -----------------------------------------------------
+
+/// Where Orbit's Account page lives, so the provider sends the merchant back to it.
+public let ACCOUNT_PATH = "/account"
+
+/// The `POST …/account_links` body: both URLs point back at Orbit's Account page; `refresh_url` marks an expired link so the page can
+/// mint a fresh one. Always `account_onboarding`.
+public func onboardingLinkBody(_ origin: String) -> JSONValue {
+  var base = origin
+  while base.hasSuffix("/") { base = String(base.dropLast()) }
+  return jsonObject([
+    "return_url": String.encode("\(base)\(ACCOUNT_PATH)"),
+    "refresh_url": String.encode("\(base)\(ACCOUNT_PATH)?refresh=1"),
+    "type": String.encode("account_onboarding"),
+  ])
+}
+
+/// The origin of a URL (`https://orbit.peable.to/x` → `https://orbit.peable.to`), or it unchanged.
+public func originOf(_ url: String) -> String {
+  let trimmed = url.trimmed()
+  let scheme = trimmed.components(separatedBy: "://")
+  if scheme.count < 2 || scheme[0].isEmpty { return trimmed }
+  let rest = trimmed.droppingPrefix("\(scheme[0])://")
+  var host = ""
+  for index in 0..<rest.count {
+    let character = rest[index..<(index + 1)]
+    if character == "/" || character == "?" || character == "#" { break }
+    host += character
+  }
+  return host.isEmpty ? trimmed : "\(scheme[0])://\(host)"
+}

@@ -1,0 +1,256 @@
+import MoneyKit
+import OrbitApi
+
+// --- balance (`balance.test.ts`) ---------------------------------------------
+
+func sampleBalance(available: [BalanceAmount]? = none) -> MoneyBalance {
+  MoneyBalance(
+    available: available ?? [BalanceAmount(amount: "12500", currency: "eur"), BalanceAmount(amount: "0", currency: "usd")],
+    pending: [BalanceAmount(amount: "-300", currency: "EUR"), BalanceAmount(amount: "900", currency: "gbp")],
+    informational: [BalanceAmount(amount: "100000000", currency: "FAIR")],
+  )
+}
+
+test("lines up available and pending per currency, keeping an absent figure absent") {
+  #expect(balanceRows(sampleBalance()) == [
+    BalanceRow(currency: "EUR", available: "12500", pending: "-300"),
+    BalanceRow(currency: "GBP", available: none, pending: "900"),
+    BalanceRow(currency: "USD", available: "0", pending: none),
+  ])
+}
+
+test("is empty for a balance with nothing in it, rather than inventing zeros") {
+  #expect(balanceRows(MoneyBalance()).isEmpty)
+}
+
+test("keeps FairCoin apart from the payable balance") {
+  #expect(informationalRows(sampleBalance()) == [CurrencyAmount(currency: "FAIR", amount: "100000000")])
+  #expect(!balanceRows(sampleBalance()).contains(where: { $0.currency == "FAIR" }))
+}
+
+test("adds a repeated currency exactly") {
+  let balance = MoneyBalance(available: [BalanceAmount(amount: "9007199254740993", currency: "EUR"), BalanceAmount(amount: "7", currency: "eur")])
+  #expect(balanceRows(balance)[0].available == "9007199254741000")
+}
+
+test("keeps the mismatches still seen, oldest first") {
+  let found = unresolvedMismatches([
+    ReconciliationMismatch(id: "b", kind: "amount_mismatch", objectId: none, detectedAt: 20, resolvedAt: none),
+    ReconciliationMismatch(id: "a", kind: "amount_mismatch", objectId: none, detectedAt: 10, resolvedAt: 15),
+    ReconciliationMismatch(id: "c", kind: "amount_mismatch", objectId: none, detectedAt: 5, resolvedAt: none),
+  ])
+  #expect(found.map { $0.id } == ["c", "b"])
+}
+
+test("offers only a positive available figure in a currency Orbit can format") {
+  #expect(payableCurrencies(sampleBalance()) == [CurrencyAmount(currency: "EUR", amount: "12500")])
+}
+
+test("offers nothing when every figure is zero or negative") {
+  #expect(payableCurrencies(sampleBalance(available: [BalanceAmount(amount: "-10", currency: "eur")])).isEmpty)
+}
+
+test("never offers FairCoin, even if it appeared as available") {
+  #expect(payableCurrencies(sampleBalance(available: [BalanceAmount(amount: "5", currency: "FAIR")])).isEmpty)
+}
+
+test("a missing ledger figure is said, never zero") {
+  #expect(formatOptionalAmount(none, "EUR", missing: "Not reported") == "Not reported")
+  #expect(formatOptionalAmount("-500", "EUR", missing: "Not reported") == "-5.00 EUR")
+}
+
+// --- forms (`forms.test.ts`) -------------------------------------------------
+
+let AVAILABLE = [CurrencyAmount(currency: "EUR", amount: "12500")]
+
+test("turns the typed amount into exact base units") {
+  #expect(buildPayoutBody(amount: "100.5", currency: "eur", available: AVAILABLE).body == PayoutBody(amount: "10050", currency: "EUR"))
+  #expect(buildPayoutBody(amount: "125", currency: "EUR", available: AVAILABLE).body == PayoutBody(amount: "12500", currency: "EUR"))
+  #expect(buildPayoutBody(amount: "1,00.5", currency: "EUR", available: AVAILABLE).body == PayoutBody(amount: "10050", currency: "EUR"))
+}
+
+test("refuses a zero, a negative, too many decimals or text") {
+  for amount in ["0", "0.00", "-1", "1.005", "ten", ""] {
+    #expect(buildPayoutBody(amount: amount, currency: "EUR", available: AVAILABLE).error == PayoutFormError.amount)
+  }
+}
+
+test("refuses more than is available, before the provider is asked") {
+  #expect(buildPayoutBody(amount: "125.01", currency: "EUR", available: AVAILABLE).error == PayoutFormError.exceeds)
+}
+
+test("refuses a currency with no available balance, and FairCoin always") {
+  #expect(buildPayoutBody(amount: "1", currency: "USD", available: AVAILABLE).error == PayoutFormError.currency)
+  #expect(buildPayoutBody(amount: "1", currency: "FAIR", available: [CurrencyAmount(currency: "FAIR", amount: "1")]).error == PayoutFormError.currency)
+}
+
+test("knows how many decimals the field takes") {
+  #expect(amountDecimals("eur") == 2)
+  #expect(amountDecimals("jpy") == 0)
+}
+
+test("keeps a pending payout per scope and reads it back defensively") {
+  #expect(pendingPayoutStorageKey(applicationId: "app_1", environment: "production") == "peable-orbit:pending-payout:app_1:production")
+  let stored = "{\"key\":\"k1\",\"body\":{\"amount\":\"100\",\"currency\":\"eur\"}}"
+  #expect(parsePendingPayout(stored) == PendingPayout(key: "k1", body: PayoutBody(amount: "100", currency: "EUR")))
+  for raw in [
+    "",
+    "not json",
+    "{}",
+    "{\"key\":\"k\",\"body\":{\"amount\":\"0\",\"currency\":\"EUR\"}}",
+    "{\"key\":\"k\",\"body\":{\"amount\":\"1\",\"currency\":\"FAIR\"}}",
+  ] {
+    #expect(parsePendingPayout(raw) == none)
+  }
+  #expect(parsePendingPayout(none) == none)
+}
+
+test("retries the same key only when the outcome is unknown") {
+  #expect(outcomeUnknownForStatus(none))
+  #expect(outcomeUnknownForStatus(502))
+  #expect(outcomeUnknownForStatus(0))
+  #expect(!outcomeUnknownForStatus(400))
+}
+
+test("starts the schedule form from what the provider reported") {
+  let form = formFromSchedule(PayoutSchedule(interval: "weekly", delayDays: 7, weeklyAnchor: "friday", monthlyAnchor: none))
+  #expect(form == ScheduleForm(interval: "weekly", delayDays: "7", weeklyAnchor: "friday", monthlyAnchor: ""))
+  #expect(formFromSchedule(none).interval == "manual")
+}
+
+func scheduleOf(_ built: ScheduleBuild) -> JSONValue? { built.body?["settings"]?["payouts"]?["schedule"] }
+
+test("sends only the anchor its interval uses") {
+  let weekly = scheduleOf(buildScheduleBody(ScheduleForm(interval: "weekly", delayDays: "", weeklyAnchor: "monday", monthlyAnchor: "15")))
+  #expect(weekly?["interval"]?.string == "weekly")
+  #expect(weekly?["weekly_anchor"]?.string == "monday")
+  #expect(weekly?["monthly_anchor"] == none)
+  #expect(weekly?["delay_days"] == none)
+  let monthly = scheduleOf(buildScheduleBody(ScheduleForm(interval: "monthly", delayDays: "3", weeklyAnchor: "monday", monthlyAnchor: "31")))
+  #expect(monthly?["delay_days"]?.number == 3.0)
+  #expect(monthly?["monthly_anchor"]?.number == 31.0)
+  #expect(monthly?["weekly_anchor"] == none)
+  let manual = scheduleOf(buildScheduleBody(ScheduleForm(interval: "manual", delayDays: "", weeklyAnchor: "", monthlyAnchor: "")))
+  #expect(manual?["interval"]?.string == "manual")
+  #expect(manual?["weekly_anchor"] == none)
+}
+
+test("refuses a bad delay or a missing anchor") {
+  #expect(buildScheduleBody(ScheduleForm(interval: "daily", delayDays: "0", weeklyAnchor: "", monthlyAnchor: "")).error == ScheduleFormError.delay)
+  #expect(buildScheduleBody(ScheduleForm(interval: "daily", delayDays: "400", weeklyAnchor: "", monthlyAnchor: "")).error == ScheduleFormError.delay)
+  #expect(buildScheduleBody(ScheduleForm(interval: "daily", delayDays: "1.5", weeklyAnchor: "", monthlyAnchor: "")).error == ScheduleFormError.delay)
+  #expect(buildScheduleBody(ScheduleForm(interval: "weekly", delayDays: "", weeklyAnchor: "", monthlyAnchor: "")).error == ScheduleFormError.weekly)
+  #expect(buildScheduleBody(ScheduleForm(interval: "monthly", delayDays: "", weeklyAnchor: "", monthlyAnchor: "32")).error == ScheduleFormError.monthly)
+}
+
+test("opens the account with an upper-cased two-letter country") {
+  let body = buildCreateAccountBody(country: " es ", businessType: "individual")
+  #expect(body?["country"]?.string == "ES")
+  #expect(body?["business_type"]?.string == "individual")
+  for country in ["", "ESP", "E1", "España"] {
+    #expect(buildCreateAccountBody(country: country, businessType: "company") == none)
+  }
+}
+
+test("sends the merchant back to the Account page, and marks a refresh") {
+  let body = onboardingLinkBody("https://orbit.peable.to/")
+  #expect(body["return_url"]?.string == "https://orbit.peable.to/account")
+  #expect(body["refresh_url"]?.string == "https://orbit.peable.to/account?refresh=1")
+  #expect(body["type"]?.string == "account_onboarding")
+}
+
+test("takes the origin of a configured URL") {
+  #expect(originOf("https://orbit.peable.to/callback?x=1") == "https://orbit.peable.to")
+  #expect(originOf("http://localhost:8082") == "http://localhost:8082")
+}
+
+// --- requirements (`requirements.test.ts`) -----------------------------------
+//
+// `bloom test` does not load the app's `locales/` catalogs (`String(localized:)` answers the key), so the words themselves are
+// checked as the catalog keys an identifier is looked up by, and the fallback as the words it makes.
+
+test("looks a known identifier up by its own key, longest first") {
+  #expect(catalogKeyCandidates("external_account") == ["requirement.external_account"])
+  #expect(catalogKeyCandidates("individual.verification.document") == [
+    "requirement.individual.verification.document",
+    "requirement.individual.verification",
+    "requirement.individual",
+  ])
+}
+
+test("folds the parts of a date or an address into the whole") {
+  #expect(catalogKeyCandidates("individual.dob.day") == ["requirement.individual.dob", "requirement.individual"])
+  #expect(catalogKeyCandidates("company.address.line1") == ["requirement.company.address", "requirement.company"])
+}
+
+test("reads a provider person id as a person, never showing it") {
+  #expect(catalogKeyCandidates("person_1AbC.first_name") == ["requirement.person.first_name", "requirement.person"])
+  #expect(!requirementLabel("person_1AbC.first_name").contains("1AbC"))
+}
+
+test("falls back to the identifier in words") {
+  #expect(requirementLabel("settings.payments.thing") == "Settings › payments › thing")
+}
+
+test("says each requirement once") {
+  #expect(requirementLabels(["company.tax_id", "company.tax_id", "company.name"]) == ["Company › tax id", "Company › name"])
+}
+
+test("capitalizes the first part and spaces the underscores") {
+  #expect(humanizeRequirement("company.tax_id") == "Company › tax id")
+}
+
+test("words the provider's disabled reason, or none when nothing is disabled") {
+  #expect(disabledReasonLabel(none) == none)
+  #expect(disabledReasonLabel("something_new") == "Something new")
+}
+
+test("is clear only with nothing owed, nothing being verified and nothing disabled") {
+  #expect(requirementsClear(AccountRequirements()))
+  #expect(!requirementsClear(AccountRequirements(pendingVerification: ["x"])))
+  #expect(!requirementsClear(AccountRequirements(disabledReason: "under_review")))
+}
+
+test("starts a fresh account, resumes one with something owed, and updates a complete one") {
+  let owed = AccountRequirements(currentlyDue: ["external_account"])
+  #expect(onboardingAction(chargesEnabled: false, payoutsEnabled: false, requirements: owed) == OnboardingAction.start)
+  #expect(onboardingAction(chargesEnabled: true, payoutsEnabled: false, requirements: owed) == OnboardingAction.resume)
+  #expect(onboardingAction(chargesEnabled: true, payoutsEnabled: true, requirements: AccountRequirements()) == OnboardingAction.update)
+}
+
+// --- vocabulary (`vocabulary.test.ts`) ---------------------------------------
+
+func tone(_ value: Tone) -> Tone { value }
+
+test("restates each vocabulary once") {
+  #expect(Set(ORBIT_BALANCE_TRANSACTION_TYPES).count == ORBIT_BALANCE_TRANSACTION_TYPES.count)
+  #expect(ORBIT_BALANCE_TRANSACTION_TYPES.count == 18)
+  #expect(ORBIT_BALANCE_TRANSACTION_STATUSES == ["available", "pending", "informational"])
+  #expect(ORBIT_PAYOUT_STATUSES == ["pending", "in_transit", "paid", "failed", "canceled"])
+  #expect(ORBIT_PAYOUT_INTERVALS == ["manual", "daily", "weekly", "monthly"])
+  #expect(ORBIT_WEEKLY_ANCHORS == ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"])
+  #expect(Set(ORBIT_RECONCILIATION_MISMATCH_KINDS).count == 6)
+}
+
+test("shows a value the catalog does not know as itself") {
+  #expect(balanceTransactionTypeLabel("brand_new_type") == "brand_new_type")
+}
+
+test("paints paid, failed and in transit apart, and cancels only a pending payout") {
+  #expect(payoutStatusTone("paid") == tone(.success))
+  #expect(payoutStatusTone("failed") == tone(.danger))
+  #expect(payoutStatusTone("in_transit") == tone(.info))
+  #expect(canCancelPayout("pending"))
+  for status in ["in_transit", "paid", "failed", "canceled"] { #expect(!canCancelPayout(status)) }
+}
+
+test("paints informational funds neutral and available ones as success") {
+  #expect(balanceTransactionStatusTone("informational") == tone(.neutral))
+  #expect(balanceTransactionStatusTone("available") == tone(.success))
+}
+
+test("tells never requested apart from inactive") {
+  #expect(capabilityTone(none) == tone(.neutral))
+  #expect(capabilityTone("inactive") == tone(.danger))
+  #expect(capabilityTone("active") == tone(.success))
+}
