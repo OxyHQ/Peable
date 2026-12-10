@@ -1,0 +1,22 @@
+// A switch with its label and an optional hint (`src/ui/Toggle.tsx`): the one on/off control Orbit forms use. Named `ToggleRow`, as
+// a view called `Toggle` would hide Bloom's own switch from the whole module.
+
+public struct ToggleRow: View {
+  public let label: String
+  @Binding public var value: Bool
+  public var hint: String? = none
+  public var disabled: Bool = false
+
+  public var body: some View {
+    HStack(alignment: .center, spacing: .lg) {
+      VStack(alignment: .leading, spacing: "2xs") {
+        Text(label).font("body-2").weight(.medium)
+        if let text = hint { Text(text).font("caption-1").foreground(.muted) }
+      }
+      .grow()
+      Toggle($value).disabled(disabled).label(label)
+    }
+    .padding(.vertical, .xs)
+    .frame(width: .full)
+  }
+}

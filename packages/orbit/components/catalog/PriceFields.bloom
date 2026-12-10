@@ -1,0 +1,127 @@
+// The fields of one per-unit price (`src/catalog/PriceFields.tsx`): a product's first price, or another one.
+
+import CatalogKit
+import OrbitFormat
+import OrbitPage
+
+func currencyOptions() -> [ChoiceOption] { ORBIT_CATALOG_CURRENCIES.map { ChoiceOption(value: $0, label: $0) } }
+
+func typeOptions() -> [ChoiceOption] {
+  [
+    ChoiceOption(value: "recurring", label: String(localized: "price.type.recurring")),
+    ChoiceOption(value: "one_time", label: String(localized: "price.type.one_time")),
+  ]
+}
+
+func intervalOptions() -> [ChoiceOption] {
+  ORBIT_RECURRING_INTERVALS.map { ChoiceOption(value: $0, label: String(localized: "price.interval.\($0)")) }
+}
+
+func taxOptions() -> [ChoiceOption] {
+  ORBIT_TAX_BEHAVIORS.map { ChoiceOption(value: $0, label: String(localized: "price.tax.\($0)")) }
+}
+
+public struct PriceFields: View {
+  @Binding public var form: PriceForm
+  /// The field the form refused (`amount`, `intervalCount`), or none.
+  public let invalid: String?
+  public var disabled: Bool = false
+
+  /// A binding to one of the form's fields: `write` answers the form with the field changed.
+  func field(_ read: (PriceForm) -> String, _ write: (PriceForm, String) -> PriceForm) -> Binding<String> {
+    Binding(get: read(form), set: { value in form = write(form, value) })
+  }
+
+  public var body: some View {
+    let decimals = ORBIT_CURRENCY_DECIMALS[form.currency] ?? 2
+    VStack(alignment: .leading, spacing: .lg) {
+      HStack(alignment: .top, spacing: .lg) {
+        Choice(
+          label: String(localized: "price.field.currency"),
+          value: form.currency,
+          onChange: { value in
+            var next = form
+            next.currency = value
+            form = next
+          },
+          options: currencyOptions(),
+          disabled: disabled,
+        )
+        .frame(width: "160")
+        FormField(
+          label: String(localized: "price.field.amount"),
+          value: field({ $0.amount }, { prior, value in
+            var next = prior
+            next.amount = value
+            return next
+          }),
+          hint: invalid == "amount"
+            ? String(localized: "price.invalidAmount")
+            : String(localized: "price.field.amountHelp", args: ["currency": form.currency, "decimals": "\(decimals)"]),
+          placeholder: "19.99",
+          disabled: disabled,
+          invalid: invalid == "amount",
+          keyboard: .decimal,
+        )
+        .grow()
+        .frame(minWidth: "192")
+      }
+      .wrap()
+      HStack(alignment: .top, spacing: .lg) {
+        Choice(
+          label: String(localized: "price.field.type"),
+          value: form.type,
+          onChange: { value in
+            var next = form
+            next.type = value
+            form = next
+          },
+          options: typeOptions(),
+          disabled: disabled,
+        )
+        .frame(width: "160")
+        if form.type == "recurring" {
+          Choice(
+            label: String(localized: "price.field.interval"),
+            value: form.interval,
+            onChange: { value in
+              var next = form
+              next.interval = value
+              form = next
+            },
+            options: intervalOptions(),
+            disabled: disabled,
+          )
+          .frame(width: "160")
+          FormField(
+            label: String(localized: "price.field.intervalCount"),
+            value: field({ $0.intervalCount }, { prior, value in
+            var next = prior
+            next.intervalCount = value
+            return next
+          }),
+            hint: invalid == "intervalCount" ? String(localized: "price.invalidIntervalCount") : String(localized: "price.field.intervalCountHelp"),
+            disabled: disabled,
+            invalid: invalid == "intervalCount",
+            keyboard: .number,
+          )
+          .frame(width: "192")
+        }
+        Choice(
+          label: String(localized: "price.field.taxBehavior"),
+          value: form.taxBehavior,
+          onChange: { value in
+            var next = form
+            next.taxBehavior = value
+            form = next
+          },
+          options: taxOptions(),
+          disabled: disabled,
+        )
+        .frame(width: "192")
+      }
+      .wrap()
+    }
+    .frame(width: .full)
+  }
+}

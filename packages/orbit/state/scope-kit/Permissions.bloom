@@ -1,0 +1,52 @@
+// What the signed-in person may do on the selected application (`src/scope/permissions.ts`, `useDashboardPermissions.ts`), judged with
+// the gateway's OWN map (`@peable.to/contracts/vocabulary`'s `DASHBOARD_PERMISSIONS` and `allowsDashboardAction`, restated here) over the
+// permissions Oxy already hands Orbit: the application's `callerMembership.permissions`, read with the organization's applications. The
+// gateway refuses what this hides, so the two never disagree; nothing chosen, an application not on offer or no membership allow nothing,
+// never everything.
+
+/// An action a screen may offer (`DashboardAction`), each needing one Oxy permission on the application lane.
+public enum DashboardAction: String, Equatable {
+  /// Every read, the searches and a report run (`app:read`: membership itself).
+  case read
+  /// The integration's configuration: branding, emails, the catalog, links, payment methods and wallet domains (`app:update`).
+  case configure
+  /// Webhook endpoints, their signing secrets, test events, redelivery (`webhooks:update`).
+  case webhooks
+  /// Money and who receives it: the merchant, the provider account, payouts, sellers, disputes, billing, Peable Tax (`billing:manage`).
+  case money
+  /// Peable Tax reads and previews (`billing:read`).
+  case taxRead
+}
+
+/// The permission an action needs (`DASHBOARD_PERMISSIONS`).
+public func dashboardPermission(_ action: DashboardAction) -> String {
+  switch action {
+  case .read: return "app:read"
+  case .configure: return "app:update"
+  case .webhooks: return "webhooks:update"
+  case .money: return "billing:manage"
+  case .taxRead: return "billing:read"
+  }
+}
+
+/// Whether `held` allows `action` (`allowsDashboardAction`): whoever may manage billing may read it, and nothing else is implied.
+public func allowsDashboardAction(_ held: [String], _ action: DashboardAction) -> Bool {
+  let required = dashboardPermission(action)
+  if held.contains(required) { return true }
+  return required == "billing:read" && held.contains("billing:manage")
+}
+
+/// The permissions the person holds on `applicationId` (`heldPermissions`): its `callerMembership.permissions`, or nothing.
+public func heldPermissions(_ applications: [OxyApplication], _ applicationId: String?) -> [String] {
+  guard let id = applicationId else { return [] }
+  guard let found = applications.first(where: { $0.id == id }) else { return [] }
+  guard let list = found.callerMembership?["permissions"]?.array else { return [] }
+  return list.compactMap { $0.string }
+}
+
+/// Whether the person may perform `action` on the selected application (`can` of `useDashboardPermissions`): the one place a screen
+/// asks whether to offer a write.
+@MainActor
+public func canPerform(_ action: DashboardAction) -> Bool {
+  allowsDashboardAction(heldPermissions(ScopeStore.shared.applications, ScopeStore.shared.applicationId), action)
+}

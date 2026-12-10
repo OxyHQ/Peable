@@ -1,0 +1,18 @@
+import Links
+import OrbitPage
+import ScopeKit
+
+/// Payment links (`/links`), filtered by active.
+struct PaymentLinksScreen: View {
+  @State private var filter = "active"
+
+  var body: some View {
+    OrbitScreen(
+      title: String(localized: "links.title"),
+      description: String(localized: "links.description"),
+      actions: Button(String(localized: "links.new")).style(.solid).disabled(!canPerform(.configure)).onPress { push(href: "/links/new") },
+      filters: LinkActiveFilter(value: $filter),
+      content: { scope in LinkList(scope: scope, filter: filter) },
+    )
+  }
+}

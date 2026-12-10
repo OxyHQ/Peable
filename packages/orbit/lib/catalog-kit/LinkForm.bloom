@@ -1,0 +1,445 @@
+// The Payment Links builder as pure data (`src/links/linkForm.ts`): the form a screen edits, every rule the gateway would refuse checked
+// here first, and the exact request bodies. The value sets and bounds are restated from `@peable.to/shared-types` (the original's test
+// pins each one to its shared-types original).
+
+import OrbitApi
+
+public let ORBIT_CHECKOUT_LOCALES: [String] = ["ar", "bn", "ca", "de", "en", "es", "fr", "hi", "id", "it", "ja", "pt", "ru", "tr", "zh"]
+public let ORBIT_SUBMIT_TYPES: [String] = ["auto", "pay", "book", "donate"]
+public let ORBIT_CUSTOM_FIELD_TYPES: [String] = ["text", "numeric", "dropdown"]
+
+/// `ORBIT_LINK_LIMITS`.
+public let LINK_LINE_ITEMS_MAX = 20
+public let LINK_CUSTOM_MESSAGE_MAX = 500
+public let LINK_CUSTOM_FIELDS_MAX = 3
+public let LINK_CUSTOM_FIELD_KEY_MAX = 200
+public let LINK_CUSTOM_FIELD_LABEL_MAX = 50
+public let LINK_CUSTOM_FIELD_TEXT_MAX = 255
+public let LINK_DROPDOWN_OPTIONS_MAX = 200
+public let LINK_DROPDOWN_OPTION_LABEL_MAX = 100
+public let LINK_DROPDOWN_OPTION_VALUE_MAX = 100
+public let LINK_QUANTITY_MAX = 999999
+public let LINK_SHIPPING_COUNTRIES_MAX = 250
+
+/// The price a line names, with what the builder shows and checks.
+public struct LinkPriceChoice: Equatable {
+  public let id: String
+  public let currency: String
+  /// `one_time` or `recurring`.
+  public let type: String
+  public let active: Bool
+  /// `19.99 EUR`, formatted by the caller.
+  public let label: String
+  public let productName: String
+}
+
+public struct LinkLineForm: Equatable {
+  public var price: LinkPriceChoice
+  public var quantity: String = "1"
+  public var adjustable: Bool = false
+  public var minimum: String = ""
+  public var maximum: String = ""
+}
+
+public struct CustomFieldForm: Equatable {
+  public var key: String = ""
+  public var label: String = ""
+  /// `text`, `numeric` or `dropdown`.
+  public var type: String = "text"
+  public var optional: Bool = false
+  /// Dropdown only: one option per line, `Label` or `Label = value`.
+  public var options: String = ""
+  public var minimumLength: String = ""
+  public var maximumLength: String = ""
+}
+
+public let EMPTY_CUSTOM_FIELD = CustomFieldForm()
+
+public struct LinkOptionsForm: Equatable {
+  public var allowPromotionCodes: Bool = false
+  /// `auto` or `required`.
+  public var billingAddress: String = "auto"
+  /// ISO 3166-1 alpha-2 codes, separated by commas or spaces; empty for no shipping.
+  public var shippingCountries: String = ""
+  public var phone: Bool = false
+  public var taxId: Bool = false
+  public var customFields: [CustomFieldForm] = []
+  public var termsOfService: Bool = false
+  public var automaticTax: Bool = false
+  /// `hosted_confirmation` or `redirect`.
+  public var afterCompletion: String = "hosted_confirmation"
+  public var redirectUrl: String = ""
+  public var confirmationMessage: String = ""
+  /// Empty for no limit.
+  public var sessionsLimit: String = ""
+  public var submitType: String = "auto"
+  /// `auto` or one of `ORBIT_CHECKOUT_LOCALES`.
+  public var locale: String = "auto"
+}
+
+public let EMPTY_LINK_OPTIONS = LinkOptionsForm()
+
+/// A new line for `price`: quantity 1, not adjustable.
+public func lineFor(_ price: LinkPriceChoice) -> LinkLineForm { LinkLineForm(price: price) }
+
+/// Why a form cannot be sent, keyed by the field a screen marks: the same spelling the gateway uses for `param`
+/// (`line_items[0][quantity]`), so a server refusal lands on the same field as a local one. The codes are `links.error.<code>`.
+public typealias LinkFormErrors = [String: String]
+
+/// A body, or every reason it would be refused.
+public enum LinkFormResult {
+  case ok(fields: [String: JSONValue])
+  case refused(errors: LinkFormErrors)
+}
+
+public func linkBodyOf(_ result: LinkFormResult) -> [String: JSONValue]? {
+  if case let .ok(fields) = result { return fields }
+  return none
+}
+
+public func linkErrorsOf(_ result: LinkFormResult) -> LinkFormErrors {
+  if case let .refused(errors) = result { return errors }
+  return [:]
+}
+
+/// A whole number as typed, or none: `positive` is `[1-9][0-9]*`, else `0|[1-9][0-9]*`; never past a safe integer.
+func linkInt(_ text: String, positive: Bool) -> Int? {
+  let trimmed = text.trimmed()
+  if !isDigits(trimmed) || trimmed.count > 15 { return none }
+  if trimmed.hasPrefix("0") && (positive || trimmed.count > 1) { return none }
+  return Int(trimmed)
+}
+
+/// The currency every line must share, or none while there are no lines.
+public func linkCurrency(_ lines: [LinkLineForm]) -> String? { lines.first?.price.currency }
+
+/// Whether `price` may join `lines`: a one-time, active price in the currency the link already has, not already on it. None when it may.
+public func priceRefusal(_ lines: [LinkLineForm], _ price: LinkPriceChoice) -> String? {
+  if !price.active { return "inactive" }
+  if price.type != "one_time" { return "not_one_time" }
+  if lines.contains(where: { $0.price.id == price.id }) { return "duplicate" }
+  if lines.count >= LINK_LINE_ITEMS_MAX { return "too_many" }
+  if let currency = linkCurrency(lines), currency != price.currency { return "currency_mismatch" }
+  return none
+}
+
+/// Whether `code` is two letters A–Z.
+func isCountryCode(_ code: String) -> Bool {
+  if code.count != 2 { return false }
+  let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+  for index in 0..<2 {
+    if !letters.contains(code[index..<(index + 1)]) { return false }
+  }
+  return true
+}
+
+/// `"es, FR de"` → `["ES", "FR", "DE"]`, or none when any code is not two letters.
+public func parseCountries(_ text: String) -> [String]? {
+  let spaced = text.replacingOccurrences(of: ",", with: " ").replacingOccurrences(of: "\t", with: " ").replacingOccurrences(of: "\n", with: " ")
+  var codes: [String] = []
+  for part in spaced.components(separatedBy: " ") {
+    let code = part.trimmed().uppercased()
+    if code.isEmpty { continue }
+    if !isCountryCode(code) { return none }
+    if !codes.contains(code) { codes.append(code) }
+  }
+  return codes
+}
+
+/// A label slugged: lowercase, every run of other characters one `_`, none at either end.
+func slug(_ text: String) -> String {
+  let lower = text.lowercased()
+  let kept = "abcdefghijklmnopqrstuvwxyz0123456789"
+  var out = ""
+  for index in 0..<lower.count {
+    let character = lower[index..<(index + 1)]
+    if kept.contains(character) {
+      out += character
+    } else if !out.isEmpty && !out.hasSuffix("_") {
+      out += "_"
+    }
+  }
+  while out.hasSuffix("_") { out = String(out.dropLast()) }
+  return out
+}
+
+/// One option of a dropdown.
+public struct DropdownOption: Equatable {
+  public let label: String
+  public let value: String
+}
+
+/// `Label` or `Label = value`, one per line; the value defaults to the label slugged.
+public func parseDropdownOptions(_ text: String) -> [DropdownOption] {
+  var options: [DropdownOption] = []
+  for raw in text.components(separatedBy: "\n") {
+    let line = raw.trimmed()
+    if line.isEmpty { continue }
+    let parts = line.components(separatedBy: "=")
+    let label = parts[0].trimmed()
+    let value = parts.count == 1 ? label : parts.dropFirst().joined(separator: "=").trimmed()
+    options.append(DropdownOption(label: label, value: slug(value)))
+  }
+  return options
+}
+
+/// The slug of a label, a sensible default key for a new custom field.
+public func keyFromLabel(_ label: String) -> String { String(slug(label).prefix(LINK_CUSTOM_FIELD_KEY_MAX)) }
+
+func isHttpUrl(_ text: String) -> Bool {
+  guard let url = URL.parse(text) else { return false }
+  return url.scheme == "https" || url.scheme == "http"
+}
+
+/// Whether `key` is `[A-Za-z0-9_]+`.
+func isFieldKey(_ key: String) -> Bool {
+  if key.isEmpty { return false }
+  let kept = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
+  for index in 0..<key.count {
+    if !kept.contains(key[index..<(index + 1)]) { return false }
+  }
+  return true
+}
+
+func buildLines(_ lines: [LinkLineForm], _ errors: inout LinkFormErrors) -> [JSONValue] {
+  if lines.isEmpty { errors["line_items"] = "required" }
+  if lines.count > LINK_LINE_ITEMS_MAX { errors["line_items"] = "too_many" }
+  let currency = linkCurrency(lines)
+  var built: [JSONValue] = []
+  for (index, line) in lines.enumerated() {
+    let at = "line_items[\(index)]"
+    if line.price.currency != (currency ?? "") {
+      errors["\(at)[price]"] = "currency_mismatch"
+    } else if line.price.type != "one_time" {
+      errors["\(at)[price]"] = "not_one_time"
+    }
+    let quantity = linkInt(line.quantity, positive: true)
+    if quantity == none || quantity > LINK_QUANTITY_MAX { errors["\(at)[quantity]"] = "quantity" }
+    var item: [String: JSONValue] = ["price": String.encode(line.price.id), "quantity": Int.encode(quantity ?? 0)]
+    if line.adjustable {
+      let minimumBlank = line.minimum.trimmed().isEmpty
+      let maximumBlank = line.maximum.trimmed().isEmpty
+      let minimum = minimumBlank ? none : linkInt(line.minimum, positive: false)
+      let maximum = maximumBlank ? none : linkInt(line.maximum, positive: true)
+      let low = minimum ?? 0
+      let high = maximum ?? 99
+      let unreadable = (!minimumBlank && minimum == none) || (!maximumBlank && maximum == none)
+      var outside = false
+      if let count = quantity { outside = count < low || count > high }
+      if unreadable || high > LINK_QUANTITY_MAX || low > high || outside {
+        errors["\(at)[adjustable_quantity]"] = "bounds"
+      }
+      var adjustable: [String: JSONValue] = ["enabled": Bool.encode(true)]
+      if let value = minimum { adjustable = adjustable.setting("minimum", Int.encode(value)) }
+      if let value = maximum { adjustable = adjustable.setting("maximum", Int.encode(value)) }
+      item = item.setting("adjustable_quantity", jsonObject(adjustable))
+    }
+    built.append(jsonObject(item))
+  }
+  return built
+}
+
+func buildCustomFields(_ fields: [CustomFieldForm], _ errors: inout LinkFormErrors) -> [JSONValue] {
+  if fields.count > LINK_CUSTOM_FIELDS_MAX { errors["custom_fields"] = "too_many" }
+  var keys: [String] = []
+  var built: [JSONValue] = []
+  for (index, field) in fields.enumerated() {
+    let at = "custom_fields[\(index)]"
+    let key = field.key.trimmed()
+    if !isFieldKey(key) || key.count > LINK_CUSTOM_FIELD_KEY_MAX || keys.contains(key) { errors["\(at)[key]"] = "key" }
+    keys.append(key)
+    let label = field.label.trimmed()
+    if label.isEmpty || label.count > LINK_CUSTOM_FIELD_LABEL_MAX { errors["\(at)[label]"] = "label" }
+    var item: [String: JSONValue] = [
+      "key": String.encode(key),
+      "label": jsonObject(["type": String.encode("custom"), "custom": String.encode(label)]),
+      "type": String.encode(field.type),
+    ]
+    if field.optional { item = item.setting("optional", Bool.encode(true)) }
+    if field.type == "dropdown" {
+      let options = parseDropdownOptions(field.options)
+      var values: [String] = []
+      var bad = options.isEmpty || options.count > LINK_DROPDOWN_OPTIONS_MAX
+      for option in options {
+        if values.contains(option.value) { bad = true }
+        values.append(option.value)
+        if option.label.isEmpty || option.value.isEmpty || option.label.count > LINK_DROPDOWN_OPTION_LABEL_MAX || option.value.count > LINK_DROPDOWN_OPTION_VALUE_MAX {
+          bad = true
+        }
+      }
+      if bad { errors["\(at)[dropdown]"] = "options" }
+      let encoded = options.map { option in jsonObject(["label": String.encode(option.label), "value": String.encode(option.value)]) }
+      item = item.setting("dropdown", jsonObject(["options": Array.encode(encoded, { $0 })]))
+    } else {
+      let minimumBlank = field.minimumLength.trimmed().isEmpty
+      let maximumBlank = field.maximumLength.trimmed().isEmpty
+      let minimum = minimumBlank ? none : linkInt(field.minimumLength, positive: false)
+      let maximum = maximumBlank ? none : linkInt(field.maximumLength, positive: true)
+      let unreadable = (!minimumBlank && minimum == none) || (!maximumBlank && maximum == none)
+      var crossed = false
+      if let low = minimum, let high = maximum { crossed = low > high }
+      if unreadable || (maximum ?? 0) > LINK_CUSTOM_FIELD_TEXT_MAX || crossed { errors["\(at)[\(field.type)]"] = "length" }
+      var lengths: [String: JSONValue] = [:]
+      if let value = minimum { lengths = lengths.setting("minimum_length", Int.encode(value)) }
+      if let value = maximum { lengths = lengths.setting("maximum_length", Int.encode(value)) }
+      if !lengths.isEmpty { item = item.setting(field.type, jsonObject(lengths)) }
+    }
+    built.append(jsonObject(item))
+  }
+  return built
+}
+
+/// The options a link carries, on create and on update; `shipping_address_collection`, `custom_fields` and `restrictions` only when set.
+func buildOptions(_ form: LinkOptionsForm, _ errors: inout LinkFormErrors) -> [String: JSONValue] {
+  let countries = parseCountries(form.shippingCountries)
+  if countries == none || countries.count > LINK_SHIPPING_COUNTRIES_MAX {
+    errors["shipping_address_collection[allowed_countries]"] = "countries"
+  }
+  var afterCompletion: JSONValue
+  if form.afterCompletion == "redirect" {
+    let url = form.redirectUrl.trimmed()
+    if !isHttpUrl(url) { errors["after_completion[redirect][url]"] = "url" }
+    afterCompletion = jsonObject(["type": String.encode("redirect"), "redirect": jsonObject(["url": String.encode(url)])])
+  } else {
+    let message = form.confirmationMessage.trimmed()
+    if message.count > LINK_CUSTOM_MESSAGE_MAX { errors["after_completion[hosted_confirmation][custom_message]"] = "message" }
+    afterCompletion = message.isEmpty
+      ? jsonObject(["type": String.encode("hosted_confirmation")])
+      : jsonObject(["type": String.encode("hosted_confirmation"), "hosted_confirmation": jsonObject(["custom_message": String.encode(message)])])
+  }
+  var limit: Int? = none
+  if !form.sessionsLimit.trimmed().isEmpty {
+    limit = linkInt(form.sessionsLimit, positive: true)
+    if limit == none { errors["restrictions[completed_sessions][limit]"] = "limit" }
+  }
+  let customFields = buildCustomFields(form.customFields, &errors)
+  var out: [String: JSONValue] = [
+    "allow_promotion_codes": Bool.encode(form.allowPromotionCodes),
+    "billing_address_collection": String.encode(form.billingAddress),
+    "phone_number_collection": jsonObject(["enabled": Bool.encode(form.phone)]),
+    "tax_id_collection": jsonObject(["enabled": Bool.encode(form.taxId)]),
+    "consent_collection": jsonObject(["terms_of_service": String.encode(form.termsOfService ? "required" : "none")]),
+    "automatic_tax": jsonObject(["enabled": Bool.encode(form.automaticTax)]),
+    "after_completion": afterCompletion,
+    "submit_type": String.encode(form.submitType),
+    "locale": String.encode(form.locale),
+  ]
+  if let codes = countries, !codes.isEmpty {
+    out = out.setting("shipping_address_collection", jsonObject(["allowed_countries": Array.encode(codes, { String.encode($0) })]))
+  }
+  if !customFields.isEmpty { out = out.setting("custom_fields", Array.encode(customFields, { $0 })) }
+  if let value = limit {
+    out = out.setting("restrictions", jsonObject(["completed_sessions": jsonObject(["limit": Int.encode(value)])]))
+  }
+  return out
+}
+
+/// `POST /payment_links` from the builder, or every reason it would be refused.
+public func buildCreateLinkBody(_ lines: [LinkLineForm], _ options: LinkOptionsForm) -> LinkFormResult {
+  var errors: LinkFormErrors = [:]
+  let lineItems = buildLines(lines, &errors)
+  let built = buildOptions(options, &errors)
+  if !errors.isEmpty { return .refused(errors: errors) }
+  return .ok(fields: built.setting("line_items", Array.encode(lineItems, { $0 })))
+}
+
+/// `POST /payment_links/:id` from the options form. Everything is sent (the update replaces options as a whole); fields the merchant
+/// cleared are sent as `''`, Stripe's unset, so turning shipping off actually turns it off.
+public func buildUpdateLinkBody(_ options: LinkOptionsForm) -> LinkFormResult {
+  var errors: LinkFormErrors = [:]
+  var built = buildOptions(options, &errors)
+  if !errors.isEmpty { return .refused(errors: errors) }
+  for unset in ["shipping_address_collection", "custom_fields", "restrictions"] {
+    if built[unset] == none { built = built.setting(unset, String.encode("")) }
+  }
+  return .ok(fields: built)
+}
+
+func customFieldFormOf(_ field: LinkCustomField) -> CustomFieldForm {
+  let lengths = field.type == "text" ? field.text : (field.type == "numeric" ? field.numeric : none)
+  let options = (field.dropdown?.options ?? []).map { option in "\(option.label) = \(option.value)" }
+  return CustomFieldForm(
+    key: field.key,
+    label: field.label.custom,
+    type: field.type,
+    optional: field.optional,
+    options: options.joined(separator: "\n"),
+    minimumLength: lengths?.minimumLength.map { "\($0)" } ?? "",
+    maximumLength: lengths?.maximumLength.map { "\($0)" } ?? "",
+  )
+}
+
+/// The options form for an existing link: what the detail screen edits.
+public func linkOptionsOf(_ link: PaymentLink) -> LinkOptionsForm {
+  LinkOptionsForm(
+    allowPromotionCodes: link.allowPromotionCodes,
+    billingAddress: link.billingAddressCollection,
+    shippingCountries: (link.shippingAddressCollection?.allowedCountries ?? []).joined(separator: ", "),
+    phone: link.phoneNumberCollection.enabled,
+    taxId: link.taxIdCollection.enabled,
+    customFields: link.customFields.map { customFieldFormOf($0) },
+    termsOfService: link.consentCollection?.termsOfService == "required",
+    automaticTax: link.automaticTax.enabled,
+    afterCompletion: link.afterCompletion.type,
+    redirectUrl: link.afterCompletion.redirect?.url ?? "",
+    confirmationMessage: link.afterCompletion.hostedConfirmation?.customMessage ?? "",
+    sessionsLimit: link.restrictions.map { "\($0.completedSessions.limit)" } ?? "",
+    submitType: link.submitType,
+    locale: link.locale ?? "auto",
+  )
+}
+
+/// Map a gateway `param` (`line_items[0][quantity]`, `metadata`) to the field a form marks: the longest local field it names or is
+/// inside. None when no field of the form is concerned.
+public func fieldForParam(_ param: String?, _ fields: [String]) -> String? {
+  guard let param = param, !param.isEmpty else { return none }
+  var best: String? = none
+  for field in fields {
+    if param == field || param.hasPrefix("\(field)[") {
+      if (best ?? "").count < field.count { best = field }
+    }
+  }
+  return best
+}
+
+/// The form errors for a gateway refusal: the field its `param` names marked `server`, or nothing when it is about no field of the form.
+public func serverErrors(_ param: String?, _ fields: [String]) -> LinkFormErrors {
+  guard let field = fieldForParam(param, fields) else { return [:] }
+  return [field: "server"]
+}
+
+/// Every field `buildCreateLinkBody` can name, for `fieldForParam`.
+public func linkFormFields(_ lineCount: Int, _ customFieldCount: Int) -> [String] {
+  var fields = [
+    "line_items",
+    "shipping_address_collection[allowed_countries]",
+    "shipping_address_collection",
+    "after_completion[redirect][url]",
+    "after_completion[hosted_confirmation][custom_message]",
+    "after_completion",
+    "restrictions[completed_sessions][limit]",
+    "restrictions",
+    "custom_fields",
+  ]
+  for index in 0..<lineCount {
+    let at = "line_items[\(index)]"
+    fields = fields + [at, "\(at)[price]", "\(at)[quantity]", "\(at)[adjustable_quantity]"]
+  }
+  for index in 0..<customFieldCount {
+    let at = "custom_fields[\(index)]"
+    fields = fields + [at, "\(at)[key]", "\(at)[label]", "\(at)[dropdown]", "\(at)[text]", "\(at)[numeric]"]
+  }
+  return fields
+}
+
+/// `Mug × 2, Shirt`: what a link sells, in one line.
+public func linkSummary(_ link: PaymentLink) -> String {
+  if let contribution = link.contribution { return contribution.purpose }
+  return link.lineItems.map { item in item.quantity == 1 ? item.description : "\(item.description) × \(item.quantity)" }.joined(separator: ", ")
+}
+
+/// The hint for a field the form refused (`links.error.<code>`), or `fallback`.
+public func errorHint(_ errors: LinkFormErrors, _ field: String, _ fallback: String? = none) -> String? {
+  guard let code = errors[field] else { return fallback }
+  return String(localized: "links.error.\(code)")
+}

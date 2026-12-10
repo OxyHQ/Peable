@@ -1,0 +1,23 @@
+import Catalog
+import OrbitPage
+import ScopeKit
+
+/// The catalog (`/products`): products, filtered by active, and the form that adds one.
+struct ProductsScreen: View {
+  @State private var filter = "active"
+  @State private var adding = false
+
+  var body: some View {
+    OrbitScreen(
+      title: String(localized: "products.title"),
+      description: String(localized: "products.description"),
+      actions: Button(adding ? String(localized: "action.cancel") : String(localized: "products.add"))
+        .style(adding ? .outline : .solid)
+        .size(.sm)
+        .disabled(!canPerform(.configure))
+        .onPress { adding = !adding },
+      filters: ProductActiveFilter(value: $filter),
+      content: { scope in ProductList(scope: scope, filter: filter, adding: adding, onAdd: { adding = true }) },
+    )
+  }
+}

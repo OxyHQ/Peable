@@ -1,0 +1,34 @@
+import ScopeKit
+
+// `src/scope/permissions.test.ts`: the gateway's map, judged over the application's `callerMembership.permissions`.
+
+func app(_ id: String, _ permissions: [String]?) -> OxyApplication {
+  var made = OxyApplication(id: id, name: id, status: "active")
+  if let list = permissions {
+    let quoted = list.map { "\"\($0)\"" }.joined(separator: ",")
+    made.callerMembership = try? JSON.decode(JSONValue.self, from: "{\"permissions\":[\(quoted)]}")
+  }
+  return made
+}
+
+test("allows an action only with its permission") {
+  #expect(allowsDashboardAction(["billing:manage"], DashboardAction.money))
+  #expect(!allowsDashboardAction(["app:read"], DashboardAction.money))
+  #expect(allowsDashboardAction(["app:update"], DashboardAction.configure))
+  #expect(!allowsDashboardAction([], DashboardAction.read))
+}
+
+test("whoever manages billing may read it, and nothing else is implied") {
+  #expect(allowsDashboardAction(["billing:manage"], DashboardAction.taxRead))
+  #expect(allowsDashboardAction(["billing:read"], DashboardAction.taxRead))
+  #expect(!allowsDashboardAction(["billing:read"], DashboardAction.money))
+  #expect(!allowsDashboardAction(["app:update"], DashboardAction.webhooks))
+}
+
+test("the permissions held are the chosen application's membership, else nothing") {
+  let apps = [app("app_1", ["app:read", "billing:manage"]), app("app_2", none)]
+  #expect(heldPermissions(apps, "app_1") == ["app:read", "billing:manage"])
+  #expect(heldPermissions(apps, "app_2") == [])
+  #expect(heldPermissions(apps, "app_3") == [])
+  #expect(heldPermissions(apps, none) == [])
+}

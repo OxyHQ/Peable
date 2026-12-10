@@ -1,0 +1,185 @@
+// What Orbit's product and price forms turn into gateway bodies (`src/catalog/productForm.ts`, ADR 0018). Pure, so the rules a person
+// can get wrong are tested apart from the screen. The gateway stays the judge of everything else (tax codes, bounds, which price may be
+// the default) and answers what it refuses with a `param`.
+
+import OrbitApi
+import OrbitFormat
+
+public let ORBIT_CATALOG_CURRENCIES: [String] = ["EUR", "USD", "FAIR"]
+public let ORBIT_RECURRING_INTERVALS: [String] = ["day", "week", "month", "year"]
+public let ORBIT_TAX_BEHAVIORS: [String] = ["unspecified", "inclusive", "exclusive"]
+
+/// The words for one value of a vocabulary (`labelFor`): the catalog's, or the value itself when no catalog has it.
+public func catalogLabel(_ prefix: String, _ value: String) -> String {
+  let key = "\(prefix).\(value)"
+  let label = String(localized: key)
+  return label == key ? value : label
+}
+
+/// Whether every character of `text` is a decimal digit (and there is at least one).
+public func isDigits(_ text: String) -> Bool {
+  if text.isEmpty { return false }
+  for index in 0..<text.count {
+    if Int(text[index..<(index + 1)]) == none { return false }
+  }
+  return true
+}
+
+/// A typed decimal amount (`19.99`, `0.5`, `1`) in base units of `currency` (`"1999"`), exactly: digits are moved, never multiplied as a
+/// float, so a FAIR amount with eight decimals stays exact. `none` for anything that is not a plain non-negative decimal, or that has more
+/// decimals than the currency.
+public func decimalToBaseUnits(_ text: String, _ currency: String) -> String? {
+  let decimals = ORBIT_CURRENCY_DECIMALS[currency] ?? 2
+  let trimmed = text.trimmed()
+  let parts = trimmed.components(separatedBy: ".")
+  if parts.count > 2 { return none }
+  let whole = parts[0]
+  let fraction = parts.count == 2 ? parts[1] : ""
+  if !isDigits(whole) { return none }
+  if !fraction.isEmpty && !isDigits(fraction) { return none }
+  if fraction.count > decimals { return none }
+  var padded = fraction
+  while padded.count < decimals { padded += "0" }
+  var digits = "\(whole)\(padded)"
+  while digits.count > 1 && digits.hasPrefix("0") { digits = String(digits.dropFirst()) }
+  return digits
+}
+
+/// The product form as typed.
+public struct ProductForm: Equatable {
+  public var name: String = ""
+  public var description: String = ""
+  public var unitLabel: String = ""
+  public var statementDescriptor: String = ""
+}
+
+public let EMPTY_PRODUCT_FORM = ProductForm()
+
+/// A product's current values as the form edits them.
+public func productFormOf(_ product: Product) -> ProductForm {
+  ProductForm(
+    name: product.name,
+    description: product.description ?? "",
+    unitLabel: product.unitLabel ?? "",
+    statementDescriptor: product.statementDescriptor ?? "",
+  )
+}
+
+/// One per-unit price as typed.
+public struct PriceForm: Equatable {
+  public var currency: String = "EUR"
+  /// Whole units, as typed: `19.99`.
+  public var amount: String = ""
+  /// `one_time` or `recurring`.
+  public var type: String = "recurring"
+  public var interval: String = "month"
+  /// As typed; a positive integer.
+  public var intervalCount: String = "1"
+  public var taxBehavior: String = "unspecified"
+}
+
+public let EMPTY_PRICE_FORM = PriceForm()
+
+/// A form turned into a body, or the field a person got wrong (`amount`, `intervalCount`, `name`).
+public enum FormResult {
+  case ok(fields: [String: JSONValue])
+  case refused(field: String)
+}
+
+/// The body, or none when refused.
+public func bodyOf(_ result: FormResult) -> [String: JSONValue]? {
+  if case let .ok(out) = result { return out }
+  return none
+}
+
+/// The refused field, or none when the form is good.
+public func refusalOf(_ result: FormResult) -> String? {
+  if case let .refused(field) = result { return field }
+  return none
+}
+
+/// A positive integer as typed (`[1-9][0-9]*`), or none.
+func positiveCount(_ text: String) -> Int? {
+  let count = text.trimmed()
+  if !isDigits(count) || count.hasPrefix("0") || count.count > 15 { return none }
+  return Int(count)
+}
+
+/// The price a form describes, as `default_price_data` (no product).
+public func buildPriceData(_ form: PriceForm) -> FormResult {
+  guard let unitAmount = decimalToBaseUnits(form.amount, form.currency) else { return .refused(field: "amount") }
+  var out: [String: JSONValue] = ["currency": String.encode(form.currency), "unit_amount": String.encode(unitAmount)]
+  if form.type == "recurring" {
+    guard let count = positiveCount(form.intervalCount) else { return .refused(field: "intervalCount") }
+    out = out.setting(
+      "recurring",
+      count == 1
+        ? jsonObject(["interval": String.encode(form.interval)])
+        : jsonObject(["interval": String.encode(form.interval), "interval_count": Int.encode(count)]),
+    )
+  }
+  if form.taxBehavior != "unspecified" { out = out.setting("tax_behavior", String.encode(form.taxBehavior)) }
+  return .ok(out: out)
+}
+
+/// `POST /prices` for an existing product.
+public func buildCreatePriceBody(_ productId: String, _ form: PriceForm) -> FormResult {
+  let data = buildPriceData(form)
+  guard let out = bodyOf(data) else { return data }
+  return .ok(out: out.setting("product", String.encode(productId)))
+}
+
+/// `POST /products`, with a first price when `price` is given.
+public func buildCreateProductBody(_ form: ProductForm, _ price: PriceForm?) -> FormResult {
+  let name = form.name.trimmed()
+  if name.isEmpty { return .refused(field: "name") }
+  var out: [String: JSONValue] = ["name": String.encode(name)]
+  let description = form.description.trimmed()
+  if !description.isEmpty { out = out.setting("description", String.encode(description)) }
+  let unitLabel = form.unitLabel.trimmed()
+  if !unitLabel.isEmpty { out = out.setting("unit_label", String.encode(unitLabel)) }
+  let descriptor = form.statementDescriptor.trimmed()
+  if !descriptor.isEmpty { out = out.setting("statement_descriptor", String.encode(descriptor)) }
+  if let first = price {
+    let data = buildPriceData(first)
+    guard let priceBody = bodyOf(data) else { return data }
+    out = out.setting("default_price_data", jsonObject(priceBody))
+  }
+  return .ok(out: out)
+}
+
+/// `POST /products/:id` with only what changed: a field emptied in the form is sent as `''`, which the gateway reads as "clear it".
+public func buildUpdateProductBody(_ form: ProductForm, _ product: Product) -> FormResult {
+  let name = form.name.trimmed()
+  if name.isEmpty { return .refused(field: "name") }
+  var out: [String: JSONValue] = [:]
+  if name != product.name { out = out.setting("name", String.encode(name)) }
+  let optional: [(String, String, String?)] = [
+    ("description", form.description, product.description),
+    ("unit_label", form.unitLabel, product.unitLabel),
+    ("statement_descriptor", form.statementDescriptor, product.statementDescriptor),
+  ]
+  for entry in optional {
+    let value = entry.1.trimmed()
+    if value != (entry.2 ?? "") { out = out.setting(entry.0, String.encode(value)) }
+  }
+  return .ok(out: out)
+}
+
+/// How a price reads in a list: `19.99 EUR / month`, `12.50 EUR every 3 months`, `1.00 FAIR`, or `Tiered (graduated) · EUR / month`.
+public func formatPriceLabel(_ price: Price) -> String {
+  let tiers = price.tiersMode.map { " (\(catalogLabel("price.tiersMode", $0)))" } ?? ""
+  var amount = "\(String(localized: "product.price.tiered"))\(tiers) · \(price.currency)"
+  if let unit = price.unitAmount, price.billingScheme != "tiered" { amount = formatAmount(unit, price.currency) }
+  guard let recurring = price.recurring else { return amount }
+  if recurring.intervalCount == 1 {
+    return String(localized: "price.label.per", args: ["amount": amount, "interval": catalogLabel("price.unit.one", recurring.interval)])
+  }
+  return String(
+    localized: "price.label.every",
+    args: ["amount": amount, "count": "\(recurring.intervalCount)", "intervals": catalogLabel("price.unit.other", recurring.interval)],
+  )
+}
+
+/// A reference as its id, whether or not the read expanded it (`idOf`).
+public func idOfReference(_ reference: JSONValue?) -> String? { referenceId(reference) }

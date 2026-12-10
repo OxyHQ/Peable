@@ -1,0 +1,11 @@
+import Catalog
+import OrbitPage
+
+/// One product (`/products/<prod_…>`).
+struct ProductScreen: View {
+  let id: String
+
+  var body: some View {
+    OrbitScreen(title: String(localized: "product.title"), content: { scope in ProductDetail(scope: scope, id: id) })
+  }
+}

@@ -1,0 +1,11 @@
+import Links
+import OrbitPage
+
+/// One payment link (`/links/<link_…>`).
+struct PaymentLinkScreen: View {
+  let id: String
+
+  var body: some View {
+    OrbitScreen(title: String(localized: "link.title"), content: { scope in LinkDetail(scope: scope, id: id) })
+  }
+}

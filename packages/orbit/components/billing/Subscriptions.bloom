@@ -6,6 +6,7 @@ import OrbitApi
 import OrbitFormat
 import OrbitPage
 import OrbitSession
+import ScopeKit
 
 /// The filter's value for Stripe's default view (no `status`).
 let CURRENT_SUBSCRIPTIONS = "current"
@@ -158,10 +159,10 @@ struct SubscriptionActions: View {
 
   var body: some View {
     let actions = subscriptionActions(status: subscription.status, cancelAtPeriodEnd: subscription.cancelAtPeriodEnd, collectionPaused: subscription.pauseCollection != none)
-    let allowed = dashboardAbilities().can("money")
+    let allowed = canPerform(.money)
     if !actions.isEmpty {
       VStack(alignment: .leading, spacing: .sm) {
-        PermissionNotice(action: "money")
+        PermissionNotice(action: .money)
         HStack(alignment: .center, spacing: .sm) {
           for action in actions {
             Button(String(localized: "subscription.action.\(action)"))

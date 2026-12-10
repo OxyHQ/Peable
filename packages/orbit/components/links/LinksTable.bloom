@@ -1,0 +1,184 @@
+// Payment links (`app/(orbit)/links/index.tsx`): Stripe's table, what a link sells, its status, currency, completed sessions and creation;
+// a row opens it. The active filter above it.
+
+import CatalogKit
+import OrbitApi
+import OrbitFormat
+import OrbitPage
+import OrbitSession
+import ScopeKit
+
+/// The active filter's values (`LinkFilter`): `active`, `inactive`, `all` both.
+public func linkFilterActive(_ filter: String) -> Bool? {
+  switch filter {
+  case "active": return true
+  case "inactive": return false
+  default: return none
+  }
+}
+
+public struct LinkActiveFilter: View {
+  @Binding public var value: String
+
+  public var body: some View {
+    Choice(
+      label: String(localized: "links.filter"),
+      value: value,
+      options: [
+        ChoiceOption(value: "active", label: String(localized: "links.filter.active")),
+        ChoiceOption(value: "inactive", label: String(localized: "links.filter.inactive")),
+        ChoiceOption(value: "all", label: String(localized: "links.filter.all")),
+      ],
+      small: true,
+onChange: { next in value = next },
+)
+    .frame(width: "224")
+  }
+}
+
+/// A link's status as a badge.
+public struct LinkStatusBadge: View {
+  public let active: Bool
+
+  public var body: some View {
+    Badge(active ? String(localized: "links.active") : String(localized: "links.inactive"))
+      .style(.subtle)
+      .tint(active ? .success : .neutral)
+      .size(.labelSmall)
+  }
+}
+
+/// `2 of 5 completed checkouts`, or an em dash with no limit.
+public func sessionsLabel(_ link: PaymentLink) -> String {
+  guard let restrictions = link.restrictions else { return "—" }
+  return String(
+    localized: "links.sessionsCount",
+    args: ["count": "\(restrictions.completedSessions.count)", "limit": "\(restrictions.completedSessions.limit)"],
+  )
+}
+
+public struct LinksTable: View {
+  public let links: [PaymentLink]
+  public let empty: View
+  @Environment(\.locale) private var locale
+
+  public var body: some View {
+    if links.isEmpty {
+      empty
+    } else {
+      Table {
+        TableHeader {
+          TableColumn(String(localized: "list.column.product")).share(4).minWidth("224")
+          TableColumn(String(localized: "list.column.status")).share(1).minWidth("96")
+          TableColumn(String(localized: "links.column.currency")).width("80")
+          TableColumn(String(localized: "links.column.sessions")).share(2).minWidth("120")
+          TableColumn(String(localized: "list.column.created")).share(2).minWidth("140")
+        }
+        TableBody {
+          for link in links {
+            let summary = linkSummary(link)
+            TableRow {
+              TableCell(
+                VStack(alignment: .leading, spacing: .none) {
+                  Text(summary.isEmpty ? link.id : summary).font("body-2").weight(.medium).lines(1)
+                  Text(link.url).font("caption-1").foreground(.muted).lines(1)
+                },
+              )
+              .share(4)
+              .minWidth("224")
+              TableCell(LinkStatusBadge(active: link.active)).share(1).minWidth("96")
+              TableCell(link.currency.uppercased()).width("80")
+              TableCell(sessionsLabel(link)).share(2).minWidth("120")
+              TableCell(
+                Text(formatShortInstant(link.created, locale: locale.identifier))
+                  .font("body-2")
+                  .foreground(.muted)
+                  .lines(1)
+                  .help(formatInstant(link.created, locale: locale.identifier)),
+              )
+              .share(2)
+              .minWidth("140")
+            }
+            .onPress { push(href: "/links/\(link.id)") }
+            .label("\(String(localized: "link.title")) \(summary.isEmpty ? link.id : summary)")
+            .id(link.id)
+          }
+        }
+      }
+      .size(.sm)
+      .minWidth("720")
+      .label(String(localized: "links.title"))
+    }
+  }
+}
+
+/// The links page's content (`LinkList`): the links in this mode, a page at a time.
+public struct LinkList: View {
+  public let scope: DashboardScope
+  /// `active`, `inactive` or `all`.
+  public let filter: String
+  @State private var rows: [PaymentLink] = []
+  @State private var hasMore = false
+  @State private var loading = true
+  @State private var loadingMore = false
+  @State private var failure: ErrorState? = none
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      let page = try await OrbitSession.shared.dashboard().paymentLinks(scope, active: linkFilterActive(filter))
+      rows = page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func more() async {
+    guard let last = rows.last else { return }
+    loadingMore = true
+    do {
+      let page = try await OrbitSession.shared.dashboard().paymentLinks(scope, active: linkFilterActive(filter), startingAfter: last.id)
+      rows = rows + page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loadingMore = false
+  }
+
+  func empty() -> View {
+    if filter == "active" {
+      if canPerform(.configure) {
+        ListEmpty(
+          title: String(localized: "links.empty.firstTitle"),
+          description: String(localized: "links.empty.firstBody"),
+          actionLabel: String(localized: "links.new"),
+          onAction: { push(href: "/links/new") },
+          docs: "links",
+        )
+      } else {
+        ListEmpty(title: String(localized: "links.empty.firstTitle"), description: String(localized: "links.empty.firstBody"))
+      }
+    } else {
+      EmptyState(String(localized: "links.empty.title")).style(.compact).description(String(localized: "links.empty.body"))
+    }
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: .lg) {
+      if loading {
+        PageSkeleton(kind: .table, label: String(localized: "links.title"))
+      } else if let state = failure, rows.isEmpty {
+        StateView(state: state, onRetry: { Task { await load() } })
+      } else {
+        PermissionNotice(action: .configure)
+        LinksTable(links: rows, empty: empty())
+        ListFooter(count: rows.count, hasMore: hasMore, loading: loadingMore, onMore: { Task { await more() } })
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(filter)") { await load() }
+  }
+}

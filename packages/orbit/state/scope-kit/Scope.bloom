@@ -21,6 +21,8 @@ public struct OxyApplication: Codable, Equatable {
   @CodingKey("_id") public let id: String
   public let name: String
   public let status: String
+  /// The signed-in person's membership of the application (`callerMembership`): its `permissions` say what Orbit offers.
+  public var callerMembership: JSONValue? = none
 }
 
 public struct OxyApplicationList: Codable, Equatable {

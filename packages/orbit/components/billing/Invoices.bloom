@@ -6,6 +6,7 @@ import OrbitApi
 import OrbitFormat
 import OrbitPage
 import OrbitSession
+import ScopeKit
 
 /// "All statuses", the filter's first choice.
 let ALL_INVOICES = "all"
@@ -120,9 +121,9 @@ struct InvoiceActions: View {
 
   var body: some View {
     let actions = invoiceActions(status: invoice.status, collectionMethod: invoice.collectionMethod, amountPaid: invoice.amountPaid)
-    let allowed = dashboardAbilities().can("money")
+    let allowed = canPerform(.money)
     VStack(alignment: .leading, spacing: .sm) {
-      if !actions.isEmpty { PermissionNotice(action: "money") }
+      if !actions.isEmpty { PermissionNotice(action: .money) }
       HStack(alignment: .center, spacing: .sm) {
         for action in actions {
           Button(String(localized: "invoice.action.\(action)"))

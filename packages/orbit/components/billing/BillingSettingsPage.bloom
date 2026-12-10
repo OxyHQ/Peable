@@ -4,6 +4,7 @@
 import OrbitApi
 import OrbitPage
 import OrbitSession
+import ScopeKit
 
 /// An email switch as the original draws it (`Toggle`): the label, then an On/Off button.
 struct EmailToggle: View {
@@ -63,7 +64,7 @@ struct SettingsEditor: View {
   }
 
   var body: some View {
-    let locked = !dashboardAbilities().can("money")
+    let locked = !canPerform(.money)
     let schedule = parseRetrySchedule(form.retrySchedule)
     PageSection(
       title: String(localized: "billing.settings"),
@@ -154,7 +155,7 @@ struct FeatureRow: View {
         .style(.outline)
         .size(.sm)
         .loading(busy)
-        .disabled(!dashboardAbilities().can("money"))
+        .disabled(!canPerform(.money))
         .onPress {
           busy = true
           Task {
@@ -236,7 +237,7 @@ struct Features: View {
             }
           }
         }
-        if dashboardAbilities().can("money") {
+        if canPerform(.money) {
           HStack(alignment: .top, spacing: .lg) {
             FormField(
               label: String(localized: "features.lookupKey"),
@@ -291,7 +292,7 @@ public struct BillingBody: View {
       } else if let state = failure {
         StateView(state: state, onRetry: { Task { await load() } })
       } else if let stored = settings {
-        PermissionNotice(action: "money")
+        PermissionNotice(action: .money)
         // Keyed by `updated`, so a save re-seeds the form from what was stored.
         SettingsEditor(scope: scope, settings: stored, onSaved: { updated in settings = updated }).id("settings-\(stored.updated)")
         Features(scope: scope)

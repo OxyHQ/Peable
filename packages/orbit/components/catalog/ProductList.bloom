@@ -1,0 +1,150 @@
+// The products page's content (`ProductList` and `AddProduct` of `app/(orbit)/products/index.tsx`): the products in this mode, a page at a
+// time, filtered by active, and the form that adds one (with a first price, or without).
+
+import CatalogKit
+import OrbitApi
+import OrbitPage
+import OrbitSession
+import ScopeKit
+
+/// Adding a product (`AddProduct`): its name and description, and a first price unless the merchant takes it away. A created product opens.
+public struct AddProduct: View {
+  public let scope: DashboardScope
+  @State private var form = EMPTY_PRODUCT_FORM
+  @State private var withPrice = true
+  @State private var price = EMPTY_PRICE_FORM
+  @State private var invalid: String? = none
+  @State private var pending = false
+
+  func submit() {
+    let result = buildCreateProductBody(form, withPrice ? price : none)
+    invalid = refusalOf(result)
+    guard let fields = bodyOf(result) else { return }
+    pending = true
+    Task {
+      do {
+        let product = try await OrbitSession.shared.dashboard().createProduct(scope, jsonObject(fields))
+        toast.success(String(localized: "products.added"))
+        form = EMPTY_PRODUCT_FORM
+        price = EMPTY_PRICE_FORM
+        push(href: "/products/\(product.id)")
+      } catch {
+        toast.error(describeError(error, fallback: String(localized: "error.generic")))
+      }
+      pending = false
+    }
+  }
+
+  public var body: some View {
+    PageSection(
+      title: String(localized: "products.new"),
+      content: VStack(alignment: .leading, spacing: .md) {
+        FormField(
+          label: String(localized: "product.field.name"),
+          value: Binding(get: form.name, set: { value in form.name = value }),
+          hint: invalid == "name" ? String(localized: "product.invalidName") : none,
+          disabled: pending,
+          invalid: invalid == "name",
+          capitalize: .sentences,
+        )
+        FormField(
+          label: String(localized: "product.field.description"),
+          value: Binding(get: form.description, set: { value in form.description = value }),
+          disabled: pending,
+          multiline: true,
+          capitalize: .sentences,
+        )
+        HStack {
+          Button(withPrice ? String(localized: "products.withoutPrice") : String(localized: "products.withPrice"))
+            .style(.outline)
+            .size(.sm)
+            .onPress { withPrice = !withPrice }
+        }
+        if withPrice {
+          PriceFields(form: $price, invalid: invalid == "name" ? none : invalid, disabled: pending)
+        }
+        HStack {
+          Button(String(localized: "products.add")).style(.solid).loading(pending).onPress { submit() }
+        }
+        .justify(.end)
+      },
+    )
+  }
+}
+
+public struct ProductList: View {
+  public let scope: DashboardScope
+  /// `active`, `archived` or `all`.
+  public let filter: String
+  public let adding: Bool
+  public let onAdd: () -> Void
+  @State private var rows: [Product] = []
+  @State private var hasMore = false
+  @State private var loading = true
+  @State private var loadingMore = false
+  @State private var failure: ErrorState? = none
+
+  func load() async {
+    loading = true
+    failure = none
+    do {
+      let page = try await OrbitSession.shared.dashboard().products(scope, active: productFilterActive(filter))
+      rows = page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loading = false
+  }
+
+  func more() async {
+    guard let last = rows.last else { return }
+    loadingMore = true
+    do {
+      let page = try await OrbitSession.shared.dashboard().products(scope, active: productFilterActive(filter), startingAfter: last.id)
+      rows = rows + page.data
+      hasMore = page.hasMore
+    } catch {
+      failure = errorState(error)
+    }
+    loadingMore = false
+  }
+
+  func empty() -> View {
+    if filter == "active" {
+      if canPerform(.configure) {
+        ListEmpty(
+          title: String(localized: "products.empty.firstTitle"),
+          description: String(localized: "products.empty.firstBody"),
+          actionLabel: String(localized: "products.add"),
+          onAction: { onAdd() },
+          docs: "catalog",
+        )
+      } else {
+        ListEmpty(title: String(localized: "products.empty.firstTitle"), description: String(localized: "products.empty.firstBody"))
+      }
+    } else {
+      EmptyState(String(localized: "products.empty.title")).style(.compact).description(String(localized: "products.empty.body"))
+    }
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      if loading {
+        PageSkeleton(kind: .table, label: String(localized: "products.title"))
+      } else if let state = failure, rows.isEmpty {
+        StateView(state: state, onRetry: { Task { await load() } })
+      } else {
+        PermissionNotice(action: .configure)
+        if adding && canPerform(.configure) {
+          AddProduct(scope: scope)
+        }
+        VStack(alignment: .leading, spacing: .lg) {
+          ProductsTable(products: rows, empty: empty())
+          ListFooter(count: rows.count, hasMore: hasMore, loading: loadingMore, onMore: { Task { await more() } })
+        }
+      }
+    }
+    .task(id: "\(scope.applicationId)|\(scope.environment.rawValue)|\(filter)") { await load() }
+  }
+}

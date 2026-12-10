@@ -1,0 +1,33 @@
+// A link's URL, a Copy button and, when asked, a QR code of the same URL (`src/links/LinkShare.tsx`).
+
+public struct LinkShare: View {
+  public let url: String
+  public var qr: Bool = false
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: .md) {
+      HStack(alignment: .center, spacing: .sm) {
+        Text(url).font("body-2").font("mono").selectable().grow().frame(minWidth: "192")
+        Button(String(localized: "action.copy"))
+          .style(.outline)
+          .size(.sm)
+          .onPress {
+            Task {
+              await Pasteboard.general.setString(url)
+              toast.success(String(localized: "links.copied"))
+            }
+          }
+      }
+      .wrap()
+      if qr, let code = QRCode.encode(url) {
+        // Dark on white whatever the theme: a scanner needs the contrast.
+        QRCodeView(code: code, moduleSize: 160.0 / Double(code.size + 8))
+          .padding(.md)
+          .background(.white)
+          .corner(.xl)
+          .alignSelf(.start)
+          .label(String(localized: "links.qr"))
+      }
+    }
+  }
+}

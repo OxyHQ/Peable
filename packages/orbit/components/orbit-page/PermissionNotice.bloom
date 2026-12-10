@@ -1,54 +1,21 @@
-// What the signed-in person may do on the selected application (`src/scope/permissions.ts`, `useDashboardPermissions.ts` and
-// `PermissionNotice` of `src/ui/states.tsx`), judged with the gateway's OWN map (`@peable.to/contracts/vocabulary`'s
-// `DASHBOARD_PERMISSIONS` and `allowsDashboardAction`) over the permissions Oxy hands Orbit (the application's
-// `callerMembership.permissions`). The gateway refuses what this hides, so the two never disagree.
+// The notice a section shows where its writes are held back (`PermissionNotice` of `src/ui/states.tsx`), over ScopeKit's `canPerform`:
+// the gateway's own map judged on the application's `callerMembership.permissions`.
 
 import OrbitApi
+import ScopeKit
 
-/// A dashboard action and the Oxy application permission it needs (`DASHBOARD_PERMISSIONS`).
-public let DASHBOARD_PERMISSIONS: [String: String] = [
-  "read": "app:read",
-  "configure": "app:update",
-  "webhooks": "webhooks:update",
-  "money": "billing:manage",
-  "taxRead": "billing:read",
-]
-
-/// Whether `held` (Oxy's `callerMembership.permissions`) allows `action`: whoever may manage billing may read it (`IMPLIED_BY`).
-public func allowsDashboardAction(_ held: [String], _ action: String) -> Bool {
-  guard let required = DASHBOARD_PERMISSIONS[action] else { return false }
-  if held.contains(required) { return true }
-  return required == "billing:read" && held.contains("billing:manage")
-}
-
-/// `can(action)` for the selected application.
-public struct DashboardAbilities {
-  /// The permissions held, or `none` while Orbit's scope does not carry them.
-  public let held: [String]?
-
-  public func can(_ action: String) -> Bool {
-    // TODO(orbit: ScopeKit's `OxyApplication` does not decode `callerMembership.permissions` yet): until it does, nothing is hidden and
-    // the gateway's refusal (`permission_required`) is what the person reads.
-    guard let list = self.held else { return true }
-    return allowsDashboardAction(list, action)
-  }
-}
-
-/// The abilities on the selected application (`useDashboardPermissions`).
-public func dashboardAbilities() -> DashboardAbilities { DashboardAbilities(held: none) }
-
-/// Said once per section when the person lacks `action` (`PermissionNotice` with an `action`): nothing when they hold it, else "you can
-/// view this, but not change it" with the permission and where it is granted.
+/// The reason a section's writes are held back, said once (`PermissionNotice` with an `action`): nothing when the person may, else
+/// "you can view this, but not change it" with the permission and where it is granted.
 public struct PermissionNotice: View {
-  public let action: String
+  public let action: DashboardAction
 
   public var body: some View {
-    if !dashboardAbilities().can(action) {
-      // A write on a page the person can read is "view, not change" (`permissionCopy` of a `readOnly` state).
-      let readOnly = action != "read" && action != "taxRead"
+    // Nothing while no application is chosen or its list is still being read: the page says that itself.
+    if ScopeStore.shared.applicationId != none && !ScopeStore.shared.applicationsLoading && !canPerform(action) {
+      let readOnly = action != .read && action != .taxRead
       EmptyState(readOnly ? String(localized: "state.permission.readOnlyTitle") : String(localized: "state.permission.title"))
         .style(.compact)
-        .description(String(localized: "state.permission.body", args: ["permission": DASHBOARD_PERMISSIONS[action] ?? action]))
+        .description(String(localized: "state.permission.body", args: ["permission": dashboardPermission(action)]))
         .action(Button(String(localized: "state.permission.action")).onPress { openExternal(OXY_CONSOLE_URL) })
     }
   }

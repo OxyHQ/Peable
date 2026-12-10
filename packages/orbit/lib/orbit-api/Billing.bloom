@@ -50,10 +50,6 @@ public struct ActiveEntitlementList: Codable, Equatable {
   @CodingKey("has_more") public var hasMore: Bool = false
 }
 
-/// A price's recurrence.
-public struct PriceRecurring: Codable, Equatable {
-  public let interval: String
-}
 
 /// A price as a subscription item embeds it.
 public struct BillingPrice: Codable, Equatable {
