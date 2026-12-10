@@ -1,0 +1,137 @@
+import OrbitApi
+import ReportsKit
+
+func scheduleFormFor(
+  reportType: String = "balance.summary.1",
+  currency: String = "",
+  interval: String = "monthly",
+  weeklyAnchor: String = "monday",
+  monthlyAnchor: String = "1",
+  timezone: String = "Europe/Madrid",
+  recipients: String = "",
+) -> ReportScheduleForm {
+  var form = emptyScheduleForm(reportType, "en")
+  form.currency = currency
+  form.interval = interval
+  form.weeklyAnchor = weeklyAnchor
+  form.monthlyAnchor = monthlyAnchor
+  form.timezone = timezone
+  form.recipients = recipients
+  return form
+}
+
+func errorOf(_ form: ReportScheduleForm) -> ReportScheduleFormError? {
+  if case let .invalid(error) = buildReportScheduleBody(form) { return error }
+  return none
+}
+
+func requestOf(_ form: ReportScheduleForm) -> ReportScheduleRequest? {
+  if case let .ok(request) = buildReportScheduleBody(form) { return request }
+  return none
+}
+
+/// The request as the wire carries it (a struct's `==` tells an option left out from one computed as none).
+func scheduleWire(_ request: ReportScheduleRequest?) -> String {
+  guard let request = request else { return "" }
+  return JSON.encode(JSONValue.self, request.json())
+}
+
+let STORED = ReportSchedule(
+  id: "frs_1",
+  reportType: "payments.itemized.1",
+  parameters: ReportScheduleParameters(currency: "EUR", columns: ["payment_intent_id", "amount"]),
+  schedule: ReportScheduleCadence(interval: "weekly", weeklyAnchor: "friday", monthlyAnchor: none),
+  timezone: "America/New_York",
+  recipients: ["a@example.com", "b@example.com"],
+  locale: "es",
+  status: "active",
+  nextRunAt: 1794000000,
+)
+
+test("builds the request a create and an edit both send") {
+  #expect(
+    scheduleWire(requestOf(scheduleFormFor(currency: "EUR", recipients: "a@example.com, b@example.com\nc@example.com")))
+      == scheduleWire(ReportScheduleRequest(
+        reportType: "balance.summary.1",
+        currency: "EUR",
+        columns: none,
+        interval: "monthly",
+        weeklyAnchor: none,
+        monthlyAnchor: 1,
+        timezone: "Europe/Madrid",
+        recipients: ["a@example.com", "b@example.com", "c@example.com"],
+        locale: "en",
+      )),
+  )
+}
+
+test("names only the anchor the cadence needs") {
+  let weekly = requestOf(scheduleFormFor(interval: "weekly", weeklyAnchor: "sunday"))
+  #expect(weekly?.weeklyAnchor == "sunday")
+  #expect(weekly?.monthlyAnchor == none)
+  let daily = requestOf(scheduleFormFor(interval: "daily"))
+  #expect(daily?.weeklyAnchor == none)
+  #expect(daily?.monthlyAnchor == none)
+  #expect(JSON.encode(JSONValue.self, daily?.json()["schedule"] ?? JSONValue.null) == "{\"interval\":\"daily\"}")
+}
+
+test("refuses what the gateway would, before asking it") {
+  #expect(errorOf(scheduleFormFor(reportType: "")) == ReportScheduleFormError.missingType)
+  #expect(errorOf(scheduleFormFor(monthlyAnchor: "0")) == ReportScheduleFormError.monthlyAnchor)
+  #expect(errorOf(scheduleFormFor(monthlyAnchor: "32")) == ReportScheduleFormError.monthlyAnchor)
+  #expect(errorOf(scheduleFormFor(monthlyAnchor: "x")) == ReportScheduleFormError.monthlyAnchor)
+  // A daily schedule ignores the day of the month entirely.
+  #expect(errorOf(scheduleFormFor(interval: "daily", monthlyAnchor: "x")) == none)
+  #expect(errorOf(scheduleFormFor(timezone: "Mars/Olympus")) == ReportScheduleFormError.timezone)
+  #expect(errorOf(scheduleFormFor(recipients: "not-an-address")) == ReportScheduleFormError.recipient)
+  #expect(errorOf(scheduleFormFor(recipients: "A@example.com, a@example.com")) == ReportScheduleFormError.duplicateRecipient)
+  let eleven = Array(0..<11).map { "p\($0)@example.com" }.joined(",")
+  #expect(errorOf(scheduleFormFor(recipients: eleven)) == ReportScheduleFormError.tooManyRecipients)
+}
+
+test("reads recipients however they were separated") {
+  #expect(parseRecipients(" a@x.io ,b@x.io;\n\nc@x.io ") == ["a@x.io", "b@x.io", "c@x.io"])
+  #expect(parseRecipients("") == [])
+  #expect(recipientsProblem([]) == none)
+}
+
+test("opens a stored schedule as the form that edits it, round trip") {
+  let edited = scheduleForm(STORED)
+  #expect(edited.reportType == "payments.itemized.1")
+  #expect(edited.currency == "EUR")
+  #expect(edited.columns == ["payment_intent_id", "amount"])
+  #expect(edited.interval == "weekly")
+  #expect(edited.weeklyAnchor == "friday")
+  #expect(edited.timezone == "America/New_York")
+  #expect(edited.recipients == "a@example.com, b@example.com")
+  #expect(edited.locale == "es")
+  #expect(
+    scheduleWire(requestOf(edited))
+      == scheduleWire(ReportScheduleRequest(
+        reportType: "payments.itemized.1",
+        currency: "EUR",
+        columns: ["payment_intent_id", "amount"],
+        interval: "weekly",
+        weeklyAnchor: "friday",
+        monthlyAnchor: none,
+        timezone: "America/New_York",
+        recipients: ["a@example.com", "b@example.com"],
+        locale: "es",
+      )),
+  )
+}
+
+test("starts in the person's language") {
+  #expect(emptyScheduleForm("", "es").locale == "es")
+  #expect(emptyScheduleForm("", "fr").locale == "en")
+  #expect(isTimeZone("Europe/Madrid"))
+  #expect(isTimeZone("America/Argentina/Buenos_Aires"))
+  #expect(isTimeZone("UTC"))
+  #expect(!isTimeZone(""))
+}
+
+test("offers only what its status allows") {
+  #expect(scheduleActions("active") == ["edit", "pause", "cancel"])
+  #expect(scheduleActions("paused") == ["edit", "resume", "cancel"])
+  #expect(scheduleActions("canceled") == [])
+}

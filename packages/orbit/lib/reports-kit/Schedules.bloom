@@ -1,0 +1,184 @@
+// Report schedules on the Reports screen, pure (`src/reports/schedules.ts`, its tests beside): the form as the ONE request a create and an
+// edit send, a schedule back as a form, the recipients a person typed, and how a cadence and a status read.
+//
+// A schedule fires at local midnight in its time zone, every day, on a weekday or on a day of the month (a shorter month fires on its last
+// day), and each run covers the time since the previous one. Its recipients receive a link to Orbit, never the file.
+
+import OrbitApi
+
+/// The schedule form, as typed.
+public struct ReportScheduleForm: Equatable {
+  public var reportType: String
+  /// `""` for every currency.
+  public var currency: String = ""
+  /// The columns to write; none for the report's default columns.
+  public var columns: [String]? = none
+  /// `daily`, `weekly` or `monthly`.
+  public var interval: String = "monthly"
+  public var weeklyAnchor: String = "monday"
+  /// The day of the month as typed, `1`–`31`.
+  public var monthlyAnchor: String = "1"
+  /// IANA: `Europe/Madrid`.
+  public var timezone: String = "UTC"
+  /// Addresses as typed: separated by commas, spaces or new lines.
+  public var recipients: String = ""
+  /// The emails' language: `en` or `es`.
+  public var locale: String = "en"
+}
+
+/// What is wrong with the schedule form.
+public enum ReportScheduleFormError: Equatable {
+  case missingType
+  case monthlyAnchor
+  case timezone
+  case recipient
+  case duplicateRecipient
+  case tooManyRecipients
+}
+
+/// The form as a request, or what is wrong with it.
+public enum ReportScheduleBuild: Equatable {
+  case ok(ReportScheduleRequest)
+  case invalid(ReportScheduleFormError)
+}
+
+/// The catalog key of a form error (`SCHEDULE_FORM_ERRORS`).
+public func scheduleFormErrorKey(_ error: ReportScheduleFormError) -> String {
+  switch error {
+  case .missingType: return "reports.schedules.invalid.type"
+  case .monthlyAnchor: return "reports.schedules.invalid.monthlyAnchor"
+  case .timezone: return "reports.schedules.invalid.timezone"
+  case .recipient: return "reports.schedules.invalid.recipient"
+  case .duplicateRecipient: return "reports.schedules.invalid.duplicateRecipient"
+  case .tooManyRecipients: return "reports.schedules.invalid.tooManyRecipients"
+  }
+}
+
+/// The person's time zone, else UTC.
+public func defaultTimeZone() -> String {
+  let zone = Calendar.timeZone
+  return zone.isEmpty ? "UTC" : zone
+}
+
+/// The areas an IANA zone name starts with (`Europe/Madrid`), and the zones that stand alone.
+let IANA_AREAS: [String] = ["Africa", "America", "Antarctica", "Arctic", "Asia", "Atlantic", "Australia", "Europe", "Indian", "Pacific", "Etc"]
+let IANA_ALONE: [String] = ["UTC", "GMT", "Etc/UTC", "Etc/GMT"]
+
+/// Whether `zone` reads as an IANA time zone (the gateway checks again).
+// TODO(bloom: a time zone check): the original asks the runtime's `Intl` whether it knows the zone; Bloom has no such check, so the name's
+// shape and its IANA area are what is checked here, and the gateway refuses a zone that does not exist.
+public func isTimeZone(_ zone: String) -> Bool {
+  if zone.isEmpty || zone.count > 64 { return false }
+  if IANA_ALONE.contains(zone) { return true }
+  guard let shape = try? Regex.compile("^[A-Za-z]+(/[A-Za-z0-9_+\\-]+)+$"), shape.isMatch(zone) else { return false }
+  let area = zone.components(separatedBy: "/").first ?? ""
+  return IANA_AREAS.contains(area)
+}
+
+/// The addresses typed, in order, without blanks.
+public func parseRecipients(_ text: String) -> [String] {
+  guard let separators = try? Regex.compile("[\\s,;]+") else { return [] }
+  return separators.split(text).map { $0.trimmed() }.filter { !$0.isEmpty }
+}
+
+/// Why the recipients cannot be sent, or none.
+public func recipientsProblem(_ addresses: [String]) -> ReportScheduleFormError? {
+  guard let email = try? Regex.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$") else { return none }
+  if addresses.contains(where: { $0.count > 254 || !email.isMatch($0) }) { return .recipient }
+  var seen: [String] = []
+  for address in addresses {
+    let lowered = address.lowercased()
+    if seen.contains(lowered) { return .duplicateRecipient }
+    seen.append(lowered)
+  }
+  if addresses.count > REPORT_SCHEDULE_MAX_RECIPIENTS { return .tooManyRecipients }
+  return none
+}
+
+/// The request for what the form says: a create's body, and an edit's.
+public func buildReportScheduleBody(_ form: ReportScheduleForm) -> ReportScheduleBuild {
+  if form.reportType.isEmpty { return .invalid(.missingType) }
+  var monthly: Int? = none
+  if form.interval == "monthly" {
+    let day = form.monthlyAnchor.trimmed()
+    guard let shape = try? Regex.compile("^\\d{1,2}$"), shape.isMatch(day), let value = Int(day), value >= 1, value <= 31 else {
+      return .invalid(.monthlyAnchor)
+    }
+    monthly = value
+  }
+  let timezone = form.timezone.trimmed()
+  if !isTimeZone(timezone) { return .invalid(.timezone) }
+  let recipients = parseRecipients(form.recipients)
+  if let problem = recipientsProblem(recipients) { return .invalid(problem) }
+  return .ok(ReportScheduleRequest(
+    reportType: form.reportType,
+    currency: form.currency.isEmpty ? none : form.currency,
+    columns: form.columns,
+    interval: form.interval,
+    weeklyAnchor: form.interval == "weekly" ? form.weeklyAnchor : none,
+    monthlyAnchor: monthly,
+    timezone: timezone,
+    recipients: recipients,
+    locale: form.locale,
+  ))
+}
+
+/// A new schedule's form: the first of each month, in the person's zone and language.
+public func emptyScheduleForm(_ reportType: String, _ locale: String) -> ReportScheduleForm {
+  ReportScheduleForm(reportType: reportType, timezone: defaultTimeZone(), locale: locale.hasPrefix("es") ? "es" : "en")
+}
+
+/// A stored schedule as the form that edits it.
+public func scheduleForm(_ schedule: ReportSchedule) -> ReportScheduleForm {
+  ReportScheduleForm(
+    reportType: schedule.reportType,
+    currency: schedule.parameters.currency ?? "",
+    columns: schedule.parameters.columns,
+    interval: schedule.schedule.interval,
+    weeklyAnchor: schedule.schedule.weeklyAnchor ?? "monday",
+    monthlyAnchor: "\(schedule.schedule.monthlyAnchor ?? 1)",
+    timezone: schedule.timezone,
+    recipients: schedule.recipients.joined(", "),
+    locale: schedule.locale,
+  )
+}
+
+/// A weekday in words (`reports.schedules.weekday.*`).
+public func weekdayLabel(_ day: String) -> String { String(localized: "reports.schedules.weekday.\(day)") }
+
+/// `Daily`, `Weekly on Monday`, `Monthly on day 1`.
+public func cadenceLabel(_ cadence: ReportScheduleCadence) -> String {
+  switch cadence.interval {
+  case "daily":
+    return String(localized: "reports.schedules.cadence.daily")
+  case "weekly":
+    return String(localized: "reports.schedules.cadence.weekly", args: ["day": weekdayLabel(cadence.weeklyAnchor ?? "monday")])
+  default:
+    return String(localized: "reports.schedules.cadence.monthly", args: ["day": "\(cadence.monthlyAnchor ?? 1)"])
+  }
+}
+
+/// A schedule's status tone.
+public func scheduleStatusTone(_ status: String) -> Tone {
+  switch status {
+  case "active": return .success
+  case "paused": return .warning
+  default: return .neutral
+  }
+}
+
+/// A schedule's status in words.
+public func scheduleStatusLabel(_ status: String) -> String {
+  let key = "reports.schedules.status.\(status)"
+  let label = String(localized: key)
+  return label == key ? status : label
+}
+
+/// What a person may still do with a schedule: a canceled one only shows its runs.
+public func scheduleActions(_ status: String) -> [String] {
+  switch status {
+  case "active": return ["edit", "pause", "cancel"]
+  case "paused": return ["edit", "resume", "cancel"]
+  default: return []
+  }
+}

@@ -1,0 +1,13 @@
+import OrbitPage
+import Reports
+
+/// Reports (`/reports`): the merchant's records as CSV files over a period, downloaded now or run and kept, and their schedules.
+struct ReportsScreen: View {
+  var body: some View {
+    OrbitScreen(
+      title: String(localized: "reports.title"),
+      description: String(localized: "reports.description"),
+      content: { scope in ReportsPage(scope: scope).id("\(scope.applicationId):\(scope.environment.rawValue)") },
+    )
+  }
+}
