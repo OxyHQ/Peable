@@ -1,3 +1,4 @@
+// bloom:allow B0526 the cancel confirmation is an alert drawn as a Dialog until the DOM draws `.alert`: an alert's title is its text, with no toolbar
 // The Scheduled reports section (`src/reports/ScheduledReports.tsx`): the merchant's schedules, their actions, and the form that creates or
 // edits one. Writing a schedule is `configure`, not `read` like a one-off run: a schedule is standing configuration of the application that
 // keeps producing runs and mails people in the merchant's name. Reading schedules is `read`.
