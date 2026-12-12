@@ -184,7 +184,7 @@ test("falls back to the identifier in words") {
 }
 
 test("says each requirement once") {
-  #expect(requirementLabels(["company.tax_id", "company.tax_id", "company.name"]) == ["Company › tax id", "Company › name"])
+  #expect(requirementLabels(["company.tax_id", "company.tax_id", "company.name"]) == ["Company tax ID", "Company name"])
 }
 
 test("capitalizes the first part and spaces the underscores") {

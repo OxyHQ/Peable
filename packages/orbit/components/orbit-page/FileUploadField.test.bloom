@@ -1,7 +1,8 @@
 import OrbitPage
 
 // Ported from src/disputes/evidence.test.ts's `fileRefusal` on main (the policies' pin against `FILE_PURPOSE_POLICIES` has no Bloom
-// twin). Localized text is the catalog's key in a test.
+// twin). Localized text is the English catalog's, as the page shows it (`bloom test` registers the package's catalogs before
+// its tests).
 
 test("a picker offers jpeg beside jpg") {
   #expect(allowedExtensions("business_logo") == ["png", "jpg", "jpeg"])
@@ -10,10 +11,10 @@ test("a picker offers jpeg beside jpg") {
 test("it refuses a type or a size the purpose does not take") {
   #expect(fileRefusal(name: "r.pdf", size: 10, purpose: "dispute_evidence") == none)
   #expect(fileRefusal(name: "r.PDF", size: 10, purpose: "dispute_evidence") == none)
-  #expect(fileRefusal(name: "logo.pdf", size: 10, purpose: "business_logo") == "files.refusal.type")
+  #expect(fileRefusal(name: "logo.pdf", size: 10, purpose: "business_logo") == "Only PNG, JPG files can be used here.")
   #expect(fileRefusal(name: "noext", size: 10, purpose: "dispute_evidence") != none)
-  #expect(fileRefusal(name: "big.png", size: 600 * 1024, purpose: "business_logo") == "files.refusal.size")
-  #expect(fileRefusal(name: "empty.pdf", size: 0, purpose: "dispute_evidence") == "files.refusal.empty")
+  #expect(fileRefusal(name: "big.png", size: 600 * 1024, purpose: "business_logo") == "That file is larger than 512 KB.")
+  #expect(fileRefusal(name: "empty.pdf", size: 0, purpose: "dispute_evidence") == "That file is empty.")
 }
 
 test("sizes read as the original wrote them") {

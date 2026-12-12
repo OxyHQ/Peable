@@ -57,11 +57,11 @@ test("the response is open while it needs a response and the deadline is ahead")
 }
 
 test("it locks once submitted, closed, under review or past due") {
-  #expect(lockedReason(dispute(evidenceDetails: details(submissions: 1)), NOW) == "dispute.locked.submitted")
-  #expect(lockedReason(dispute(status: "lost"), NOW) == "dispute.locked.closed")
+  #expect(lockedReason(dispute(evidenceDetails: details(submissions: 1)), NOW) == "Your response was submitted.")
+  #expect(lockedReason(dispute(status: "lost"), NOW) == "This dispute is closed.")
   #expect(evidenceLocked(dispute(status: "under_review"), NOW))
-  #expect(lockedReason(dispute(evidenceDetails: details(dueBy: NOW - 1)), NOW) == "dispute.locked.pastDue")
-  #expect(lockedReason(dispute(evidenceDetails: details(pastDue: true)), NOW) == "dispute.locked.pastDue")
+  #expect(lockedReason(dispute(evidenceDetails: details(dueBy: NOW - 1)), NOW) == "The deadline to respond has passed.")
+  #expect(lockedReason(dispute(evidenceDetails: details(pastDue: true)), NOW) == "The deadline to respond has passed.")
 }
 
 /// Equal, the second named by its case alone (a badge tone has no type name a test can write).

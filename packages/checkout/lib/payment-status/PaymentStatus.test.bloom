@@ -1,7 +1,8 @@
 import PaymentStatus
 import PeableWire
 
-// The statuses of src/components/StatusPanel.tsx on main (its test reads them through the catalog; here the keys).
+// The statuses of src/components/StatusPanel.tsx on main, read through the English catalog as its test reads them (`bloom test`
+// registers the package's catalogs before its tests).
 
 func intent(_ status: String, rail: String = "faircoin", reason: String? = none, confirmations: Int = 0, methods: String = "") -> PaymentIntent {
   let chain = rail == "faircoin"
@@ -19,17 +20,17 @@ func seen(_ i: PaymentIntent) -> String {
 }
 
 test("a FairCoin payment sent, then confirming") {
-  #expect(seen(intent("processing")) == "sentTitle primary true ✕")
-  #expect(seen(intent("processing", confirmations: 2)) == "confirmingTitle primary true ✕")
+  #expect(seen(intent("processing")) == "Payment sent primary true ✕")
+  #expect(seen(intent("processing", confirmations: 2)) == "Confirming primary true ✕")
 }
 
 test("done, authorized and the reasons a payment was canceled") {
-  #expect(seen(intent("succeeded")) == "completeTitle primary false ✓")
-  #expect(seen(intent("requires_capture")) == "authorizedTitle primary false ✓")
-  #expect(seen(intent("canceled", reason: "abandoned")) == "requestExpiredTitle warning false !")
-  #expect(seen(intent("canceled", reason: "underpaid")) == "failedTitle danger false ✕")
-  #expect(seen(intent("canceled")) == "canceledTitle danger false ✕")
-  #expect(seen(intent("requires_action")) == "waitingTitle primary true ✕")
+  #expect(seen(intent("succeeded")) == "Payment complete primary false ✓")
+  #expect(seen(intent("requires_capture")) == "Payment authorized primary false ✓")
+  #expect(seen(intent("canceled", reason: "abandoned")) == "Payment request expired warning false !")
+  #expect(seen(intent("canceled", reason: "underpaid")) == "Payment failed danger false ✕")
+  #expect(seen(intent("canceled")) == "Payment canceled danger false ✕")
+  #expect(seen(intent("requires_action")) == "Waiting for payment primary true ✕")
 }
 
 test("a bank debit says it takes days, hedged when a card was possible") {

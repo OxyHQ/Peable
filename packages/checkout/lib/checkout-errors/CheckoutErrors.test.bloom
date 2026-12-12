@@ -2,7 +2,8 @@ import CheckoutClient
 import CheckoutErrors
 
 // Ported from src/lib/__tests__/money.test.ts (fieldErrorOf, loadFailureOf) on main. The localized messages are the
-// catalogs' keys here (no catalog is registered in a test): the code chooses which.
+// English catalog's, as the page shows them (`bloom test` registers the package's catalogs before its tests): the code
+// chooses which. A load failure's reason is its key (`loadFailureKey`), never translated.
 
 func refused(_ status: Int?, _ code: String?, _ param: String?, _ message: String) -> PeableError {
   PeableError(status: status, code: code, param: param, message: message)
@@ -22,11 +23,11 @@ test("a refusal with no field and no known code is the fallback") {
 }
 
 test("a refusal is chosen by its code, never the server's English") {
-  #expect(shown(refused(409, "checkout_session_changed", none, "x")) == "- errSessionChanged")
-  #expect(shown(refused(400, "tax_calculation_failed", "customer_details[address]", "x")) == "customer_details.address taxNeedsAddress")
-  #expect(shown(refused(400, "tax_calculation_failed", none, "x")) == "- taxFailed")
-  #expect(shown(refused(429, none, none, "x")) == "- errRateLimited")
-  #expect(shown(refused(none, none, none, "Failed to fetch")) == "- errOffline")
+  #expect(shown(refused(409, "checkout_session_changed", none, "x")) == "- This checkout changed. Reload the page and try again.")
+  #expect(shown(refused(400, "tax_calculation_failed", "customer_details[address]", "x")) == "customer_details.address Enter your billing address to calculate tax.")
+  #expect(shown(refused(400, "tax_calculation_failed", none, "x")) == "- Tax cannot be calculated for this address, so this order cannot be paid. Check the address or contact the merchant.")
+  #expect(shown(refused(429, none, none, "x")) == "- Too many requests. Wait a moment and try again.")
+  #expect(shown(refused(none, none, none, "Failed to fetch")) == "- You appear to be offline. Check your connection and try again.")
 }
 
 test("a load failure exposes a reason code only") {
