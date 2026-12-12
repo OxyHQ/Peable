@@ -132,7 +132,7 @@ export const accountSettingsSchema = defineComponent(
 export type AccountSettings = z.output<typeof accountSettingsSchema>;
 
 /**
- * The account holder's acceptance of the Oxy Terms (Annex B: Peable), the Oxy
+ * The account holder's acceptance of the Oxy Terms of Service (section 24), the Oxy
  * Privacy Policy and Stripe's Connected Account Agreement, as Peable recorded
  * it. `null` until it was given. The person's IP address and user agent are
  * kept as evidence and never answered.
@@ -154,7 +154,7 @@ export type AccountTosAcceptance = z.output<typeof accountTosAcceptanceSchema>;
 
 /**
  * `tos_acceptance` on a request that opens a card account: the person ticked
- * the (unticked by default) box accepting the Oxy Terms (Annex B: Peable), the
+ * the (unticked by default) box accepting the Oxy Terms of Service (section 24), the
  * Oxy Privacy Policy and Stripe's Connected Account Agreement. A platform passes
  * the IP address and user agent of the person's own browser; Orbit's dashboard
  * takes them from its own request.

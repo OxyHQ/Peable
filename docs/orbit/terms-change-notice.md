@@ -42,7 +42,7 @@ request and the local type with the SDK's (or its `<TermsNoticeBanner />`).
 
 The wallet (`packages/frontend`) shows no banner.
 
-## Not the same thing: Oxy Terms (Annex B: Peable)
+## Not the same thing: Oxy Terms of Service (section 24)
 
 The card-account agreement set is Peable's own record
 (`PEABLE_MERCHANT_TERMS_VERSION`, `account_terms_acceptances`,
