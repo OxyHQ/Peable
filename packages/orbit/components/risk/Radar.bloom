@@ -54,7 +54,7 @@ struct RuleRow: View {
     let permitted = canPerform(.money)
     let enabled = Binding(get: rule.enabled, set: { (next: Bool) in Task { await toggle(next) } })
     HStack(alignment: .top, spacing: .lg) {
-      VStack(alignment: .leading, spacing: "6") {
+      VStack(alignment: .leading, spacing: .xsPlus) {
         HStack(alignment: .center, spacing: .sm) {
           RuleActionBadge(action: rule.action)
           Text(String(localized: "radar.version", args: ["version": "\(rule.version)"])).font("caption-1").foreground(.muted)

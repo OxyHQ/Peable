@@ -59,7 +59,7 @@ struct CreateAccount: View {
           invalid: invalid,
           capitalize: .characters,
         )
-        VStack(alignment: .leading, spacing: "6") {
+        VStack(alignment: .leading, spacing: .xsPlus) {
           Text(String(localized: "account.create.businessType")).font("caption-1").weight(.medium).foreground(.muted)
           Segmented(
             Binding(get: form.businessType, set: { v in form.businessType = v }),

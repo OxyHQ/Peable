@@ -143,7 +143,7 @@ struct ScheduleForm: View {
         Text(String(localized: scheduleFormErrorKey(.missingType))).font("caption-1").foreground(.error)
       }
       ColumnSetChoice(value: Binding(get: shownColumnSet(), set: { next in columnSet = next }), disabled: locked)
-      VStack(alignment: .leading, spacing: "6") {
+      VStack(alignment: .leading, spacing: .xsPlus) {
         Text(String(localized: "reports.schedules.form.cadence")).font("caption-1").weight(.medium).foreground(.muted)
         Segmented(Binding(get: current.interval, set: { next in update { f in
   var n = f

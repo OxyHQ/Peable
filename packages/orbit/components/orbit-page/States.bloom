@@ -49,7 +49,7 @@ public struct PageSkeleton: View {
               for width in BONE_WIDTHS { Skeleton("rect").frame(width: width, height: "11") }
             }
             .padding(.horizontal, .md)
-            .padding(.vertical, "14")
+            .padding(.vertical, .mdPlus)
             .id("row-\(row)")
           }
         }

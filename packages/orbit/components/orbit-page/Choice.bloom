@@ -17,7 +17,7 @@ public struct Choice: View {
   public var small: Bool = false
 
   public var body: some View {
-    VStack(alignment: .leading, spacing: "6") {
+    VStack(alignment: .leading, spacing: .xsPlus) {
       Text(label).font("caption-1").weight(.medium).foreground(.muted)
       Picker(Binding(get: value ?? "", set: { next in onChange(next) })) {
         for option in options {

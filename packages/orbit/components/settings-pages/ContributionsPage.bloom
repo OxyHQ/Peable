@@ -144,7 +144,7 @@ struct ContributionsWorkspace: View {
       description: scope.environment == .production ? String(localized: "contributions.productionHelp") : String(localized: "contributions.testHelp"),
       content: VStack(alignment: .leading, spacing: .md) {
         FormField(label: String(localized: "contributions.purpose"), value: $purpose, disabled: locked, capitalize: .sentences)
-        VStack(alignment: .leading, spacing: "6") {
+        VStack(alignment: .leading, spacing: .xsPlus) {
           Text(String(localized: "contributions.amountMode")).font("caption-1").weight(.medium).foreground(.muted)
           Segmented(
             $amountMode,

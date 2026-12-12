@@ -36,7 +36,7 @@ struct PaymentTimelineView: View {
       for (index, step) in steps.enumerated() {
         HStack(alignment: .top, spacing: .md) {
           VStack(alignment: .center, spacing: .none) {
-            TimelineDot(state: step.state).padding(.top, "6")
+            TimelineDot(state: step.state).padding(.top, .xsPlus)
             if index < steps.count - 1 {
               VStack(spacing: .none) {}.background(.border).frame(width: "1").grow()
             }

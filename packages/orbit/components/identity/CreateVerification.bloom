@@ -93,7 +93,7 @@ public struct CreateVerification: View {
       if let message = failure {
         Admonition { Text(message) }.style(.error)
       }
-      VStack(alignment: .leading, spacing: "6") {
+      VStack(alignment: .leading, spacing: .xsPlus) {
         Text(String(localized: "identity.form.type")).font("caption-1").weight(.medium).foreground(.muted)
         Segmented($check) {
           for value in ORBIT_VERIFICATION_TYPES {

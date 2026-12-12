@@ -92,7 +92,7 @@ public struct OrbitScreen: View {
       }
       .padding(.horizontal, .lg)
       .padding(.top, .xl)
-      .padding(.bottom, "48")
+      .padding(.bottom, .xxxxl)
       .when(.md) { v in v.padding(.horizontal, "3xl").padding(.top, "3xl") }
       .frame(width: .full, maxWidth: PAGE_MAX_WIDTH)
       .alignSelf(.center)

@@ -36,7 +36,7 @@ struct LabeledField: View {
   let content: View
 
   var body: some View {
-    VStack(alignment: .leading, spacing: "6") {
+    VStack(alignment: .leading, spacing: .xsPlus) {
       Text(label).font("caption-1").weight(.medium).foreground(.muted)
       content
       if let line = hint, !line.isEmpty {
@@ -93,7 +93,7 @@ struct ColumnSetChoice: View {
   let disabled: Bool
 
   var body: some View {
-    VStack(alignment: .leading, spacing: "6") {
+    VStack(alignment: .leading, spacing: .xsPlus) {
       Text(String(localized: "reports.run.columns")).font("caption-1").weight(.medium).foreground(.muted)
       Segmented($value) {
         Option("default", String(localized: "reports.run.columns.default"))
@@ -237,7 +237,7 @@ struct GetReport: View {
 } })
         }
         .wrap()
-        VStack(alignment: .leading, spacing: "6") {
+        VStack(alignment: .leading, spacing: .xsPlus) {
           Text(String(localized: "reports.run.period")).font("caption-1").weight(.medium).foreground(.muted)
           Segmented(Binding(get: period, set: { next in choosePeriod(next) })) {
             for preset in REPORT_PRESETS {
