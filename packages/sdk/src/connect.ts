@@ -136,7 +136,7 @@ export function mountMerchantTerms(container: HTMLElement, labels?: MerchantTerm
   const links = [
     [
       PEABLE_MERCHANT_TERMS_URLS.merchant_terms,
-      labels?.merchantTerms ?? 'Oxy Terms (Annex B: Peable)',
+      labels?.merchantTerms ?? 'Oxy Terms of Service (section 24)',
     ],
     [PEABLE_MERCHANT_TERMS_URLS.privacy_notice, labels?.privacyNotice ?? 'Oxy Privacy Policy'],
     [
