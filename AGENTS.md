@@ -37,6 +37,8 @@ Backend tests need Postgres: `docker compose -f docker-compose.postgres.yml up -
 - First-party never asks people for permissions: this service acts for a person with `actingFor` on what oxy's first-party registry declares (oxy ADR 0066); permissions, scopes and consent are only for third parties.
 - In tests use `must(x)`, not `x!`; Biome warnings fail CI (`biome ci --error-on-warnings .`). Lint and format rules: [lint-and-format](https://github.com/OxyHQ/oxy/blob/main/docs/engineering/lint-and-format.md).
 - `packages/frontend` is FAIRWallet's history: generic wallet fixes go upstream and are taken with `scripts/fairwallet-pick.sh <sha>`, never a bare cherry-pick. [Upstream](docs/agent-rules/frontend-is-fairwallet.md)
+- The shared checkouts (`~/Developer/OxyHQ/{Bloom,Mention,oxy,Allo}` on `main`; Gemies, Peable and FAIRWallet on `bloom`) are read-only mirrors of origin: nobody edits, commits, stashes or syncs there; all work happens in a worktree. One LaunchAgent, Bloom's `scripts/update-mirrors.sh` (installed once with `bash ~/Developer/OxyHQ/Bloom/scripts/install-mirror-updater.sh`), fetches and fast-forwards them every minute; a mirror with local changes, on another branch or not fast-forwardable is left untouched and named in `~/Developer/OxyHQ/MIRRORS-STUCK.txt` (move that work to a worktree).
+- No archives: never save a branch or a worktree as a bundle, patch or copy. An unmerged branch is either still useful (it gets a pull request) or superseded or abandoned (it is deleted).
 
 ## Boundaries
 
