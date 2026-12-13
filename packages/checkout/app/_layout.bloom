@@ -1,0 +1,9 @@
+/// The view around every payer page: the page's background from the first paint, nothing else (each page draws its own
+/// column, since its colour is its merchant's).
+struct RootLayout: View {
+  let content: View
+
+  var body: some View {
+    VStack(spacing: .none) { content }.frame(width: .full, minHeight: .full)
+  }
+}

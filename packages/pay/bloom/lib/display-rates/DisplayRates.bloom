@@ -1,0 +1,248 @@
+// Read-only display values (`@peable.to/sdk/display`): what a FAIR amount is worth in USD or EUR, as an estimate a payer
+// reads beside the amount they pay. Never used to authorize a payment: the amount is fixed in FAIR. The USD price is the
+// Explorer's (`/api/price`, `wfair-base`), EUR is derived through the ECB's USD/EUR reference rate; a price that is stale or
+// unreadable is no price, never a cached or guessed one. Every figure is exact `BigInt` arithmetic, rounded half up once.
+
+/// The Explorer's origin (`EXPLORER_BASE_URL` of `@fairco.in/core`): the chain's own price.
+public let DISPLAY_RATES_ORIGIN = "https://explorer.fairco.in"
+/// The ECB's last daily USD per EUR observation, as CSV.
+public let ECB_RATES_URL = "https://data-api.ecb.europa.eu/service/data/EXR/D.USD.EUR.SP00.A?lastNObservations=1&format=csvdata"
+/// How long a price is good for after the Explorer observed it, and how far ahead of this clock it may be.
+let PRICE_LIFETIME_MS = 120000.0
+/// An ECB observation is good for four days (weekends and holidays have none).
+let ECB_RATE_MAX_AGE_MS = 345600000.0
+
+/// What an amount can be shown in.
+public let DISPLAY_CURRENCIES: [String] = ["USD", "EUR", "FAIR"]
+
+public func isDisplayCurrency(_ value: String?) -> Bool {
+  guard let given = value else { return false }
+  return DISPLAY_CURRENCIES.contains(given)
+}
+
+/// The ECB's USD per EUR, and when it was observed (milliseconds since 1970) and stops being good.
+public struct EurReference: Equatable {
+  public let usdPerEur: String
+  public let observedAt: Double
+  public let expiresAt: Double
+}
+
+/// The rates a display reads: USD per FAIR (exact decimal text), EUR per FAIR when the ECB answered, and their lifetime.
+public struct DisplayRates: Equatable {
+  public let usdPerFair: String
+  public let eurPerFair: String?
+  public let eurReference: EurReference?
+  public let observedAt: Double
+  public let expiresAt: Double
+}
+
+/// A positive decimal as an exact fraction (`0.3` is 3/10, `2e-3` is 2/1000); none for anything else.
+public struct DecimalFraction: Equatable {
+  public let numerator: BigInt
+  public let denominator: BigInt
+}
+
+public func decimalFraction(_ value: String) -> DecimalFraction? {
+  if value.count > 80 { return none }
+  guard let shape = try? Regex.compile("^(0|[1-9][0-9]*)(?:\\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$") else { return none }
+  guard let found = shape.firstMatch(in: value) else { return none }
+  let whole = found.groups[0] ?? "0"
+  let decimals = found.groups.count > 1 ? (found.groups[1] ?? "") : ""
+  let exponentText = found.groups.count > 2 ? (found.groups[2] ?? "0") : "0"
+  guard let written = Int(exponentText.hasPrefix("+") ? exponentText.dropFirst() : exponentText) else { return none }
+  let exponent = written - decimals.count
+  if exponent > 30 || exponent < -30 { return none }
+  guard let digits = BigInt.parse("\(whole)\(decimals)") else { return none }
+  if digits.signum <= 0 { return none }
+  let ten = BigInt(10)
+  if exponent >= 0 { return DecimalFraction(numerator: digits * ten.power(exponent), denominator: BigInt.one) }
+  return DecimalFraction(numerator: digits, denominator: ten.power(-exponent))
+}
+
+/// `numerator / denominator` as decimal text with at most `places` decimals, rounded half up, trailing zeros dropped.
+public func exactDecimal(_ numerator: BigInt, _ denominator: BigInt, places: Int = 18) -> String {
+  let scaled = (numerator * BigInt(10).power(places)).divided(by: denominator, rounding: .halfUp)
+  var text = scaled.decimalText(scale: places)
+  if text.contains(".") {
+    while text.hasSuffix("0") { text = text.dropLast() }
+    if text.hasSuffix(".") { text = text.dropLast() }
+  }
+  return text
+}
+
+/// Whether the price is still good at `now`: observed within the last two minutes (and not ahead of this clock), not past
+/// its expiry, and no longer-lived than two minutes.
+public func displayRatesAreFresh(_ rates: DisplayRates, now: Double) -> Bool {
+  rates.observedAt <= now + 1000.0 && rates.observedAt >= now - PRICE_LIFETIME_MS && rates.expiresAt > now
+    && rates.expiresAt <= rates.observedAt + PRICE_LIFETIME_MS
+}
+
+func ecbReferenceIsFresh(_ reference: EurReference, now: Double) -> Bool {
+  reference.observedAt <= now + 1000.0 && reference.observedAt >= now - ECB_RATE_MAX_AGE_MS && reference.expiresAt > now
+    && reference.expiresAt == reference.observedAt + ECB_RATE_MAX_AGE_MS
+}
+
+/// The rows of a CSV answer, quoted fields kept whole; none for a body that is not CSV this reader trusts.
+public func csvRecords(_ csv: String) -> [[String]]? {
+  if csv.count > 64000 { return none }
+  var rows: [[String]] = []
+  var row: [String] = []
+  var field = ""
+  var quoted = false
+  var afterQuote = false
+  for ch in csv.characters {
+    let c = "\(ch)"
+    if quoted {
+      if c == "\"" {
+        quoted = false
+        afterQuote = true
+      } else {
+        field = field + c
+      }
+      continue
+    }
+    if c == "\"" {
+      if afterQuote {
+        // `""` inside a quoted field: one quote.
+        field = field + "\""
+        quoted = true
+        afterQuote = false
+        continue
+      }
+      if !field.isEmpty { return none }
+      quoted = true
+    } else if c == "," {
+      row.append(field)
+      field = ""
+      afterQuote = false
+    } else if c == "\n" || c == "\u{D}\n" {
+      row.append(field.hasSuffix("\u{D}") ? field.dropLast() : field)
+      if row.contains(where: { !$0.isEmpty }) { rows.append(row) }
+      row = []
+      field = ""
+      afterQuote = false
+    } else {
+      field = field + c
+      afterQuote = false
+    }
+  }
+  if quoted { return none }
+  if !field.isEmpty || !row.isEmpty {
+    row.append(field.hasSuffix("\u{D}") ? field.dropLast() : field)
+    if row.contains(where: { !$0.isEmpty }) { rows.append(row) }
+  }
+  return rows
+}
+
+/// The ECB's USD per EUR from its CSV answer, only as the series and the columns this reader expects, observed on a real
+/// day, between 0.1 and 10, and still good at `now`.
+public func ecbReference(fromCSV csv: String, now: Double) -> EurReference? {
+  guard let rows = csvRecords(csv), rows.count == 2 else { return none }
+  let header = rows[0]
+  let observation = rows[1]
+  if header.count < 9 || observation.count < 9 { return none }
+  if header[0] != "KEY" || header[6] != "TIME_PERIOD" || header[7] != "OBS_VALUE" || header[8] != "OBS_STATUS" { return none }
+  let series = [observation[0], observation[1], observation[2], observation[3], observation[4], observation[5], observation[8]]
+  if series != ["EXR.D.USD.EUR.SP00.A", "D", "USD", "EUR", "SP00", "A", "A"] { return none }
+  let day = observation[6]
+  guard let dayShape = try? Regex.compile("^\\d{4}-\\d{2}-\\d{2}$"), dayShape.isMatch(day) else { return none }
+  guard let observedDate = Date.parse(iso8601: "\(day)T00:00:00.000Z") else { return none }
+  let observed = observedDate.millisecondsSince1970
+  let value = observation[7]
+  guard let plain = try? Regex.compile("^(0|[1-9][0-9]*)(?:\\.[0-9]+)?$"), plain.isMatch(value) else { return none }
+  guard let rate = decimalFraction(value) else { return none }
+  // Between 0.1 and 10 USD per EUR: anything else is not this series.
+  if rate.numerator * BigInt(10) < rate.denominator || rate.numerator > rate.denominator * BigInt(10) { return none }
+  let reference = EurReference(usdPerEur: value, observedAt: observed, expiresAt: observed + ECB_RATE_MAX_AGE_MS)
+  return ecbReferenceIsFresh(reference, now: now) ? reference : none
+}
+
+/// The rates from the Explorer's price (`{ price, source: "wfair-base", updatedAt }`) and the ECB's reference when it
+/// answered; none when the price is not one this reader trusts or is no longer good at `now`.
+public func displayRates(fromPrice body: JSONValue, eurReference: EurReference?, now: Double) -> DisplayRates? {
+  if body["source"]?.string != "wfair-base" { return none }
+  guard let updated = body["updatedAt"]?.string, let observedDate = Date.parse(iso8601: updated) else { return none }
+  let usdPerFair: String
+  if let text = body["price"]?.string {
+    usdPerFair = text
+  } else if let number = body["price"]?.number {
+    usdPerFair = "\(number)"
+  } else {
+    return none
+  }
+  guard let usd = decimalFraction(usdPerFair) else { return none }
+  let reference = eurReference.flatMap { ecbReferenceIsFresh($0, now: now) ? $0 : none }
+  var eurPerFair: String? = none
+  if let ecb = reference, let usdPerEur = decimalFraction(ecb.usdPerEur) {
+    eurPerFair = exactDecimal(usd.numerator * usdPerEur.denominator, usd.denominator * usdPerEur.numerator)
+  }
+  let observed = observedDate.millisecondsSince1970
+  let rates = DisplayRates(
+    usdPerFair: usdPerFair,
+    eurPerFair: eurPerFair,
+    eurReference: reference,
+    observedAt: observed,
+    expiresAt: observed + PRICE_LIFETIME_MS,
+  )
+  return displayRatesAreFresh(rates, now: now) ? rates : none
+}
+
+/// A display rate that could not be read: the display says the equivalent is unavailable.
+public struct DisplayRatesUnavailable: Error, Equatable {
+  public init() {}
+}
+
+/// The rates now, from the Explorer, and the ECB's only when EUR is shown (`includeEur`): that request is separate and
+/// short, so a USD or FAIR display never waits on it, and a failed ECB answer leaves USD standing.
+public func readDisplayRates(includeEur: Bool, cancellation: TaskSignal? = none) async throws -> DisplayRates {
+  var reference: EurReference? = none
+  if includeEur {
+    if let ecb = URL.parse(ECB_RATES_URL) {
+      let client = HTTPClient(baseURL: ecb).adding(header: "Accept", value: "text/csv").timeout(.milliseconds(2500))
+      if let answer = try? await client.send(.get, "", cancellation: cancellation) {
+        reference = ecbReference(fromCSV: answer.text, now: Date.now.millisecondsSince1970)
+      }
+    }
+  }
+  guard let origin = URL.parse(DISPLAY_RATES_ORIGIN) else { throw DisplayRatesUnavailable() }
+  let explorer = HTTPClient(baseURL: origin).adding(header: "Accept", value: "application/json").timeout(.milliseconds(8000))
+  let answer = try await explorer.send(.get, "api/price", cancellation: cancellation)
+  guard let rates = displayRates(fromPrice: try answer.json(), eurReference: reference, now: Date.now.millisecondsSince1970) else {
+    throw DisplayRatesUnavailable()
+  }
+  return rates
+}
+
+/// Base units as decimal text with the currency (`123456789`, 8 → `1.23456789 FAIR`): every decimal kept, any size.
+public func formatDisplayUnits(_ units: BigInt, decimals: Int, currency: String) -> String {
+  "\(units.decimalText(scale: decimals)) \(currency)"
+}
+
+/// An amount of `units` base units of `currency` (`FAIR` or `USD`) in `displayCurrency`, rounded half up once at the
+/// destination's precision (8 decimals for FAIR, 2 otherwise); none when a rate it needs is missing or stale. Never a
+/// payable amount.
+public func convertDisplayAmount(units: String, currency: String, displayCurrency: String, rates: DisplayRates?, now: Double) -> String? {
+  guard let digitsShape = try? Regex.compile("^(0|[1-9][0-9]*)$") else { return none }
+  if !digitsShape.isMatch(units) || units.count > 30 { return none }
+  guard let amount = BigInt.parse(units) else { return none }
+  let sourceScale = currency == "FAIR" ? BigInt(100000000) : BigInt(100)
+  let targetDecimals = displayCurrency == "FAIR" ? 8 : 2
+  if currency == displayCurrency || amount.isZero {
+    return formatDisplayUnits(amount, decimals: targetDecimals, currency: displayCurrency)
+  }
+  guard let shown = rates, displayRatesAreFresh(shown, now: now), let usdPerFair = decimalFraction(shown.usdPerFair) else { return none }
+  let fromFair = currency == "FAIR"
+  if displayCurrency == "EUR" {
+    guard let reference = shown.eurReference, ecbReferenceIsFresh(reference, now: now), let usdPerEur = decimalFraction(reference.usdPerEur) else {
+      return none
+    }
+    let numerator = amount * (fromFair ? usdPerFair.numerator : BigInt.one) * usdPerEur.denominator * BigInt(100)
+    let denominator = sourceScale * (fromFair ? usdPerFair.denominator : BigInt.one) * usdPerEur.numerator
+    return formatDisplayUnits(numerator.divided(by: denominator, rounding: .halfUp), decimals: targetDecimals, currency: displayCurrency)
+  }
+  let destination = displayCurrency == "FAIR" ? DecimalFraction(numerator: BigInt.one, denominator: BigInt.one) : usdPerFair
+  let fromUsd = currency == "USD"
+  let numerator = amount * destination.numerator * BigInt(10).power(targetDecimals) * (fromUsd ? usdPerFair.denominator : BigInt.one)
+  let denominator = sourceScale * destination.denominator * (fromUsd ? usdPerFair.numerator : BigInt.one)
+  return formatDisplayUnits(numerator.divided(by: denominator, rounding: .halfUp), decimals: targetDecimals, currency: displayCurrency)
+}

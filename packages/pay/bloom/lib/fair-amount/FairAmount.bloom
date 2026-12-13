@@ -1,0 +1,99 @@
+// What a payer typed, turned into money or into a refusal that says why (`@peable.to/pay/ui`'s `amount.ts`). Every
+// other module works in base units; a text field works in FAIR decimal strings, and this is the one place the two
+// meet. The amount is a base-unit String made with string arithmetic: no Double ever holds it.
+//
+// The interesting cases are invisible: `parseFairToUnits` truncates past eight decimals, so `"0.000000001"` parses to
+// zero. A screen that only checked for "parsed" would quote and send nothing under the number the payer can see.
+
+import PeableMoney
+
+/// The four answers a typed amount can have. `tooSmall` is not `invalid`: the text parsed, so calling it malformed
+/// would be a lie about input the payer can see is well formed.
+public enum AmountEntry: Equatable {
+  case empty
+  case invalid
+  case tooSmall
+  case ok(units: String)
+}
+
+/// One FAIR in m⊜.
+public let UNITS_PER_FAIR = "100000000"
+
+/// Amounts offered as one tap: whole FAIR (1, 5 and 10), since a preset saves typing.
+public let DEFAULT_PRESET_UNITS: [String] = ["100000000", "500000000", "1000000000"]
+
+/// A FAIR decimal string in m⊜ (`@fairco.in/core`'s `parseFairToUnits`): `none` for empty, malformed or negative text.
+/// Past eight decimals it truncates, as the original does; `parseAmountInput` refuses what that leaves at zero.
+public func parseFairToUnits(_ input: String) -> String? {
+  let trimmed = input.trimmed()
+  if trimmed.isEmpty || trimmed == "." { return none }
+  let parts = trimmed.components(separatedBy: ".")
+  if parts.count > 2 { return none }
+  let whole = parts.first ?? ""
+  let fraction = (parts.element(at: 1) ?? "").paddingEnd(to: FAIR_DECIMALS, with: "0").prefix(FAIR_DECIMALS)
+  if !allDigits(whole) || !allDigits(fraction) { return none }
+  return trimLeadingZeros("\(whole.isEmpty ? "0" : whole)\(fraction)")
+}
+
+func allDigits(_ text: String) -> Bool { text.characters.allSatisfy { "0123456789".contains($0) } }
+
+/// What the payer typed, as an `AmountEntry`. Whitespace alone is empty, not invalid: a payer who has typed nothing
+/// has made no mistake, and an error under an untouched field is noise.
+public func parseAmountInput(_ text: String) -> AmountEntry {
+  let trimmed = text.trimmed()
+  if trimmed.isEmpty { return .empty }
+  guard let units = parseFairToUnits(trimmed) else { return .invalid }
+  if isZeroAmount(units) { return .tooSmall }
+  return .ok(units: units)
+}
+
+/// Keystrokes the field accepts at all, filtered on the way in (a numeric keyboard is a request, not a guarantee).
+///
+/// A comma is dropped as a thousands separator ONLY when every comma sits in a valid grouping position, the shape
+/// `formatFair` writes; anything else, `1,5` included, reads the comma as a decimal point. Blanket stripping would turn
+/// a European `1,5` into `15`: a ten-fold overpayment. Only the first decimal point survives.
+public func sanitizeAmountInput(_ text: String) -> String {
+  let withoutSpaces = text.characters.filter { !$0.isWhitespace }.joined("")
+  let commasResolved: String
+  if !withoutSpaces.contains(",") {
+    commasResolved = withoutSpaces
+  } else if isFullyGrouped(withoutSpaces) {
+    commasResolved = withoutSpaces.replacingOccurrences(of: ",", with: "")
+  } else {
+    commasResolved = withoutSpaces.replacingOccurrences(of: ",", with: ".")
+  }
+  let kept = commasResolved.characters.filter { "0123456789.".contains($0) }.joined("")
+  guard let dot = kept.firstIndex(of: ".") else { return kept }
+  let head = kept.prefix(dot + 1)
+  let tail = kept.dropFirst(dot + 1).replacingOccurrences(of: ".", with: "")
+  return head + tail
+}
+
+/// `^\d{1,3}(?:,\d{3})+(?:\.\d*)?$`: a number whose every comma is in a thousands position.
+func isFullyGrouped(_ text: String) -> Bool {
+  let halves = text.components(separatedBy: ".")
+  if halves.count > 2 { return false }
+  if halves.count == 2 && !allDigits(halves[1]) { return false }
+  let groups = (halves.first ?? "").components(separatedBy: ",")
+  if groups.count < 2 { return false }
+  let first = groups[0]
+  if first.isEmpty || first.count > 3 || !allDigits(first) { return false }
+  return groups.dropFirst(1).allSatisfy { $0.count == 3 && allDigits($0) }
+}
+
+/// The text a preset puts in the field: `formatFair` without its separators, so it parses back as itself
+/// (`100000000` → `"1"`, `150000000` → `"1.5"`).
+public func amountInputFor(_ units: String) -> String { formatFair(units).replacingOccurrences(of: ",", with: "") }
+
+/// The message key under the field for an entry, or `none` while it is fine (the original's English is each key's text
+/// in this package's catalogs).
+public func amountEntryMessageKey(_ entry: AmountEntry) -> String? {
+  switch entry {
+  case .empty, .ok(_):
+    return none
+  case .invalid:
+    return "amount.invalid"
+  case .tooSmall:
+    return "amount.tooSmall"
+  }
+}

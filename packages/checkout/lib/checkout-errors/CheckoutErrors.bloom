@@ -1,0 +1,65 @@
+// The gateway's refusals as the checkout shows them (`src/lib/apiError.ts` and `loadState.ts` on `main`): a message in
+// the payer's language, and the field it is about.
+
+import CheckoutClient
+import CheckoutText
+
+/// A refusal shown at a field (`param`, dotted: `customer_details.email`, `line:<id>`), or in general (`none`).
+public struct FieldError: Equatable {
+  public let param: String?
+  public let message: String
+}
+
+/// Why a page could not be read: the rate limit, or anything else.
+public enum LoadFailure: Equatable {
+  case rateLimited
+  case loadFailed
+}
+
+/// The load failure an error is.
+public func loadFailureOf(_ error: Error) -> LoadFailure {
+  isRateLimited(peableErrorOf(error)) ? .rateLimited : .loadFailed
+}
+
+/// Its catalog key.
+public func loadFailureKey(_ failure: LoadFailure) -> String {
+  switch failure {
+  case .rateLimited: return "errRateLimited"
+  case .loadFailed: return "loadFailed"
+  }
+}
+
+/// The payer's message for an error, in their language: chosen by its `code`, never by the server's English `message`
+/// (a provider's or an internal one). Only an error about a FIELD (it names a `param`) keeps the gateway's own words,
+/// which say what to change there: then this is none.
+public func payerMessageOf(_ error: PeableError, fallback: String, locale: String) -> String? {
+  if isRateLimited(error) { return t("errRateLimited", locale) }
+  if error.status == none { return t("errOffline", locale) }
+  switch error.code ?? "" {
+  case "checkout_session_changed", "checkout_session_locked", "checkout_session_not_open":
+    return t("errSessionChanged", locale)
+  case "checkout_session_expired":
+    return t("sessionExpiredBody", locale)
+  case "payment_link_inactive":
+    return t("linkInactive", locale)
+  case "tax_calculation_failed":
+    return (error.param ?? "").hasPrefix("customer_details") ? t("taxNeedsAddress", locale) : t("taxFailed", locale)
+  default:
+    return error.param != none ? none : fallback
+  }
+}
+
+/// The refusal at its field: the localized message, or the gateway's own words for a field.
+public func fieldErrorOf(_ error: Error, fallback: String, locale: String) -> FieldError {
+  let refused = peableErrorOf(error)
+  let param = refused.param.map { normalizeParam($0) }
+  if let localized = payerMessageOf(refused, fallback: fallback, locale: locale) {
+    return FieldError(param: param, message: localized)
+  }
+  return FieldError(param: param, message: refused.message.isEmpty ? fallback : refused.message)
+}
+
+/// What to say for a failed action that names no field.
+public func failureText(_ error: Error, fallback: String, locale: String) -> String {
+  payerMessageOf(peableErrorOf(error), fallback: fallback, locale: locale) ?? fallback
+}

@@ -1,0 +1,73 @@
+// What a FAIR amount is worth in another currency (`DisplayCurrency` on `main`): an anonymous display choice beside an
+// amount fixed in FAIR. It authorizes nothing, changes no payment and falls back to no stale rate: a price that is not fresh
+// shows "unavailable", never a guess. The rates and their exact arithmetic are PeablePay's (`DisplayRates`).
+
+import CheckoutShell
+import CheckoutText
+import DisplayRates
+
+/// Where the payer's choice is kept on this device (the original's key).
+public let DISPLAY_CURRENCY_KEY = "peable.displayCurrency"
+/// How often a shown equivalent's price is read again (`60_000` in the original), so it never goes stale while shown.
+public let DISPLAY_RATES_REFRESH_MS = 60000.0
+
+/// The currency a payer chose before on this device, else FAIR.
+public func savedDisplayCurrency() -> String {
+  let saved = RawLocalStorage.string(DISPLAY_CURRENCY_KEY)
+  return isDisplayCurrency(saved) ? (saved ?? "FAIR") : "FAIR"
+}
+
+/// The display choice under a FAIR amount of `amount` base units.
+public struct DisplayCurrency: View {
+  public let amount: String
+  @State private var currency: String = savedDisplayCurrency()
+  @State private var rates: DisplayRates? = none
+  @State private var now: Double = Date.now.millisecondsSince1970
+  @Environment(\.locale) private var pageLocale
+
+  public var body: some View {
+    let locale = pageLocale.identifier
+    let shown = convertDisplayAmount(units: amount, currency: "FAIR", displayCurrency: currency, rates: rates, now: now)
+    VStack(alignment: .leading, spacing: .xs) {
+      FieldBlock(
+        label: t("displayCurrency", locale),
+        content: SelectField(value: $currency, choices: DISPLAY_CURRENCIES.map { SelectChoice(value: $0, label: $0) }),
+      )
+      if currency != "FAIR" {
+        Text(shown.map { t("approx", locale, ["amount": $0]) } ?? t("equivalentUnavailable", locale, ["currency": currency]))
+          .font(.sm)
+      }
+      HintLine(text: t("displayDisclaimer", locale))
+    }
+    .frame(width: .full)
+    .onChange(of: currency) { _, chosen in
+      if isDisplayCurrency(chosen) { RawLocalStorage.set(chosen, for: DISPLAY_CURRENCY_KEY) }
+    }
+    // The price of the chosen currency: read now and every minute while it is shown; a failed read is no price.
+    .task(id: currency) {
+      rates = none
+      if currency == "FAIR" { return }
+      while !Task.isCancelled {
+        rates = try? await readDisplayRates(includeEur: currency == "EUR", cancellation: Task.signal)
+        now = Date.now.millisecondsSince1970
+        do {
+          try await sleep(for: .milliseconds(DISPLAY_RATES_REFRESH_MS))
+        } catch {
+          return
+        }
+      }
+    }
+    // The clock a price goes stale by, once a second while an equivalent is shown.
+    .task(id: "clock-\(currency)") {
+      if currency == "FAIR" { return }
+      while !Task.isCancelled {
+        do {
+          try await sleep(for: .milliseconds(1000))
+        } catch {
+          return
+        }
+        now = Date.now.millisecondsSince1970
+      }
+    }
+  }
+}

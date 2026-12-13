@@ -1,0 +1,39 @@
+import PeableCheckoutSheet
+import PeableWire
+
+// The checkout's session fixture (sessionFixture.ts on main), with a tax line.
+func session() -> CheckoutSessionPublic {
+  let text = """
+  {"id":"cs_1","livemode":false,"mode":"payment","status":"open","payment_status":"unpaid","locale":null,"submit_type":"auto",
+   "currency":"EUR","rail":"card","network":"testnet","payment_method_types":["faircoin","card"],
+   "line_items":[{"id":"li_1","description":"Notebook","images":[],"quantity":2,"adjustable_quantity":null,"currency":"EUR",
+   "unit_amount":"1000","amount_subtotal":"2000","amount_discount":"0","amount_tax":"0","amount_total":"2000"}],
+   "amount_subtotal":"2000","amount_total":"2400","total_details":{"amount_discount":"0","amount_tax":"400","amount_shipping":"0"},
+   "discount":null,"allow_promotion_codes":false,"automatic_tax":{"enabled":false,"status":null},
+   "customer_details":{"email":"ada@example.com","name":null,"phone":null,"address":null,"tax_ids":[]},
+   "customer_email_locked":false,"billing_address_collection":"auto","shipping_address_collection":null,"shipping_details":null,
+   "phone_number_collection":{"enabled":false},"tax_id_collection":{"enabled":false},"custom_fields":[],
+   "consent_collection":null,"consent":null,"terms_of_service_url":null,"payment_intent":null,"setup_intent":null,
+   "success_url":null,"cancel_url":null,"confirmation_message":null,
+   "merchant":{"name":"Test Merchant","avatar_url":null,"logo_url":null,"description":null},
+   "branding":{"icon_url":null,"logo_url":null,"primary_color":"#1f6feb","accent_color":"#0b1f33","font":"system","border_style":"rounded"},
+   "faircoin":{"available":true,"unavailable_reason":null},"expires_at":4102444800}
+  """
+  return (try? JSON.decode(CheckoutSessionPublic.self, from: text)) ?? fatal("fixture")
+}
+
+test("a session's rails are its methods, the card shown but not choosable") {
+  let methods = checkoutMethods(session(), locale: "en")
+  #expect(methods.map { $0.id } == ["faircoin", "card"])
+  #expect(methods[0].disabled == false)
+  #expect(methods[1].disabled == true)
+}
+
+test("the lines keep their quantity, the totals show the tax and end with the total, emphasized") {
+  let items = checkoutItems(session(), locale: "en")
+  #expect(items.count == 1 && items[0].quantity == 2 && items[0].name == "Notebook")
+  let totals = checkoutTotals(session(), locale: "en")
+  #expect(totals.count == 3)
+  #expect(totals[2].emphasized && !totals[0].emphasized)
+  #expect(totals[2].amount == "€24.00")
+}

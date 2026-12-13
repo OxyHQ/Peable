@@ -2,16 +2,8 @@
   "name": "@peable.to/checkout",
   "version": "0.1.0",
   "private": true,
-  "description": "Peable hosted checkout \u2014 the anonymous payer-facing web app served at checkout.peable.to (payment sessions, links, and intents).",
+  "description": "Peable hosted checkout — now a Bloom web app in this folder (bloom.json, app/, components/, lib/, locales/). This package.json only holds bun.lock until its dependencies are cleaned; it has no scripts.",
   "type": "module",
-  "scripts": {
-    "dev": "vite",
-    "build": "vite build && bun run build:edge",
-    "preview": "vite preview",
-    "typecheck": "tsc --noEmit",
-    "test": "bun test src",
-    "build:edge": "bun build worker/index.js --target=browser --format=esm --outfile=dist/_worker.js"
-  },
   "dependencies": {
     "@fairco.in/core": "0.5.0",
     "@peable.to/sdk": "*",

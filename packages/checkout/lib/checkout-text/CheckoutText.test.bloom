@@ -1,0 +1,23 @@
+import CheckoutText
+
+// Ported from src/i18n/__tests__/i18n.test.ts on main.
+
+test("an override beats the merchant locale, which beats the browser") {
+  #expect(resolveLocale(override: "de", merchant: "es", browser: ["fr-FR"]) == "de")
+  #expect(resolveLocale(override: none, merchant: "es", browser: ["fr-FR"]) == "es")
+  #expect(resolveLocale(override: none, merchant: none, browser: ["pt-BR", "en"]) == "pt")
+}
+
+test("a regional tag reads its language; an unsupported one falls through, then English") {
+  #expect(resolveLocale(override: none, merchant: none, browser: ["zh-Hans-CN"]) == "zh")
+  #expect(resolveLocale(override: none, merchant: none, browser: ["ar-EG"]) == "ar")
+  #expect(resolveLocale(override: "nl", merchant: none, browser: ["sv", "ja-JP"]) == "ja")
+  #expect(resolveLocale(override: none, merchant: none, browser: ["nl", "sv"]) == "en")
+  #expect(resolveLocale(override: none, merchant: none, browser: []) == "en")
+}
+
+test("the checkout speaks the payer locale set, Arabic right to left") {
+  #expect(CHECKOUT_LOCALES.count == 15)
+  #expect(isRightToLeft("ar"))
+  #expect(!isRightToLeft("he") && !isRightToLeft("en"))
+}

@@ -1,0 +1,48 @@
+import PeableMoney
+
+// Ported from packages/checkout/src/lib/__tests__/money.test.ts and @fairco.in/core's formatFair examples.
+
+test("base units are formatted in the page locale, exactly") {
+  #expect(formatAmount("1999", currency: "EUR", locale: "en") == "€19.99")
+  #expect(formatAmount("1999", currency: "EUR", locale: "de") == "19,99\u{A0}€")
+  #expect(formatAmount("5", currency: "USD", locale: "en") == "$0.05")
+  #expect(formatAmount("100000000", currency: "FAIR", locale: "en") == "1 FAIR")
+  #expect(formatAmount("150000000", currency: "FAIR", locale: "es") == "1.5 FAIR")
+}
+
+test("formats base units by the currency's decimals, keeping the sign") {
+  #expect(formatBillingAmount("1999", currency: "EUR") == "19.99 EUR")
+  #expect(formatBillingAmount("5", currency: "USD") == "0.05 USD")
+  #expect(formatBillingAmount("-500", currency: "EUR") == "-5.00 EUR")
+  #expect(formatBillingAmount("100000000", currency: "FAIR") == "1.00000000 FAIR")
+  #expect(formatBillingAmount("0", currency: "EUR") == "0.00 EUR")
+  #expect(formatBillingAmount("1999", currency: "JPY") == "1999 JPY")
+}
+
+test("FAIR is trimmed and grouped, never floated") {
+  #expect(formatFair("100000000") == "1")
+  #expect(formatFair("150000000") == "1.5")
+  #expect(formatFair("123456780000") == "1,234.5678")
+  #expect(formatFair("1") == "0.00000001")
+  #expect(formatFair("0") == "0")
+  #expect(formatFair("-150000000") == "-1.5")
+  // Past 2^53 m⊜, where a Double would already be wrong.
+  #expect(formatFair("9007199254740993") == "90,071,992.54740993")
+  #expect(formatUnits("150000000") == "1.50000000")
+}
+
+test("formats a Unix instant as a UTC date") {
+  #expect(formatDate(1800000000) == "2027-01-15")
+  #expect(formatDate(none) == "—")
+}
+
+test("a base-unit amount is digits with no leading zero") {
+  #expect(isBaseUnitString("0"))
+  #expect(isBaseUnitString("1999"))
+  #expect(!isBaseUnitString("019"))
+  #expect(!isBaseUnitString("1.5"))
+  #expect(!isBaseUnitString("-5"))
+  #expect(!isBaseUnitString(""))
+  #expect(isZeroAmount("0"))
+  #expect(!isZeroAmount("10"))
+}

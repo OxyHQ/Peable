@@ -1,0 +1,27 @@
+<!doctype html>
+<!--
+  Peable's card fields page (checkout.peable.to/card-fields/): the card provider's own secure fields, mounted by the
+  provider's script, inside the checkout's `WebContent` frame. The checkout's Bloom pages never run a third party's script;
+  this page is the one place that does, and the PAN never reaches it either: every field is the provider's iframe.
+  It is served from the checkout's own origin (the frame is the app's own page, `appPage`), so the provider's wallets,
+  which need the top page's origin, run in it. fields.js holds the protocol.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Card details</title>
+    <link rel="stylesheet" href="./fields.css" />
+  </head>
+  <body>
+    <main id="fields">
+      <div id="wallets" hidden>
+        <div id="wallet-slot"></div>
+        <p id="divider"></p>
+      </div>
+      <div id="payment-slot"></div>
+    </main>
+    <script src="./fields.js"></script>
+  </body>
+</html>

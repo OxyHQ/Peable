@@ -1,0 +1,146 @@
+import CheckoutClient
+import CheckoutConfig
+import CheckoutErrors
+import CheckoutShell
+import CheckoutText
+import DisplayCurrency
+import FairAmount
+import LinkMemory
+import MerchantBrand
+import PeableMoney
+import PeableWire
+
+/// `/l/<link>`: a payment link (`LinkRoute`). Visiting one starts a CHECKOUT SESSION (Stripe's model): the session holds
+/// the link's lines, and its payment is created only when the payer confirms it, so a crawler's visit reserves nothing.
+///
+/// A price link starts its session at once (reusing the one this page already has open). A contribution link waits for
+/// the payer: a free one needs their amount, and every contribution carries an operation key written BEFORE the request,
+/// so a retry after a lost answer is the same contribution, never a second one.
+struct LinkScreen: View {
+  let linkId: String
+  /// `?locale=`: the page's language override.
+  let locale: String?
+  @State private var link: PublicPaymentLink? = none
+  @State private var failure: LoadFailure? = none
+
+  func pageLocale() -> String { resolveLocale(override: locale, merchant: link?.locale, browser: browserLanguages()) }
+
+  var body: some View {
+    let page = pageLocale()
+    CheckoutPage(locale: page, brand: link.flatMap { brandSeed($0.branding.primary_color) }) {
+      if let failed = failure {
+        PendingLine(text: t(loadFailureKey(failed), page))
+      } else if let loaded = link {
+        LinkPage(link: loaded, linkId: linkId)
+      } else {
+        CheckoutSkeleton(label: t("loadingLink", page))
+      }
+    }
+    .task(id: page) { applyCheckoutLocale(pageLocale()) }
+    .task(id: linkId) {
+      do {
+        let loaded = try await checkoutClient().paymentLink(linkId)
+        link = loaded
+      } catch {
+        failure = loadFailureOf(error)
+      }
+    }
+  }
+}
+
+/// The page of one link, once it is read (`LinkPage`).
+private struct LinkPage: View {
+  let link: PublicPaymentLink
+  let linkId: String
+  @State private var starting = false
+  @State private var startError: String? = none
+  @State private var amount: String = contributionOperation(linkId).map { amountInputFor($0.amount) } ?? "5.00"
+  @State private var locked: Bool = contributionOperation(linkId) != none
+  @Environment(\.locale) private var pageLocale
+
+  /// Opens the session's page, handing it the secret its fragment would carry (`#cs=`).
+  func openSession(_ id: String, _ secret: String) {
+    // The secret in the address's fragment, as a link to the session carries it (a reload keeps it), and in memory for the
+    // page's first draw.
+    handOff("/c/\(id)", "cs", secret)
+    replace(href: "/c/\(percentEncoded(id))#cs=\(percentEncoded(secret))")
+  }
+
+  func begin() {
+    starting = true
+    startError = none
+    let lang = pageLocale.identifier
+    Task {
+      do {
+        if let contribution = link.contribution {
+          let requested = contribution.amount_mode == "fixed" ? (link.contribution_amount ?? "") : (parseFairToUnits(amount) ?? "")
+          let operation = beginContribution(linkId, amount: requested)
+          locked = true
+          let params = contribution.amount_mode == "free" ? jsonObject(["amount": String.encode(operation.amount)]) : jsonObject([:])
+          let started = try await checkoutClient().startPaymentLinkSession(linkId, params: params, idempotencyKey: operation.key)
+          openSession(started.id, started.client_secret)
+          return
+        }
+        if let remembered = rememberedSession(linkId) {
+          let session = try? await checkoutClient().checkoutSession(remembered.id, secret: remembered.clientSecret)
+          if let open = session, open.status == "open" && Double(open.expires_at) > Date.now.timeIntervalSince1970 {
+            openSession(remembered.id, remembered.clientSecret)
+            return
+          }
+        }
+        forgetSession(linkId)
+        let started = try await checkoutClient().startPaymentLinkSession(linkId, params: jsonObject([:]))
+        rememberSession(linkId, OpenSessionRef(id: started.id, clientSecret: started.client_secret))
+        openSession(started.id, started.client_secret)
+      } catch {
+        starting = false
+        startError = failureText(error, fallback: t("startFailed", lang), locale: lang)
+      }
+    }
+  }
+
+  var body: some View {
+    let locale = pageLocale.identifier
+    VStack(alignment: .leading, spacing: .lg) {
+      BrandHeader(merchant: link.merchant, branding: link.branding, livemode: link.livemode)
+      if !link.active && !locked {
+        PendingLine(text: t("linkInactive", locale))
+      } else if let contribution = link.contribution {
+        VStack(alignment: .leading, spacing: .sm) {
+          Text(contribution.purpose).font(.md)
+          if contribution.amount_mode == "free" {
+            VStack(alignment: .leading, spacing: "2xs") {
+              Text(t("contributionAmount", locale, ["currency": link.currency])).font(.sm).weight(.medium)
+              TextField($amount, t("contributionAmount", locale, ["currency": link.currency]))
+                .placeholder(" ")
+                .inputMode(.decimal)
+                .disabled(locked || starting)
+              Text(t("contributionHint", locale)).font(.xs).foreground(.muted)
+            }
+          } else if let fixed = link.contribution_amount {
+            Text(formatAmount(fixed, currency: link.currency, locale: locale)).font("3xl").weight(.bold)
+            if link.currency == "FAIR" { DisplayCurrency(amount: fixed) }
+          }
+          if locked { Text(t("contributionContinuing", locale)) }
+          if let message = startError { ErrorNotice(text: message) }
+          Button(starting ? t("starting", locale) : t("contribute", locale))
+            .style(.solid)
+            .size(.lg)
+            .frame(width: .full)
+            .disabled(starting)
+            .onPress { begin() }
+        }
+      } else if let message = startError {
+        ErrorNotice(text: message)
+        Button(t("continue", locale)).style(.solid).size(.lg).frame(width: .full).onPress { begin() }
+      } else {
+        CheckoutSkeleton(label: t("starting", locale))
+      }
+    }
+    .frame(width: .full)
+    .task {
+      // A price link starts its session once per page view.
+      if link.contribution == none && link.active { begin() }
+    }
+  }
+}

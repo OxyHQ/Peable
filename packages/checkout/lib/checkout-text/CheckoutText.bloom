@@ -1,0 +1,47 @@
+// The checkout's language (`src/i18n/index.tsx` on `main`): which locale a page renders in, and the one lookup every
+// view reads its strings through. The catalogs are `locales/<lang>.json`, one per language Peable's payer surfaces speak
+// (`CHECKOUT_LOCALES`), `{name}` placeholders filled from `args`.
+//
+// Precedence, highest first: an explicit override (`?locale=` on a hosted page, `locale=` in the embedded frame's
+// fragment), the locale the merchant set on the session or link, the payer's browser languages, English.
+
+/// The languages the payer pages speak (`CHECKOUT_LOCALES` of the contracts).
+public let CHECKOUT_LOCALES: [String] = ["ar", "bn", "ca", "de", "en", "es", "fr", "hi", "id", "it", "ja", "pt", "ru", "tr", "zh"]
+
+/// Whether `value` is one of them.
+public func isCheckoutLocale(_ value: String) -> Bool { CHECKOUT_LOCALES.contains(value) }
+
+/// `es-MX` → `es`; a language checkout does not speak → none.
+public func matchLanguage(_ tag: String) -> String? {
+  let base = tag.lowercased().replacingOccurrences(of: "_", with: "-").components(separatedBy: "-").first ?? ""
+  return isCheckoutLocale(base) ? base : none
+}
+
+/// The page's locale: the override, else the merchant's, else the first browser language checkout speaks, else English.
+public func resolveLocale(override: String?, merchant: String?, browser: [String]) -> String {
+  if let asked = override, let found = matchLanguage(asked) { return found }
+  if let chosen = merchant, isCheckoutLocale(chosen) { return chosen }
+  for tag in browser {
+    if let found = matchLanguage(tag) { return found }
+  }
+  return "en"
+}
+
+/// The browser's language as the page opened (the device's locale, read before any page prefers its own).
+let OPENING_LANGUAGE = Locale.current.identifier
+
+/// The browser's preferred languages, as Bloom reads them: the one it opened in.
+public func browserLanguages() -> [String] { [OPENING_LANGUAGE] }
+
+/// Whether a language is written right to left (`checkoutLocaleDirection`).
+public func isRightToLeft(_ locale: String) -> Bool { locale == "ar" }
+
+/// A catalog string of the page's language, its `{name}`s filled from `args`.
+public func t(_ key: String, _ locale: String, _ args: [String: String] = [:]) -> String {
+  String.localized(key, args: args, locale: locale)
+}
+
+/// Makes `locale` the page's: every string drawn after this reads it, and the views that read the locale draw again.
+public func applyCheckoutLocale(_ locale: String) {
+  if Locale.current.identifier != locale { Locale.prefer(Locale(identifier: locale)) }
+}

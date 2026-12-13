@@ -1,0 +1,79 @@
+import FairAmount
+
+// Ported from packages/pay/src/ui/amount.test.ts.
+
+func entry(_ text: String) -> String {
+  switch parseAmountInput(text) {
+  case .empty: return "empty"
+  case .invalid: return "invalid"
+  case .tooSmall: return "too-small"
+  case .ok(let units): return "ok \(units)"
+  }
+}
+
+test("a whole number is base units") {
+  #expect(entry("1") == "ok 100000000")
+}
+
+test("a decimal is scaled, not floated") {
+  #expect(entry("0.00000001") == "ok 1")
+  #expect(entry("1234.56789012") == "ok 123456789012")
+}
+
+test("an empty or blank field has not made a mistake") {
+  #expect(entry("") == "empty")
+  #expect(entry("   ") == "empty")
+  #expect(amountEntryMessageKey(.empty) == none)
+}
+
+test("a malformed amount is invalid") {
+  #expect(entry("abc") == "invalid")
+  #expect(entry("1.2.3") == "invalid")
+  #expect(entry("-1") == "invalid")
+  #expect(entry("1e8") == "invalid")
+  #expect(entry(".") == "invalid")
+}
+
+test("an amount below the smallest unit is refused, not rounded into a send") {
+  #expect(entry("0.000000001") == "too-small")
+  #expect(entry("0") == "too-small")
+  #expect(entry("0.00000000") == "too-small")
+  #expect(amountEntryMessageKey(.tooSmall) != none)
+}
+
+test("a grouped number is read as the number it prints") {
+  #expect(entry(sanitizeAmountInput("1,234.5")) == "ok 123450000000")
+}
+
+test("drops anything that is not a digit or a point") {
+  #expect(sanitizeAmountInput("12a3") == "123")
+  #expect(sanitizeAmountInput("⊜ 4.5") == "4.5")
+}
+
+test("a comma is only a thousands separator when the whole number is grouped") {
+  #expect(sanitizeAmountInput("1,234.56") == "1234.56")
+  #expect(sanitizeAmountInput("12,345,678") == "12345678")
+  #expect(sanitizeAmountInput("1,5") == "1.5")
+  #expect(sanitizeAmountInput("1 234,56") == "1234.56")
+}
+
+test("keeps only the first decimal point") {
+  #expect(sanitizeAmountInput("1.2.3") == "1.23")
+  #expect(sanitizeAmountInput("...") == ".")
+}
+
+test("leaves a well-formed amount alone") {
+  #expect(sanitizeAmountInput("1234.5678") == "1234.5678")
+}
+
+test("a preset round-trips back through the parser") {
+  for preset in DEFAULT_PRESET_UNITS + ["100000000000", "1"] {
+    #expect(!amountInputFor(preset).contains(","))
+    #expect(entry(amountInputFor(preset)) == "ok \(preset)")
+  }
+}
+
+test("reads as a person would write it") {
+  #expect(amountInputFor("100000000") == "1")
+  #expect(amountInputFor("150000000") == "1.5")
+}

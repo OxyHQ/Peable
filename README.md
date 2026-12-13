@@ -186,7 +186,7 @@ A Bun workspace monorepo. Everything is under `packages/`.
 |---|---|---|
 | [`packages/backend`](packages/backend/) | `@peable.to/backend` | The Gateway. Express, Drizzle on PostgreSQL and Socket.IO on Bun |
 | [`packages/sdk`](packages/sdk/) | [`@peable.to/sdk`](https://www.npmjs.com/package/@peable.to/sdk) | Server SDK plus the separate `@peable.to/sdk/checkout` browser entry |
-| [`packages/checkout`](packages/checkout/) | `@peable.to/checkout` | The hosted, anonymous, payer facing checkout web app. Vite and React |
+| [`packages/checkout`](packages/checkout/) | `@peable.to/checkout` | The hosted, anonymous, payer facing checkout web app. Bloom (`bloom.json`), no React |
 | [`packages/frontend`](packages/frontend/) | `@peable.to/frontend` | Expo app for iOS, Android, web and Electron |
 | [`packages/orbit`](packages/orbit/) | `@peable.to/orbit` | Orbit by Peable, the merchant dashboard. Expo web first, Bloom, Oxy sign-in |
 | [`packages/contracts`](packages/contracts/) | `@peable.to/contracts` | Zod contribution contracts and generated OpenAPI |

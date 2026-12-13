@@ -1,0 +1,169 @@
+import CheckoutClient
+import CheckoutConfig
+import CheckoutErrors
+import CheckoutShell
+import CheckoutText
+import PaymentPanel
+import PeableMoney
+import PeableWire
+
+/// `/invoice/<token>`: the hosted invoice (ADR 0018, `InvoiceRoute`). The token is the payer's bearer credential, in the
+/// path like a payment link's id. Paying hands off to the payment page of the invoice's PaymentIntent
+/// (`/i/<id>#client_secret=…`); whether the invoice is PAID is the gateway's, which hears it from the payment.
+struct InvoiceScreen: View {
+  let token: String
+  /// `?locale=`: the page's language; an invoice names none of its own.
+  let locale: String?
+  @State private var invoice: PublicInvoice? = none
+  @State private var loadError: String? = none
+  @State private var paying = false
+  @State private var payError: String? = none
+
+  func pageLocale() -> String { resolveLocale(override: locale, merchant: none, browser: browserLanguages()) }
+
+  func pay(_ method: String) {
+    paying = true
+    payError = none
+    Task {
+      do {
+        let payment = try await checkoutClient().payPublicInvoice(token, method: method)
+        // The payment page reads its secret from its fragment (`#client_secret=`); this page hands it over.
+        handOff("/i/\(payment.payment_intent)", "client_secret", payment.client_secret)
+        push(href: "/i/\(percentEncoded(payment.payment_intent))#client_secret=\(percentEncoded(payment.client_secret))")
+      } catch {
+        paying = false
+        payError = failureText(error, fallback: t("invoicePayFailed", pageLocale()), locale: pageLocale())
+      }
+    }
+  }
+
+  func statusKey(_ status: String) -> String {
+    switch status {
+    case "draft": return "invoiceStatusDraft"
+    case "paid": return "invoiceStatusPaid"
+    case "void": return "invoiceStatusVoid"
+    case "uncollectible": return "invoiceStatusUncollectible"
+    default: return "invoiceStatusOpen"
+    }
+  }
+
+  var body: some View {
+    let page = pageLocale()
+    CheckoutPage(locale: page) {
+      if let message = loadError {
+        PendingLine(text: message)
+      } else if let bill = invoice {
+        let money = { (amount: String) -> String in formatBillingAmount(amount, currency: bill.currency) }
+        VStack(alignment: .leading, spacing: .lg) {
+          VStack(alignment: .leading, spacing: "2xs") {
+            Text(bill.merchant.name ?? t("invoiceTitle", page)).font(.title2).weight(.semibold).role(.header)
+            Text("\(t("invoiceNumber", page, ["number": bill.number ?? ""])) · \(t(statusKey(bill.status), page))")
+            if !bill.livemode { Text(t("testMode", page)).font(.sm).foreground(.warningText) }
+          }
+          VStack(alignment: .leading, spacing: "2xs") {
+            Text(money(bill.amount_remaining)).font("3xl").weight(.bold)
+            Text(
+              bill.status == "paid"
+                ? t("invoicePaidOn", page, ["date": formatDate(bill.paid_at)])
+                : (bill.due_date != none
+                  ? t("invoiceDueOn", page, ["date": formatDate(bill.due_date)])
+                  : t("invoiceIssuedOn", page, ["date": formatDate(bill.finalized_at ?? bill.created)])),
+            )
+            if let who = bill.customer_name ?? bill.customer_email { Text(t("billedTo", page, ["name": who])) }
+            if let what = bill.description { Text(what) }
+          }
+          VStack(spacing: .xs) {
+            HStack(spacing: .sm) {
+              Text(t("columnDescription", page)).weight(.semibold).grow()
+              Text(t("columnQuantity", page)).weight(.semibold)
+              Text(t("columnAmount", page)).weight(.semibold)
+            }
+            .font(.sm)
+            for line in bill.lines {
+              HStack(alignment: .top, spacing: .sm) {
+                VStack(alignment: .leading, spacing: "2xs") {
+                  Text("\(line.description ?? "")\(line.proration ? " \(t("prorated", page))" : "")")
+                  Text("\(formatDate(line.period.start)) – \(formatDate(line.period.end))").font(.xs).foreground(.muted)
+                }
+                .grow()
+                Text(line.quantity.map { "\($0)" } ?? "")
+                Text(money(line.amount))
+              }
+              .font(.sm)
+              .padding(.top, .xs)
+              .border(.border, .hairline, .top)
+            }
+          }
+          VStack(spacing: .xs) {
+            InvoiceTotal(label: t("subtotal", page), value: money(bill.subtotal))
+            if bill.total_discount != "0" { InvoiceTotal(label: t("discount", page), value: "-\(money(bill.total_discount))") }
+            InvoiceTotal(label: t("tax", page), value: bill.tax.map { money($0) } ?? "—")
+            InvoiceTotal(label: t("invoiceTotal", page), value: money(bill.total))
+            InvoiceTotal(label: t("amountPaid", page), value: money(bill.amount_paid))
+            InvoiceTotal(label: t("amountRemaining", page), value: money(bill.amount_remaining))
+          }
+          if (bill.status == "open" || bill.status == "uncollectible") && bill.amount_remaining != "0" {
+            VStack(spacing: .sm) {
+              if bill.payment_method_types.contains("card") {
+                Button(paying ? t("preparingPayment", page) : t("payByCardAmount", page, ["amount": money(bill.amount_remaining)]))
+                  .style(.solid)
+                  .size(.lg)
+                  .frame(width: .full)
+                  .disabled(paying)
+                  .onPress { pay("card") }
+              }
+              // FairCoin is always offered (ADR 0021): shown with its reason when it cannot be paid.
+              Button(paying ? t("preparingPayment", page) : t("payWithFaircoin", page))
+                .style(.solid)
+                .size(.lg)
+                .frame(width: .full)
+                .disabled(paying || !bill.faircoin.available)
+                .onPress { pay("faircoin") }
+              if !bill.faircoin.available {
+                HintLine(
+                  text: bill.faircoin.unavailable_reason == "faircoin_wallet_missing"
+                    ? t("faircoinUnavailableWallet", page)
+                    : (bill.faircoin.unavailable_reason == "faircoin_network_closed"
+                      ? t("faircoinUnavailableNetwork", page)
+                      : (bill.faircoin.unavailable_reason == "temporarily_unavailable"
+                        ? t("faircoinUnavailableTemporary", page)
+                        : t("faircoinUnavailablePriceRetry", page))),
+                )
+              }
+            }
+          }
+          if let message = payError { ErrorNotice(text: message) }
+          Text(t("downloadPdf", page)).link(bill.invoice_pdf)
+        }
+        .frame(width: .full)
+      } else {
+        CheckoutSkeleton(label: t("loadingInvoice", page))
+      }
+    }
+    .task(id: page) { applyCheckoutLocale(pageLocale()) }
+    .task(id: token) {
+      do {
+        let loaded = try await checkoutClient().publicInvoice(token)
+        invoice = loaded
+      } catch {
+        loadError = peableErrorOf(error).status == 404 ? t("invoiceNotFound", pageLocale()) : t("invoiceLoadFailed", pageLocale())
+      }
+    }
+  }
+}
+
+/// One row of the invoice's totals.
+private struct InvoiceTotal: View {
+  let label: String
+  let value: String
+
+  var body: some View {
+    HStack(spacing: .sm) {
+      Text(label)
+      Spacer()
+      Text(value)
+    }
+    .font(.sm)
+    .frame(width: .full)
+  }
+}

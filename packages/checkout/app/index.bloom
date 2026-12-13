@@ -1,0 +1,15 @@
+import CheckoutShell
+import CheckoutText
+
+/// `/`: the checkout has no page of its own here, as on `main` (an address with no route), so it says so.
+struct HomeScreen: View {
+  func pageLocale() -> String { resolveLocale(override: none, merchant: none, browser: browserLanguages()) }
+
+  var body: some View {
+    let page = pageLocale()
+    CheckoutPage(locale: page) {
+      PendingLine(text: t("notFound", page))
+    }
+    .onAppear { applyCheckoutLocale(pageLocale()) }
+  }
+}

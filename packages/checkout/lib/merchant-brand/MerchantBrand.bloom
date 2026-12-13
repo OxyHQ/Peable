@@ -1,0 +1,15 @@
+// The merchant's branding as the page's theme. The original set the merchant's colours as CSS custom properties on the
+// shell; Bloom's theme is set once at the page's root and cascades from there: the colour engine makes every role from the
+// merchant's own primary colour (`.seed`), over Peable's preset (`oxy`, the original's default), which stays alone when the
+// colour cannot be read.
+
+/// The seed of a merchant's `#rrggbb` (or `#rgb`) primary colour, as `.seed` takes it; none for anything else, so a colour
+/// nobody checked never reaches the theme.
+public func brandSeed(_ hex: String) -> String? { seedColor(hex) }
+
+/// The seed of the host's restyle (`appearance.variables.colorPrimary` of the embed protocol's `appearance` message); none
+/// when it names no readable colour.
+public func appearanceSeed(_ appearance: JSONValue) -> String? {
+  guard let color = appearance["variables"]?["colorPrimary"]?.string else { return none }
+  return seedColor(color)
+}

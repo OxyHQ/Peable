@@ -1,0 +1,85 @@
+// A checkout session as BloomUI's `CheckoutSheet` (the generic sheet: the order, the ways to pay, the chosen way's content,
+// the pay button), with Peable's content: the session's lines and totals in its currency (`formatAmount`, base-unit strings
+// throughout), and its rails as the methods, FairCoin through the Peable wallet and the card, which a Bloom page cannot
+// complete until the provider's fields page exists (it stays visible, disabled, saying so). The host presents it, holds
+// the selection and authorizes: this view builds no request and moves no money.
+
+import CheckoutSheet
+import PeableMoney
+import PeableWire
+
+/// The session's lines, as the sheet shows them: each line's total, quantity included, in the session's currency.
+public func checkoutItems(_ session: CheckoutSessionPublic, locale: String) -> [CheckoutItem] {
+  session.line_items.map { line in
+    CheckoutItem(
+      id: line.id,
+      name: line.description,
+      quantity: line.quantity,
+      amount: formatAmount(line.amount_total, currency: line.currency, locale: locale),
+    )
+  }
+}
+
+/// The figures under the lines: the subtotal, the tax and the shipping when they are not zero, and the total, emphasized.
+public func checkoutTotals(_ session: CheckoutSessionPublic, locale: String) -> [CheckoutTotal] {
+  let money = { (units: String) in formatAmount(units, currency: session.currency, locale: locale) }
+  var totals: [CheckoutTotal] = []
+  let extras = [session.total_details.amount_tax, session.total_details.amount_shipping, session.total_details.amount_discount]
+  let anyExtra = extras.contains { !isZeroAmount($0) }
+  if anyExtra {
+    totals.append(CheckoutTotal(label: String.localized("checkout.subtotal", locale: locale), amount: money(session.amount_subtotal)))
+  }
+  if !isZeroAmount(session.total_details.amount_discount) {
+    totals.append(CheckoutTotal(label: String.localized("checkout.discount", locale: locale), amount: "-\(money(session.total_details.amount_discount))"))
+  }
+  if !isZeroAmount(session.total_details.amount_shipping) {
+    totals.append(CheckoutTotal(label: String.localized("checkout.shipping", locale: locale), amount: money(session.total_details.amount_shipping)))
+  }
+  if !isZeroAmount(session.total_details.amount_tax) {
+    totals.append(CheckoutTotal(label: String.localized("checkout.tax", locale: locale), amount: money(session.total_details.amount_tax)))
+  }
+  totals.append(CheckoutTotal(label: String.localized("checkout.total", locale: locale), amount: money(session.amount_total), emphasized: true))
+  return totals
+}
+
+/// The session's rails as ways to pay, in its order: FairCoin through the wallet, the card shown but not choosable here.
+public func checkoutMethods(_ session: CheckoutSessionPublic, locale: String) -> [CheckoutMethod] {
+  var methods: [CheckoutMethod] = []
+  for rail in session.payment_method_types {
+    if rail == "faircoin" {
+      methods.append(CheckoutMethod(id: rail, label: "FairCoin", detail: String.localized("checkout.faircoinDetail", locale: locale)))
+    } else if rail == "card" {
+      methods.append(CheckoutMethod(id: rail, label: String.localized("checkout.card", locale: locale), detail: String.localized("checkout.cardUnavailable", locale: locale), disabled: true))
+    }
+  }
+  return methods
+}
+
+/// A checkout session in BloomUI's `CheckoutSheet`: the host gives the selection and what to do on Pay, and the chosen
+/// rail's content (the wallet's hand-off) when it has one.
+public struct PeableCheckoutSheet: View {
+  public let session: CheckoutSessionPublic
+  public let selected: String?
+  public let onSelect: (String) -> Void
+  public var paying: Bool = false
+  public let onPay: () -> Void
+  public var methodContent: View? = none
+  @Environment(\.locale) private var pageLocale
+
+  public var body: some View {
+    let locale = pageLocale.identifier
+    CheckoutSheet(
+      merchant: session.merchant.name,
+      items: checkoutItems(session, locale: locale),
+      totals: checkoutTotals(session, locale: locale),
+      methods: checkoutMethods(session, locale: locale),
+      selected: selected,
+      onSelect: onSelect,
+      payLabel: String.localized("checkout.pay", args: ["amount": formatAmount(session.amount_total, currency: session.currency, locale: locale)], locale: locale),
+      paying: paying,
+      methodsTitle: String.localized("checkout.payWith", locale: locale),
+      onPay: onPay,
+      methodContent: methodContent,
+    )
+  }
+}

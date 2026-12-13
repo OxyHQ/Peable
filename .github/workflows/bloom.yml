@@ -1,0 +1,130 @@
+name: Bloom
+
+# The Bloom packages on `main` (docs/bloom-migration.md on the `bloom` branch): PeablePay (`packages/pay/bloom`) and the
+# hosted checkout (`packages/checkout`), held to `bloom check` and `bloom test`. Orbit moves to Bloom on `bloom`.
+#
+# What it checks with: this commit and OxyHQ/Bloom at BLOOM_REF (the compiler and `ui/`, which PeablePay reads by path),
+# checked out beside this one so `../../../../Bloom/ui` resolves: the same commit deploy-checkout.yml builds the release
+# with. No compiler with the DOM is published yet, so it is built from source, cached by that commit (the deploy reads
+# the same cache). The job summary records the SHAs.
+
+on:
+  push:
+    branches: [main]
+    paths: ['packages/checkout/**', 'packages/pay/bloom/**', '.github/workflows/bloom.yml', '.github/workflows/deploy-checkout.yml']
+  pull_request:
+    branches: [main]
+    paths: ['packages/checkout/**', 'packages/pay/bloom/**', '.github/workflows/bloom.yml', '.github/workflows/deploy-checkout.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The compiler's pinned toolchain, as Bloom's own CI pins it (language-compiler-binaries.yml).
+  RUST_TOOLCHAIN: 1.99.0
+  # The OxyHQ/Bloom commit checked with and released with (deploy-checkout.yml pins the same one).
+  BLOOM_REF: 561dc64b72e7b4c37e2f7a189f851641ebfadfae
+
+jobs:
+  bloom:
+    name: bloom check and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          path: Peable
+          persist-credentials: false
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          repository: OxyHQ/Bloom
+          ref: ${{ env.BLOOM_REF }}
+          path: Bloom
+          persist-credentials: false
+      - name: Record what is checked
+        id: sources
+        run: |
+          set -euo pipefail
+          bloom_sha="$(git -C Bloom rev-parse HEAD)"
+          echo "bloom=$bloom_sha" >>"$GITHUB_OUTPUT"
+          {
+            echo "### Peable on Bloom"
+            echo
+            echo "| repository | branch | commit |"
+            echo "| --- | --- | --- |"
+            echo "| OxyHQ/Peable | ${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}} | \`$(git -C Peable rev-parse HEAD)\` |"
+            echo "| OxyHQ/Bloom | BLOOM_REF | \`$bloom_sha\` |"
+          } >>"$GITHUB_STEP_SUMMARY"
+      # `bloom test` runs the tests with bun: the bun Peable pins (`packageManager`), read from the workspace root.
+      - name: Expose Peable's bun pin to setup-bun
+        run: ln -s Peable/package.json package.json
+      - uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2
+        with:
+          bun-version-file: package.json
+      # The compiler binaries of this exact Bloom commit; a hit skips cargo entirely.
+      - name: Restore the compiler of this Bloom commit
+        id: bloom-bin
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/bloom-bin
+          key: bloomc-bin-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ steps.sources.outputs.bloom }}
+      - name: Restore cargo's cache
+        id: cargo-cache
+        if: steps.bloom-bin.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            Bloom/target
+          key: bloomc-cargo-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Bloom/Cargo.lock') }}
+          restore-keys: bloomc-cargo-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-
+      - name: Build the Bloom compiler from source
+        if: steps.bloom-bin.outputs.cache-hit != 'true'
+        working-directory: Bloom
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+          cargo build -p bloomc --bins --locked --release
+          mkdir -p "$RUNNER_TEMP/bloom-bin"
+          install -m 755 target/release/bloom target/release/bloomc "$RUNNER_TEMP/bloom-bin/"
+      - name: Save cargo's cache
+        if: steps.bloom-bin.outputs.cache-hit != 'true' && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            Bloom/target
+          key: bloomc-cargo-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Bloom/Cargo.lock') }}
+      - name: Save the compiler of this Bloom commit
+        if: steps.bloom-bin.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/bloom-bin
+          key: bloomc-bin-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ steps.sources.outputs.bloom }}
+      - name: Put the compiler on PATH
+        run: echo "$RUNNER_TEMP/bloom-bin" >>"$GITHUB_PATH"
+      # Each package on every platform its manifest lists, then its tests. A package not there yet is skipped by name,
+      # so the job says which ones it held.
+      - name: bloom check and bloom test
+        working-directory: Peable/packages
+        run: |
+          set -euo pipefail
+          for pkg in pay/bloom checkout; do
+            if [ ! -f "$pkg/bloom.json" ]; then echo "::notice::$pkg has no bloom.json yet: skipped"; continue; fi
+            echo "::group::bloom check $pkg"
+            (cd "$pkg" && bloom check)
+            echo "::endgroup::"
+            echo "::group::bloom test $pkg"
+            (cd "$pkg" && bloom test)
+            echo "::endgroup::"
+          done

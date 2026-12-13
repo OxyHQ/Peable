@@ -1,0 +1,58 @@
+// Where the checkout's gateway is, and the one client every page calls it through (`src/lib/config.ts` on `main`).
+// Production is always `https://api.peable.to`; a development build (`bloom dev web`) talks to a local mock gateway.
+
+import CheckoutClient
+
+/// The local stand-in a development build talks to: a mock gateway on this machine serving fixtures, so no real payment
+/// is ever made while a page is built.
+public let DEV_GATEWAY_URL = "http://localhost:4361"
+
+/// The gateway of this build: `https://api.peable.to` in a release, the local stand-in in a development build.
+public func gatewayURL() -> String {
+  #if DEBUG
+  return DEV_GATEWAY_URL
+  #else
+  return PEABLE_GATEWAY_URL
+  #endif
+}
+
+/// The client of this build's gateway.
+public func checkoutClient() -> PeableCheckoutClient { PeableCheckoutClient(gatewayURL: gatewayURL()) }
+
+/// The custom scheme the wallet registers for the "open in wallet" link.
+public let WALLET_DEEPLINK_SCHEME = "peable"
+
+/// A value of the page's URL fragment (`#cs=…`, `#client_secret=…`, `#locale=…`): the secret travels there so it reaches
+/// no server or CDN log (`Browser.fragment`). A page this app opens itself (a link's new session, an invoice's payment) is
+/// pushed with the secret in its fragment, which Bloom's router keeps (so a reload has it), and is handed it in memory too
+/// (`handOff`), for its first draw.
+@MainActor
+public func fragmentValue(_ name: String, path: String) -> String? {
+  if let fragment = Browser.fragment {
+    for pair in fragment.components(separatedBy: "&") {
+      let parts = pair.components(separatedBy: "=")
+      if parts.count >= 2 && percentDecoded(parts[0]) == name {
+        let value = percentDecoded(parts[1...].joined(separator: "="))
+        if !value.isEmpty { return value }
+      }
+    }
+  }
+  return FragmentHandoff.shared.value(path, name)
+}
+
+/// Hands the page at `path` a fragment value, for the push that opens it next.
+@MainActor
+public func handOff(_ path: String, _ name: String, _ value: String) {
+  FragmentHandoff.shared.put(path, name, value)
+}
+
+/// What one page of this app handed the next, by its path and the value's name: in memory only, never in the address.
+@MainActor
+final class FragmentHandoff {
+  static let shared = FragmentHandoff()
+  private var values: [String: String] = [:]
+
+  func put(_ path: String, _ name: String, _ value: String) { values["\(path)#\(name)"] = value }
+
+  func value(_ path: String, _ name: String) -> String? { values["\(path)#\(name)"] }
+}
