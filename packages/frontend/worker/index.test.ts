@@ -212,15 +212,66 @@ describe('head', () => {
     }
   });
 
-  test('Organization and WebSite are declared as JSON-LD', async () => {
+  test('the JSON-LD graph is the shared Oxy entity pattern', async () => {
     const { html } = await serve('/');
     const json = html.match(/<script type="application\/ld\+json">(.*?)<\/script>/)?.[1] ?? '';
-    const graph = JSON.parse(json)['@graph'];
-    expect(graph.map((node: { '@type': string }) => node['@type'])).toEqual([
-      'Organization',
-      'WebSite',
-    ]);
-    expect(graph[1].description).toBe(SITE_DESCRIPTION);
+    const [oxy, organization, website, app] = JSON.parse(json)['@graph'];
+    expect(oxy).toEqual({
+      '@type': 'Organization',
+      '@id': 'https://oxy.so/#organization',
+      name: 'Oxy',
+      legalName: 'Oxy Platforms, Inc.',
+      url: 'https://oxy.so/',
+    });
+    expect(organization).toEqual({
+      '@type': ['Organization', 'Brand'],
+      '@id': 'https://peable.to/#organization',
+      name: 'Peable',
+      alternateName: 'Peable by Oxy',
+      url: 'https://peable.to/',
+      logo: {
+        '@type': 'ImageObject',
+        url: 'https://peable.to/logo-512.png',
+        width: 512,
+        height: 512,
+      },
+      description: SITE_DESCRIPTION,
+      parentOrganization: { '@id': 'https://oxy.so/#organization' },
+      sameAs: ['https://github.com/OxyHQ/Peable', 'https://oxy.so/apps/peable/'],
+    });
+    expect(website).toEqual({
+      '@type': 'WebSite',
+      '@id': 'https://peable.to/#website',
+      name: 'Peable',
+      url: 'https://peable.to/',
+      inLanguage: 'en',
+      publisher: { '@id': 'https://peable.to/#organization' },
+    });
+    expect(app).toEqual({
+      '@type': 'SoftwareApplication',
+      '@id': 'https://peable.to/#app',
+      name: 'Peable',
+      url: 'https://peable.to/',
+      applicationCategory: 'FinanceApplication',
+      operatingSystem: 'Web',
+      publisher: { '@id': 'https://oxy.so/#organization' },
+      brand: { '@id': 'https://peable.to/#organization' },
+    });
+  });
+
+  test('the logo the JSON-LD names is a 512px PNG the site ships', () => {
+    const png = readFileSync(join(import.meta.dir, '../public/logo-512.png'));
+    expect(png.subarray(1, 4).toString()).toBe('PNG');
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([512, 512]);
+  });
+
+  test('only the homepage says what Peable is in its title', async () => {
+    expect((await serve('/')).html).toContain(
+      '<title>Peable: payments app and FairCoin wallet | Oxy</title>',
+    );
+    for (const path of ['/?token=sample', '/send', '/@john']) {
+      expect((await serve(path)).html).toContain('<title>Peable</title>');
+    }
   });
 
   test('the landing head hides the prerender for JS users but shows it without JS', async () => {
@@ -242,13 +293,39 @@ describe('head', () => {
     }
   });
 
-  test('the landing says what Peable is in real words under its one h1', async () => {
+  const landingOf = (html: string) =>
+    (html.match(/<div id="landing">.*<\/div>/s)?.[0] ?? '').replace(/<style>.*?<\/style>/s, '');
+  const textOf = (html: string) =>
+    html
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  test('the landing says what Peable is in question sections under its one h1', async () => {
     const { html } = await serve('/');
     expect(html.match(/<h1[ >]/g)).toHaveLength(1);
-    const text = (html.match(/<div id="landing">.*<\/div>/s)?.[0] ?? '')
-      .replace(/<style>.*?<\/style>/s, '')
-      .replace(/<[^>]+>/g, ' ');
-    expect(text.split(/\s+/).filter(Boolean).length).toBeGreaterThanOrEqual(150);
+    const landing = landingOf(html);
+    expect(textOf(landing).length).toBeGreaterThanOrEqual(3000);
+    expect(landing).toContain('<h2>What is Peable?</h2>');
+    expect(landing).toContain('<h2>Is Peable self-custodial?</h2>');
+    expect(landing).toContain('<h2>Which platforms does Peable run on?</h2>');
+    const sections = landing.match(/<section>.*<\/section>/s)?.[0] ?? '';
+    const words = textOf(sections).split(' ').length;
+    expect(words).toBeGreaterThanOrEqual(300);
+    expect(words).toBeLessThanOrEqual(500);
+  });
+
+  test('the landing has a footer naming Oxy, its terms and the source code', async () => {
+    const { html } = await serve('/');
+    const footer = landingOf(html).match(/<footer>.*<\/footer>/s)?.[0] ?? '';
+    expect(footer).toContain('Peable is made by <a href="https://oxy.so/">Oxy</a>.');
+    for (const [name, href] of [
+      ['Privacy', 'https://oxy.so/transparency/legal/privacy/'],
+      ['Terms', 'https://oxy.so/transparency/legal/terms/'],
+      ['Source code', 'https://github.com/OxyHQ/Peable'],
+    ]) {
+      expect(footer).toContain(`<a href="${href}">${name}</a>`);
+    }
   });
 
   test('the social preview is complete for Open Graph and Twitter', async () => {
@@ -266,7 +343,7 @@ describe('head', () => {
     expect(html).toContain(
       'property="og:image" content="https://peable.to/og-image-editorial.jpg?v=6e47c88bc0"',
     );
-    expect(html).toContain('<h1>Welcome to Peable</h1>');
+    expect(html).toContain('<h1>Peable, the payments app by Oxy</h1>');
     expect(html.indexOf('<h1>')).toBeGreaterThan(html.indexOf('<div id="root">'));
     for (const path of ['/?token=sample', '/send', '/@john', '/pay/example']) {
       const other = (await serve(path)).html;
@@ -297,22 +374,67 @@ describe('files', () => {
     }
   });
 
-  test('robots.txt refuses training crawlers and nobody else', () => {
-    const groups = publicFile('robots.txt')
+  /** Each `User-agent` group of the file with its rules. */
+  const robotsGroups = () =>
+    publicFile('robots.txt')
       .split(/\n\s*\n/)
-      .filter((group) => /^Disallow: \/$/m.test(group));
-    const refused = groups.flatMap((group) =>
-      [...group.matchAll(/^User-agent: (.+)$/gm)].map((match) => match[1]),
+      .map((group) => ({
+        agents: [...group.matchAll(/^User-agent: (.+)$/gm)].map((match) => match[1]),
+        rules: [...group.matchAll(/^(Allow|Disallow): .*$/gm)].map((match) => match[0]),
+      }))
+      .filter((group) => group.agents.length > 0);
+
+  test('robots.txt refuses training crawlers and nobody else', () => {
+    const refused = robotsGroups()
+      .filter((group) => group.rules.includes('Disallow: /'))
+      .flatMap((group) => group.agents);
+    expect([...new Set(refused)].sort()).toEqual(
+      [
+        'Amazonbot',
+        'Applebot-Extended',
+        'AwarioRssBot',
+        'AwarioSmartBot',
+        'BorderxBot',
+        'Bytespider',
+        'CCBot',
+        'CitibotSiteCrawler',
+        'Claude-Web',
+        'ClaudeBot',
+        'Cotoyogi',
+        'Diffbot',
+        'FishBot',
+        'GPTBot',
+        'Google-CloudVertexBot',
+        'GoogleOther',
+        'ICC-Crawler',
+        'KimiBot',
+        'MistralAI-Training',
+        'NavuBot',
+        'QualifiedBot',
+        'SemrushBot-SWA',
+        'WARDBot',
+        'anthropic-ai',
+        'atlassian-bot',
+        'cohere-ai',
+        'magpie-crawler',
+        'meta-externalagent',
+        'omgili',
+      ].sort(),
     );
-    expect(refused).toEqual([
-      'GPTBot',
-      'ClaudeBot',
-      'CCBot',
-      'Google-Extended',
-      'Applebot-Extended',
-      'Bytespider',
-      'meta-externalagent',
-    ]);
+  });
+
+  test('robots.txt allows Google-Extended and never names Baiduspider or PetalBot', () => {
+    const groups = robotsGroups().filter((group) => group.agents.includes('Google-Extended'));
+    expect(groups).toEqual([{ agents: ['Google-Extended'], rules: ['Allow: /'] }]);
+    expect(publicFile('robots.txt')).not.toMatch(/Baiduspider|PetalBot/i);
+  });
+
+  test('robots.txt has one group for everyone, with the content signals', () => {
+    const everyone = robotsGroups().filter((group) => group.agents.includes('*'));
+    expect(everyone).toEqual([{ agents: ['*'], rules: ['Allow: /'] }]);
+    expect(publicFile('robots.txt')).toContain(
+      'User-agent: *\nContent-Signal: search=yes,ai-train=no,use=reference\nAllow: /\n',
+    );
   });
 
   test('robots.txt names the sitemap and llms.txt links only pages that exist', () => {

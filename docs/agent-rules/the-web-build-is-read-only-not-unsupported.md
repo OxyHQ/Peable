@@ -56,7 +56,16 @@ answers any other path with a 404 that still boots the app. A dynamic segment at
 the ROOT must be given a guard there (`ROOT_SEGMENT_GUARDS`), or it makes every
 unknown one-segment URL a 200. A new public page also goes in
 `public/llms.txt`, and in `public/sitemap.xml` (with a `<lastmod>`) only when
-the Worker serves its content in the HTML. The words `/` says before the app
-mounts are `worker/landing.ts`: they restate the README and app strings, and a
-change to them moves that `<lastmod>`.
+the Worker serves its content in the HTML.
+
+The signed-out web screen is peable.to's homepage. Its words are
+`src/i18n/landing-copy.ts`, said twice from there: by the Worker in the HTML of
+`/` before the app mounts (`worker/landing.ts`) and by the mounted app
+(`ui/components/SignInView.web.tsx`). Never add a sentence to only one of them:
+React replaces the Worker's HTML, so the app would take it off the page. They
+restate the README, `llms.txt` and app strings, and a change to them moves that
+`<lastmod>`.
+
+`public/robots.txt` is the whole crawler policy of peable.to, content signals
+included; `worker/index.test.ts` pins who it refuses.
 

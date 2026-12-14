@@ -7,7 +7,7 @@
 import { getLocales, getCalendars } from 'expo-localization';
 import { UNITS_PER_COIN } from '@fairco.in/core';
 import { getItemAsync, setItemAsync } from '../storage/kv-store';
-import { LANDING_COPY } from './landing-copy';
+import { LANDING_COPY, landingCopy } from './landing-copy';
 import { isSupportedLanguage } from './languages';
 
 export {
@@ -1506,9 +1506,8 @@ const translations: Record<TranslatedLanguage, Record<string, string>> = {
 
     // ---------- Onboarding ----------
     'onboarding.logoAccessibility': 'Logo de Peable',
-    'onboarding.signInTitle': 'Bienvenido a Peable',
-    'onboarding.signInSubtitle':
-      'Inicia sesi\u00f3n con tu cuenta Oxy \u2014 tu dinero ya est\u00e1 ah\u00ed.',
+    'onboarding.signInTitle': landingCopy('es').title,
+    'onboarding.signInSubtitle': landingCopy('es').subtitle,
     'onboarding.createIdentityTitle': 'Configura tu Oxy ID',
     'onboarding.createIdentitySubtitle':
       'Tu monedero est\u00e1 protegido por tu identidad Oxy. Cr\u00e9ala para continuar.',

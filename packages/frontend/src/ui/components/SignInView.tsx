@@ -7,26 +7,17 @@
  * cannot redirect to `/`: inside the group `/` resolves to `(tabs)/index`, the
  * gate runs again, and React aborts with "Maximum update depth exceeded"
  * (error #185) — which is what `peable.to/settings` did signed out.
+ *
+ * On the web it is also peable.to's homepage: `SignInView.web.tsx`.
  */
 
-import { View, Text } from 'react-native';
-import { useAuth } from '@oxy.so/services/ui/client';
-import { Button } from './Button';
-import { t } from '../../i18n';
+import { View } from 'react-native';
+import { SignInPrompt } from './SignInPrompt';
 
 export function SignInView() {
-  const { signIn } = useAuth();
   return (
     <View className="flex-1 bg-background items-center justify-center px-8">
-      <Text className="text-foreground text-2xl text-center mb-3">
-        {t('onboarding.signInTitle')}
-      </Text>
-      <Text className="text-muted-foreground text-base text-center mb-8">
-        {t('onboarding.signInSubtitle')}
-      </Text>
-      <View className="w-full">
-        <Button title={t('pay.signIn')} onPress={() => void signIn()} variant="primary" size="lg" />
-      </View>
+      <SignInPrompt />
     </View>
   );
 }
