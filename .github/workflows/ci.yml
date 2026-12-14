@@ -215,6 +215,16 @@ jobs:
       - name: Biome (format + lint)
         run: bunx biome ci --error-on-warnings .
 
+      # No issued credential material (provider keys, Atlas URIs with a password,
+      # `whsec_` secrets, private keys) and no tracked `.env` in the tree:
+      # scripts/check-secret-scan.mjs, a copy of OxyHQ/oxy's. The fixture tests run
+      # first, so a green scan means it can still fail. The pre-push hook runs the
+      # same scan; GitHub push protection is the server-side half.
+      - name: Secret scan
+        run: |
+          bun scripts/test-check-secret-scan.mjs
+          bun scripts/check-secret-scan.mjs
+
       # The frontend keeps a minimal ESLint config for the Expo rules Biome has
       # no equivalent for (`EXPO_PUBLIC_*` reads Metro would silently fail to
       # inline). See packages/frontend/eslint.config.js.
