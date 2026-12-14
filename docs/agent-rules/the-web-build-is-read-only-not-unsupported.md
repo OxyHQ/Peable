@@ -67,5 +67,8 @@ restate the README, `llms.txt` and app strings, and a change to them moves that
 `<lastmod>`.
 
 `public/robots.txt` is the whole crawler policy of peable.to, content signals
-included; `worker/index.test.ts` pins who it refuses.
+included; `worker/index.test.ts` pins who it refuses. It starts with
+`packages/backend/src/lib/robotsPolicy.ts`, which api.peable.to serves at
+`/robots.txt`: change the policy in both, and the backend's
+`routes/__tests__/robots.test.ts` refuses a difference.
 

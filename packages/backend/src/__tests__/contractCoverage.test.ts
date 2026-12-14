@@ -13,11 +13,12 @@ import { afterAll, expect, test } from 'bun:test';
 import { expressPath, routes } from '@peable.to/contracts';
 import { createGateway } from '../server';
 
-/** Mounted, deliberately not public API: probes, the document itself, inbound provider webhooks. */
+/** Mounted, deliberately not public API: probes, the crawler policy, the document itself, inbound provider webhooks. */
 const INFRASTRUCTURE = new Set([
   'GET /health',
   'GET /ready',
   'GET /openapi.json',
+  'GET /robots.txt',
   'POST /v1/webhooks/stripe',
   'POST /v1/webhooks/stripe/connect',
   'POST /v1/webhooks/oxy/files',
