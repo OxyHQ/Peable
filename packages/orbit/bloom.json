@@ -16,7 +16,7 @@
     "description": "Orbit by Peable, the merchant dashboard: payments, balances, payouts, customers, products and the rest of a Peable merchant's account.",
     "url": "https://orbit.peable.to",
     // Android's Firebase config (push, Bloom's `Notifications`): the file of Oxy's one Firebase project (`oxy-apps`), whose clients
-    // include `to.peable.orbit` and `to.peable.orbit.dev` (and the wallet's `to.peable.app`). Firebase is linked only once the app's
+    // include `to.peable.orbit` (and the wallet's `to.peable.app`); debug builds (`.dev`) take no push. Firebase is linked only once the app's
     // code names `Notifications`.
     "googleServices": "../../google-services.json",
     "schemes": ["peable-orbit"],
