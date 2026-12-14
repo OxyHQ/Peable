@@ -186,6 +186,7 @@ export default {
   noInvoices: 'Belum ada faktur.',
   viewInvoice: 'Lihat',
   privacy: 'Privasi',
+  healthPrivacy: 'Privasi Data Kesehatan Konsumen',
   terms: 'Ketentuan',
   address: 'Alamat',
   save: 'Simpan',

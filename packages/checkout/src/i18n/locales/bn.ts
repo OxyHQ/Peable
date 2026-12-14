@@ -184,6 +184,7 @@ export default {
   noInvoices: 'এখনও কোনো ইনভয়েস নেই।',
   viewInvoice: 'দেখুন',
   privacy: 'গোপনীয়তা',
+  healthPrivacy: 'ভোক্তার স্বাস্থ্য ডেটার গোপনীয়তা',
   terms: 'শর্তাবলি',
   address: 'ঠিকানা',
   save: 'সংরক্ষণ করুন',

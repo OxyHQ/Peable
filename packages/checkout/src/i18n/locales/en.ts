@@ -187,6 +187,7 @@ const en = {
   noInvoices: 'No invoices yet.',
   viewInvoice: 'View',
   privacy: 'Privacy',
+  healthPrivacy: 'Consumer Health Data Privacy',
   terms: 'Terms',
   address: 'Address',
   save: 'Save',

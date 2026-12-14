@@ -22,6 +22,7 @@ export * from './checkout';
 export * from './files';
 export * from './identity';
 export * from './identityVerification';
+export * from './legal';
 export * from './merchants';
 export * from './paymentMethodConfigurations';
 export * from './realtime';

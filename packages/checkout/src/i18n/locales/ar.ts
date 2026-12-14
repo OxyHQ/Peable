@@ -183,6 +183,7 @@ export default {
   noInvoices: 'لا توجد فواتير بعد.',
   viewInvoice: 'عرض',
   privacy: 'الخصوصية',
+  healthPrivacy: 'خصوصية بيانات صحة المستهلك',
   terms: 'الشروط',
   address: 'العنوان',
   save: 'حفظ',

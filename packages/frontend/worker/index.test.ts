@@ -321,6 +321,7 @@ describe('head', () => {
     expect(footer).toContain('Peable is made by <a href="https://oxy.so/">Oxy</a>.');
     for (const [name, href] of [
       ['Privacy', 'https://oxy.so/transparency/legal/privacy/'],
+      ['Consumer Health Data Privacy', 'https://oxy.so/transparency/legal/health-privacy/'],
       ['Terms', 'https://oxy.so/transparency/legal/terms/'],
       ['Source code', 'https://github.com/OxyHQ/Peable'],
     ]) {

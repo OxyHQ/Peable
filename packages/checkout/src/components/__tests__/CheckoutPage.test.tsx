@@ -49,6 +49,9 @@ test('renders the order with the gateway totals, discount and tax lines', () => 
   expect(screen.getByRole('link', { name: 'Privacy' }).getAttribute('href')).toBe(
     'https://oxy.so/transparency/legal/privacy/#section-12',
   );
+  expect(
+    screen.getByRole('link', { name: 'Consumer Health Data Privacy' }).getAttribute('href'),
+  ).toBe('https://oxy.so/transparency/legal/health-privacy/');
 });
 
 test('an adjustable quantity is sent once the payer stops, and the answer replaces the totals', async () => {
