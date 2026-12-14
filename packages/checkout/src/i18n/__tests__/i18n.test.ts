@@ -54,24 +54,12 @@ test('each locale speaks its own language', () => {
   for (const locale of CHECKOUT_LOCALES) {
     expect(translator(locale)('orderSummary')).toBe(expected[locale]);
   }
-  // Not English copies: almost every sentence differs from the source. The
-  // exceptions are named here: the Consumer Health Data Privacy policy is
-  // published by Oxy in English, Spanish and Catalan only, so every other
-  // language shows its English label.
-  const ENGLISH_ON_PURPOSE: Partial<Record<(typeof CHECKOUT_LOCALES)[number], readonly string[]>> =
-    Object.fromEntries(
-      CHECKOUT_LOCALES.filter((locale) => !['en', 'es', 'ca'].includes(locale)).map((locale) => [
-        locale,
-        ['healthPrivacy'],
-      ]),
-    );
+  // Not English copies: almost every sentence differs from the source.
   for (const locale of CHECKOUT_LOCALES) {
     if (locale === 'en') continue;
     const same = Object.entries(CATALOGS.en).filter(
       ([key, english]) =>
-        english.length > 12 &&
-        !ENGLISH_ON_PURPOSE[locale]?.includes(key) &&
-        CATALOGS[locale][key as keyof typeof CATALOGS.en] === english,
+        english.length > 12 && CATALOGS[locale][key as keyof typeof CATALOGS.en] === english,
     );
     expect([locale, same.map(([key]) => key)]).toEqual([locale, []]);
   }

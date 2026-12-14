@@ -184,7 +184,7 @@ export default {
   noInvoices: 'Счетов пока нет.',
   viewInvoice: 'Открыть',
   privacy: 'Конфиденциальность',
-  healthPrivacy: 'Consumer Health Data Privacy',
+  healthPrivacy: 'Конфиденциальность потребительских данных о здоровье',
   terms: 'Условия',
   address: 'Адрес',
   save: 'Сохранить',

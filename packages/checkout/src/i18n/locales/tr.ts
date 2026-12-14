@@ -184,7 +184,7 @@ export default {
   noInvoices: 'Henüz fatura yok.',
   viewInvoice: 'Görüntüle',
   privacy: 'Gizlilik',
-  healthPrivacy: 'Consumer Health Data Privacy',
+  healthPrivacy: 'Tüketici Sağlık Verileri Gizliliği',
   terms: 'Şartlar',
   address: 'Adres',
   save: 'Kaydet',
