@@ -1,0 +1,77 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
+  "extends": ["@oxy.so/doctor/biome"],
+  "files": {
+    "includes": ["!docs/audits", "!packages/backend/src/db/migrations", "!docs/openapi.json"]
+  },
+  // Biome 2.5 formatted neither; the base turns both off from @oxy.so/doctor 1.11.1 (remove then).
+  "markdown": { "formatter": { "enabled": false } },
+  "yaml": { "formatter": { "enabled": false } },
+  "css": { "parser": { "tailwindDirectives": true } },
+  "linter": {
+    "rules": {
+      "complexity": {
+        // New in Biome 2.6; baselined at the bump, tighten in a follow-up. Off rather than
+        // warn because lint runs with --error-on-warnings, and its five findings are not
+        // mechanical: four compare bigints or Dates, where Math.min/Math.max throw or
+        // return a number, and the fifth is in the FAIRWallet code (fixes go upstream).
+        "useMathMinMax": "off"
+      },
+      "correctness": {
+        // Bloom's text components render their children inside their own <Text>
+        // (BloomText is Bloom's Text imported under another name).
+        "noReactNativeRawText": {
+          "level": "error",
+          "options": {
+            "skip": [
+              "AdmonitionText",
+              "BloomText",
+              "Button",
+              "Kbd",
+              "LinkButton",
+              "Muted",
+              "SegmentedControlItemText",
+              "TableCell",
+              "TableColumn"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "overrides": [
+    {
+      // The hosted checkout is a Vite app on react-dom: no React Native text rule applies.
+      "includes": ["packages/checkout/**"],
+      "linter": { "rules": { "correctness": { "noReactNativeRawText": "off" } } }
+    },
+    {
+      "includes": ["packages/frontend/**", "packages/orbit/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "@oxy.so/services": "The root entry registers every Oxy account screen at import, which puts them in first paint. Import from '@oxy.so/services/ui/client' (or a type from '@oxy.so/services/ui')."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": [
+        "packages/frontend/**/*.js",
+        "packages/frontend/**/*.jsx",
+        "packages/frontend/**/*.mjs",
+        "packages/frontend/**/*.cjs",
+        "packages/orbit/**/*.js",
+        "packages/orbit/**/*.cjs"
+      ],
+      "linter": { "rules": { "correctness": { "noUndeclaredVariables": "error" } } }
+    }
+  ]
+}
