@@ -4,6 +4,10 @@
 
 In a browser the app is read-only: you can receive and see your payments, and sending happens in the Peable app on your phone. Every Peable user has a public profile at `https://peable.to/@username`.
 
+Peable runs in a web browser at peable.to and as an Android app, published as a pre-release APK on [GitHub](https://github.com/OxyHQ/Peable/releases). You sign in with your Oxy account; people who pay at a hosted checkout do not need one. On Android, the identity key behind the wallet is kept by Commons by Oxy. The code is source-available under the Breathe License 1.0.
+
+Peable does not buy or sell FairCoin and does not offer cryptocurrency exchange or brokerage.
+
 ## App
 
 - [Peable](https://peable.to/): sign in with your Oxy account to see your payments and your receive code

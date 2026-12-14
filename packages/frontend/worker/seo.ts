@@ -7,13 +7,16 @@
  */
 
 import { parseProfileHandle } from '../src/pay/profile-handle';
-import { LANDING_BODY } from './landing';
+import { escapeHtml, LANDING_BODY } from './landing';
 import { readAppRoutes } from './route-manifest' with { type: 'macro' };
 
 export const SITE_ORIGIN = 'https://peable.to';
 const SITE_NAME = 'Peable';
 export const SITE_DESCRIPTION =
   'Peable is a payments app by Oxy: a self-custodial FairCoin wallet with your Oxy identity, public profiles and receive codes. Your keys stay on your device.';
+
+/** The `<title>` of `/`: the brand and what it is. Other routes keep the export's. */
+const LANDING_TITLE = 'Peable: payments app and FairCoin wallet | Oxy';
 
 const SOCIAL_IMAGE = `${SITE_ORIGIN}/og-image-editorial.jpg?v=6e47c88bc0`;
 const SOCIAL_IMAGE_ALT =
@@ -89,27 +92,56 @@ export function resolvePage(pathname: string): PageMeta | null {
   return null;
 }
 
-function escapeHtml(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-}
+/**
+ * The entity graph every Oxy product homepage declares. The Oxy node is the same
+ * on all of them, and everything here points at it by `@id` only.
+ */
+const OXY_ORGANIZATION_ID = 'https://oxy.so/#organization';
+const ORGANIZATION_ID = `${SITE_ORIGIN}/#organization`;
 
 const JSON_LD = JSON.stringify({
   '@context': 'https://schema.org',
   '@graph': [
     {
       '@type': 'Organization',
-      '@id': `${SITE_ORIGIN}/#organization`,
+      '@id': OXY_ORGANIZATION_ID,
+      name: 'Oxy',
+      legalName: 'Oxy Platforms, Inc.',
+      url: 'https://oxy.so/',
+    },
+    {
+      '@type': ['Organization', 'Brand'],
+      '@id': ORGANIZATION_ID,
       name: SITE_NAME,
+      alternateName: 'Peable by Oxy',
       url: `${SITE_ORIGIN}/`,
-      parentOrganization: { '@type': 'Organization', name: 'Oxy', url: 'https://oxy.so' },
+      logo: {
+        '@type': 'ImageObject',
+        url: `${SITE_ORIGIN}/logo-512.png`,
+        width: 512,
+        height: 512,
+      },
+      description: SITE_DESCRIPTION,
+      parentOrganization: { '@id': OXY_ORGANIZATION_ID },
+      sameAs: ['https://github.com/OxyHQ/Peable', 'https://oxy.so/apps/peable/'],
     },
     {
       '@type': 'WebSite',
       '@id': `${SITE_ORIGIN}/#website`,
       name: SITE_NAME,
       url: `${SITE_ORIGIN}/`,
-      description: SITE_DESCRIPTION,
-      publisher: { '@id': `${SITE_ORIGIN}/#organization` },
+      inLanguage: 'en',
+      publisher: { '@id': ORGANIZATION_ID },
+    },
+    {
+      '@type': 'SoftwareApplication',
+      '@id': `${SITE_ORIGIN}/#app`,
+      name: SITE_NAME,
+      url: `${SITE_ORIGIN}/`,
+      applicationCategory: 'FinanceApplication',
+      operatingSystem: 'Web',
+      publisher: { '@id': OXY_ORGANIZATION_ID },
+      brand: { '@id': ORGANIZATION_ID },
     },
   ],
 }).replace(/</g, '\\u003c');
@@ -162,6 +194,11 @@ export function renderDocument(shell: Response, url: URL): Response {
     },
   });
   if (isLanding) {
+    rewriter = rewriter.on('title', {
+      element: (title) => {
+        title.setInnerContent(LANDING_TITLE);
+      },
+    });
     rewriter = rewriter.on('#root', {
       element: (root) => {
         root.setInnerContent(LANDING_BODY, { html: true });
