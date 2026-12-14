@@ -17,8 +17,7 @@ type Facts<T> = Partial<Omit<T, 'has'>>;
 
 /** What a stubbed Oxy answers: an access (defaults filled in), a failure, or `undefined` for "no". */
 export type ApplicationAnswer =
-  | Facts<Omit<OxyApplicationAccess, 'applicationId'>>
-  | OxyAccessErrorCode;
+  Facts<Omit<OxyApplicationAccess, 'applicationId'>> | OxyAccessErrorCode;
 export type AccountAnswer = Facts<Omit<OxyAccountAccess, 'accountId'>> | OxyAccessErrorCode;
 
 /** One question a stub was asked, to assert `fresh`. */

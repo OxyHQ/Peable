@@ -9,8 +9,7 @@ export interface PreparedCardAuthorization {
   dispose(): void;
 }
 export type ProviderCardPreparation =
-  | { prepared: true; authorization: PreparedCardAuthorization }
-  | { prepared: false; error: string };
+  { prepared: true; authorization: PreparedCardAuthorization } | { prepared: false; error: string };
 export interface CardPreparationProvider {
   createPaymentMethod(data: {
     type: 'card';
