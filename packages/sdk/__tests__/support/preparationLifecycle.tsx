@@ -75,17 +75,18 @@ mock.module('@oxy.so/bloom/card-form', () => ({
 }));
 mock.module('@oxy.so/bloom/loading', () => ({ Loading: () => null }));
 mock.module('@oxy.so/bloom/typography', () => ({ Text: () => null }));
+function MockPeableCheckoutSheet(props: PeableCheckoutSheetProps) {
+  sheet = props;
+  useEffect(() => {
+    mounts++;
+    return () => {
+      unmounts++;
+    };
+  }, []);
+  return createElement('div', { 'data-sheet': true }, props.methodContent);
+}
 mock.module('../../src/ui/PeableCheckoutSheet', () => ({
-  PeableCheckoutSheet: (props: PeableCheckoutSheetProps) => {
-    sheet = props;
-    useEffect(() => {
-      mounts++;
-      return () => {
-        unmounts++;
-      };
-    }, []);
-    return createElement('div', { 'data-sheet': true }, props.methodContent);
-  },
+  PeableCheckoutSheet: MockPeableCheckoutSheet,
 }));
 mock.module('../../src/ui/CheckoutPreparationFields', () => ({
   CheckoutPreparationFields: (props: ComponentProps<typeof CheckoutPreparationFields>) => {

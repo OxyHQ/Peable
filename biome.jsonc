@@ -1,47 +1,29 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.5.15/schema.json",
-  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true, "defaultBranch": "main" },
+  "$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
+  "extends": ["@oxy.so/doctor/biome"],
   "files": {
-    "ignoreUnknown": true,
-    "includes": [
-      "**",
-      "!**/node_modules",
-      "!.worktrees",
-      "!**/dist",
-      "!**/coverage",
-      "!**/.expo",
-      "!**/.next",
-      "!**/drizzle/meta",
-      "!**/*.generated.*",
-      "!docs/audits",
-      "!packages/backend/src/db/migrations",
-      "!docs/openapi.json"
-    ]
+    "includes": ["!docs/audits", "!packages/backend/src/db/migrations", "!docs/openapi.json"]
   },
-  "formatter": {
-    "enabled": true,
-    "indentStyle": "space",
-    "indentWidth": 2,
-    "lineWidth": 100,
-    "lineEnding": "lf"
-  },
-  "javascript": {
-    "formatter": {
-      "quoteStyle": "single",
-      "jsxQuoteStyle": "double",
-      "semicolons": "always",
-      "trailingCommas": "all",
-      "arrowParentheses": "always",
-      "bracketSpacing": true
-    }
-  },
-  "json": { "formatter": { "trailingCommas": "none" } },
   "css": { "parser": { "tailwindDirectives": true } },
-  "assist": { "enabled": true, "actions": { "source": { "organizeImports": "off" } } },
   "linter": {
-    "enabled": true,
     "rules": {
-      "preset": "recommended"
+      "complexity": {
+        // New in Biome 2.6; baselined at the bump, tighten in a follow-up. Off rather than
+        // warn because lint runs with --error-on-warnings, and its findings are not
+        // mechanical: they compare bigints or Dates, where Math.min/Math.max throw or
+        // return a number, or sit in the FAIRWallet code (fixes go upstream).
+        "useMathMinMax": "off"
+      },
+      "correctness": {
+        // Bloom's Button renders its children inside its own <Text>, and BloomText is
+        // Bloom's Text imported under another name (packages/pay).
+        "noReactNativeRawText": {
+          "level": "error",
+          "options": {
+            "skip": ["BloomText", "Button"]
+          }
+        }
+      }
     }
   },
   "overrides": [

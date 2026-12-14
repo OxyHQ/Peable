@@ -4,7 +4,7 @@
   "license": "SEE LICENSE IN LICENSE",
   "description": "Peable monorepo — backend, mobile/web app, and shared types.",
   "private": true,
-  "packageManager": "bun@1.4.3",
+  "packageManager": "bun@1.4.5",
   "workspaces": [
     "packages/*"
   ],
@@ -18,10 +18,16 @@
     "build:shared-types": "bun run --filter @peable.to/shared-types build",
     "build:frontend": "bun run --filter @peable.to/frontend build",
     "build:backend": "bun run --filter @peable.to/backend build",
-    "test": "bun run --filter '*' test",
-    "lint": "biome check . && bun run --filter @peable.to/frontend lint",
+    "test": "bun run --filter '*' test && bun run test:browser-entries",
+    "lint": "biome check --error-on-warnings . && bun run --filter @peable.to/frontend lint",
     "lint:fix": "biome check --write .",
     "format": "biome format --write .",
+    "typecheck": "bun run build:contracts && bun run build:shared-types && bun run build:pay && bun run build:sdk && bun run --filter @peable.to/cli build && bun run --filter '*' typecheck && bun run typecheck:examples",
+    "typecheck:examples": "for example in examples/*/; do echo \"== $example\"; (cd \"$example\" && bun run typecheck) || exit 1; done",
+    "check": "bun run validate:deploy-gates && bun run lint && bun run validate:secrets && bun run validate:lockfile && bun run test:validate-lockfile && bun run check:openapi && bun run check:api-docs && bun run test:api-docs && bun run typecheck && bun run check:sdk-resources && bun run check:migrations && bun run --cwd packages/backend db:check-locks && bun run test",
+    "validate:deploy-gates": "python3 -B -m unittest discover -s .github/scripts -p test_reviewed_image.py && python3 -B .github/scripts/reviewed-image.py check && python3 -B -m unittest discover -s .github/scripts -p test_bump_base_digests.py && bash .github/scripts/test-deploy-scope.sh",
+    "validate:secrets": "bun scripts/test-check-secret-scan.mjs && bun scripts/check-secret-scan.mjs",
+    "check:migrations": "cd packages/backend && bunx drizzle-kit generate && { git diff --quiet -- src/db/migrations || { echo \"the drizzle schema has changes with no migration: run 'bun run db:generate' and add the deploy-phase marker\"; git --no-pager status --porcelain -- src/db/migrations; exit 1; }; }",
     "validate:lockfile": "bun ./scripts/check-lockfile-sync.mjs",
     "test:validate-lockfile": "bun ./scripts/test-check-lockfile-sync.mjs",
     "clean": "bun run --filter '*' clean && rm -rf node_modules",
@@ -43,7 +49,8 @@
     "check:sdk-resources": "bun run --filter @peable.to/sdk check:generated"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.5.15",
+    "@biomejs/biome": "2.6.11",
+    "@oxy.so/doctor": "1.11.1",
     "@types/node": "^20.0.0",
     "esbuild": "0.25.12",
     "github-slugger": "2.0.0",
