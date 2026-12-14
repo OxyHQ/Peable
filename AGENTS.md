@@ -67,6 +67,8 @@ Ask first:
 
 Backend credentials live in AWS SSM SecureString under `/oxy/peable/*`; deploys never sync them from GitHub. Never print or commit `DATABASE_URL` or provider keys.
 
+A secret lives only in the environment, SSM or GitHub secrets: never in a file, script, doc, test or example (a test that needs a key-shaped value builds it at runtime). `scripts/check-secret-scan.mjs` refuses one on push and in CI, and GitHub push protection on the server; never bypass either. If one leaks, rotate it first, then clean up.
+
 ## Rule index (docs/agent-rules/)
 
 Billing and money: [billing engine](docs/agent-rules/the-billing-engine.md), [catalog](docs/agent-rules/the-catalog.md), [PaymentIntent](docs/agent-rules/the-paymentintent-is-stripe-s.md), [card rail](docs/agent-rules/the-card-rail-s-own-invariants.md), [Orbit money](docs/agent-rules/orbit-money-the-merchant-s-account-fees-ledger-pay.md), [checkout and emails](docs/agent-rules/checkout-sessions-payment-links-branding-and-email.md).
