@@ -1373,12 +1373,7 @@ async function readAccountKeys(subject: IdentitySubject): Promise<AccountKeys | 
  *   recorded, asked again next time.
  */
 export type LegacyWalletOutcome =
-  | 'none'
-  | 'moved'
-  | 'merged'
-  | 'not-owned'
-  | 'unverified'
-  | 'indefinite';
+  'none' | 'moved' | 'merged' | 'not-owned' | 'unverified' | 'indefinite';
 
 const NETWORKS = ['mainnet', 'testnet'] as const;
 

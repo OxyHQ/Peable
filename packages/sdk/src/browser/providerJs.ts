@@ -45,12 +45,7 @@ export interface ProviderElement {
 
 /** The element kinds Peable mounts. */
 export type ProviderElementType =
-  | 'payment'
-  | 'expressCheckout'
-  | 'address'
-  | 'cardNumber'
-  | 'cardExpiry'
-  | 'cardCvc';
+  'payment' | 'expressCheckout' | 'address' | 'cardNumber' | 'cardExpiry' | 'cardCvc';
 
 export interface ProviderElements {
   update?(options: Record<string, unknown>): void;

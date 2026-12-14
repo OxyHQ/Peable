@@ -168,34 +168,17 @@ jobs:
           mode: guard
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
 
-      # The production image's build inputs (Dockerfile, context, target and
-      # both .dockerignore files) must match the reviewed pin in
-      # .github/scripts/reviewed-images.json. The deploy refuses to build on a
-      # mismatch, so catching it here is what stops a merge from stranding main
-      # undeployable. In this job because branch protection requires `test`.
-      # The fixture tests run first so a green check means the gate can fail.
-      - name: Prove the reviewed-image gate can fail
-        run: python3 -B -m unittest discover -s .github/scripts -p test_reviewed_image.py
-      - name: Verify the production image's build inputs are reviewed
-        run: python3 -B .github/scripts/reviewed-image.py check
-      - name: Prove the base-image digest bump works
-        run: python3 -B -m unittest discover -s .github/scripts -p test_bump_base_digests.py
-      # The four deploys release through deploy-scope.sh; its fixtures drive
-      # every hold and release decision both ways.
-      - name: Prove the deploy scope decisions
-        run: bash .github/scripts/test-deploy-scope.sh
-
       - uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2
         with:
           # Read from package.json's `packageManager`, which is the single
           # authority for this repository's bun version — not repeated here.
           # The Dockerfile cannot read JSON in a `FROM` line, so its literal
           # (oven/bun:<version>-alpine) is checked against the same authority by
-          # `bun run validate:lockfile` below. A mismatch between the two
-          # produces `lockfile had changes, but lockfile is frozen` in one place
-          # and not the other, which reads as a lockfile fault rather than a pin
-          # one; before that check existed a comment was all that held them
-          # together.
+          # `bun run validate:lockfile` (in `bun run check` below): equal, or
+          # trailing by patch releases on the same minor line with a warning,
+          # because a production image moves only in a deploy change. The
+          # `image` job's frozen install on that bun proves the lockfile still
+          # reads the same there.
           bun-version-file: package.json
 
       # Expo SDK 58's CLI (expo lint / expo export run under Node through the
@@ -207,138 +190,45 @@ jobs:
 
       - run: bun install --frozen-lockfile
 
-      # Biome formats and lints every package (root `biome.json`). `biome ci`
-      # fails on formatting drift as well as lint errors, and needs no build.
-      # `--error-on-warnings` because the recommended preset reports many rules
-      # (noNonNullAssertion, noExplicitAny, the unused-code rules) as warnings,
-      # which alone would pass while the count crept back up from zero.
-      - name: Biome (format + lint)
-        run: bunx biome ci --error-on-warnings .
+      # The whole gate is `bun run check` (package.json), in this order:
+      # - validate:deploy-gates: the production image's build inputs (Dockerfile,
+      #   context, target and both .dockerignore files) match the reviewed pin in
+      #   .github/scripts/reviewed-images.json (the deploy refuses to build on a
+      #   mismatch, so catching it here stops a merge from stranding main
+      #   undeployable; in this job because branch protection requires `test`),
+      #   with the fixture tests of that gate, of the base-image digest bump and
+      #   of deploy-scope.sh's hold and release decisions first.
+      # - lint: Biome formats and lints every package (root `biome.jsonc`),
+      #   read-only and with `--error-on-warnings` (the recommended preset
+      #   reports noNonNullAssertion, noExplicitAny and the unused-code rules as
+      #   warnings, which alone would pass while the count crept back up), then
+      #   the minimal Expo ESLint of the frontend and Orbit (`EXPO_PUBLIC_*`
+      #   reads Metro would silently fail to inline).
+      # - validate:secrets: no issued credential material and no tracked `.env`
+      #   (scripts/check-secret-scan.mjs, a copy of OxyHQ/oxy's), its fixture
+      #   tests first. The pre-push hook runs the same scan.
+      # - validate:lockfile and its self-test: `--frozen-lockfile` above fails
+      #   open (bun does not rewrite a workspace's recorded `version`), so the
+      #   script compares bun.lock with the manifests and then installs and diffs.
+      # - check:openapi, check:api-docs (the API reference and error-code pages
+      #   published at oxy.so/developers/docs/peable/) and test:api-docs.
+      # - typecheck: builds contracts, shared-types, pay, the SDK and the CLI
+      #   first (consumers resolve them through `dist`; the CLI's `postbuild`
+      #   proves its `bin` runs under Node), typechecks every package, then the
+      #   examples, which are not workspace members.
+      # - check:sdk-resources: the generated SDK resources equal what the built
+      #   route contracts produce (ADR 0014 D5).
+      # - check:migrations: a schema edited without regenerating produces DDL
+      #   that never reaches any database; db:check-locks: no new migration may
+      #   hold a lock that stalls a hot table of the shared Postgres.
+      # - test: every package (`TEST_DATABASE_URL` is set on the job, so the
+      #   backend's real-database suites run and refuse to be skipped), then
+      #   test:browser-entries (no Node-only module in any browser or React
+      #   Native entry's graph).
+      - name: Check (bun run check)
+        run: bun run check
 
-      # No issued credential material (provider keys, Atlas URIs with a password,
-      # `whsec_` secrets, private keys) and no tracked `.env` in the tree:
-      # scripts/check-secret-scan.mjs, a copy of OxyHQ/oxy's. The fixture tests run
-      # first, so a green scan means it can still fail. The pre-push hook runs the
-      # same scan; GitHub push protection is the server-side half.
-      - name: Secret scan
-        run: |
-          bun scripts/test-check-secret-scan.mjs
-          bun scripts/check-secret-scan.mjs
-
-      # The frontend keeps a minimal ESLint config for the Expo rules Biome has
-      # no equivalent for (`EXPO_PUBLIC_*` reads Metro would silently fail to
-      # inline). See packages/frontend/eslint.config.js.
-      - name: Expo ESLint (env-var inlining rules)
-        run: bun run --filter @peable.to/frontend lint
-
-      # Orbit (packages/orbit) carries the same minimal Expo ESLint config.
-      - name: Orbit Expo ESLint (env-var inlining rules)
-        run: bun run --filter @peable.to/orbit lint
-
-      # `--frozen-lockfile` above fails only when a range resolves to nothing, so
-      # it exits 0 on the shapes that actually ship. A plain install plus a diff
-      # catches most of them and MISSES the worst: bun does not rewrite a
-      # workspace package's recorded `version`, so a bump with no reinstall
-      # leaves bun.lock stale while `git diff --quiet` reads clean. That is the
-      # state a release gets published from having never been committed.
-      #
-      # The script does both layers, and its own self-test proves each one can
-      # fail — including a fixture for the version mode, which is what the
-      # install-and-diff step this replaced could not see.
-      - name: Lockfile is in sync with the manifests
-        run: bun run validate:lockfile
-
-      - name: The lockfile check can still fail
-        run: bun run test:validate-lockfile
-
-      # Both published packages are built before the typecheck, because two
-      # consumers resolve them through their `dist`: the backend imports
-      # `@peable.to/shared-types`' compiled output, and `@peable.to/checkout` imports
-      # `@peable.to/sdk/checkout`. Without these, the typecheck fails with a TS2307
-      # that says nothing about the change under review.
-      - run: bun run check:openapi
-
-      # Peable's docs (packages/sdk/docs, published at
-      # oxy.so/developers/docs/peable/ by the Oxy website's docs sync): the API
-      # reference generated from docs/openapi.json and the error-code page every
-      # `doc_url` points at, generated from the contracts' error vocabulary. A
-      # contract change without `bun run generate:api-docs`, an error code whose
-      # anchor is not the code, or a dead link between pages fails here.
-      - name: Generated docs pages match their sources
-        run: bun run check:api-docs
-      - name: The docs generators and link check can fail
-        run: bun run test:api-docs
-      - run: bun run build:contracts
-      - run: bun run build:shared-types
-
-      # The SDK's resource methods are generated from the BUILT route contracts
-      # (ADR 0014 D5): the committed `packages/sdk/src/generated/resources.ts`
-      # must be exactly what the generator writes for them.
-      - name: SDK resources match the route contracts
-        run: bun run check:sdk-resources
-
-      # `@peable.to/pay` is consumed from its build output, same as
-      # shared-types. Stated rather than left to `postinstall`, for the same
-      # reason: a job should not depend on a side effect of installing.
-      - run: bun run build:pay
-      - run: bun run --filter @peable.to/sdk build
-
-      # The published CLI: its `postbuild` proves the `bin` runs under Node
-      # from `dist/` and that every `files` entry ships. Its typecheck and tests
-      # run with every package below.
-      - run: bun run --filter @peable.to/cli build
-
-      - name: Typecheck every package
-        run: bun run --filter '*' typecheck
-
-      # The examples are what integrators copy, so a change to the SDK's
-      # surface must not leave them stale. They are NOT workspace members — the
-      # backend image's frozen install needs every member's manifest, and an
-      # example is not part of it — so `--filter '*'` above does not reach them.
-      # Each resolves the workspace SDK built above through the root
-      # node_modules.
-      - name: Typecheck the examples
-        run: |
-          for example in examples/*/; do
-            echo "::group::$example"
-            (cd "$example" && bun run typecheck) || exit 1
-            echo "::endgroup::"
-          done
-
-      - name: Migrations match the schema
-        # A schema edited without regenerating produces DDL that never reaches
-        # any database — every local test still passes, because the test harness
-        # applies the OLD migration and the queries are built from the NEW
-        # schema only where the two happen to agree.
-        working-directory: packages/backend
-        run: |
-          bunx drizzle-kit generate
-          if ! git diff --quiet -- src/db/migrations; then
-            echo "::error::the drizzle schema has changes with no migration — run 'bun run db:generate' and add the deploy-phase marker"
-            git --no-pager status --porcelain -- src/db/migrations
-            exit 1
-          fi
-
-      # Every Oxy app shares one Postgres: a new migration may not hold a lock
-      # that stalls a hot table (NOT VALID constraints validated later, hot-table
-      # DDL alone in its migration). The rules are @oxy.so/db's; the baseline and
-      # hot tables are in packages/backend's db:check-locks script.
-      - name: Verify every new migration keeps its locks short
-        run: bun run --cwd packages/backend db:check-locks
-
-      # Every package, not just the backend. `TEST_DATABASE_URL` is set on the
-      # job, so the backend's real-database suites run here and refuse to be
-      # skipped.
-      - run: bun run --filter '*' test
-
-      # Every browser / React Native entry (scripts/browser-entries.test.ts):
-      # no Node-only module anywhere in its graph, third-party dependencies
-      # included, and only the vocabulary modules it reads. Resolves the
-      # contracts and shared-types dist built above.
-      - name: Browser entries reach no Node-only module
-        run: bun run test:browser-entries
-
-      # Orbit's typecheck and tests ran with every package above; this proves
+      # Orbit's typecheck and tests ran in `bun run check` above; this proves
       # its web export, which is what deploy-orbit.yml ships. A Metro resolution
       # failure (a workspace `dist` missing, a native-only import on web) only
       # shows up here, never in `tsc`. The frontend's export is proved by its

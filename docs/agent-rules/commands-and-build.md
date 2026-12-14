@@ -20,15 +20,16 @@ The named root shortcuts only cover `frontend`, `orbit`, `backend` and `shared-t
 **`checkout` has no root shortcut and `sdk` only `build:sdk`**: reach them with
 `bun run --filter @peable.to/checkout <script>` (`dev` is `vite`, `build` is
 `vite build`) and `bun run --filter @peable.to/sdk <script>`, or run the script from
-inside the package. The unnamed root scripts (`dev`, `build`, `test`) use
+inside the package. The unnamed root scripts (`dev`, `build`, `typecheck`, `test`) use
 `--filter '*'` and do cover all five.
 
-**Formatting and linting are Biome** (root `biome.json`, Biome pinned in the
-root `devDependencies`). `bun run lint` = `biome check .` over every package plus
-`expo lint` in `packages/frontend`, whose `eslint.config.js` keeps ONLY the
+**Formatting and linting are Biome** (root `biome.jsonc`, extending
+`@oxy.so/doctor/biome`; Biome pinned in the root `devDependencies`). `bun run lint` =
+`biome check --error-on-warnings .` over every package plus `expo lint` in
+`packages/frontend` and `packages/orbit`, whose `eslint.config.js` keeps ONLY the
 `eslint-plugin-expo` rules Biome has no equivalent for (`EXPO_PUBLIC_*` reads
 Metro would silently fail to inline). `bun run format` / `bun run lint:fix`
-write Biome's fixes; CI runs `biome ci --error-on-warnings .`, so a warning
+write Biome's fixes; CI runs `bun run check`, which runs `lint`, so a warning
 fails the build: the preset reports `noNonNullAssertion`, `noExplicitAny` and
 the unused-code rules as warnings, and the count is zero. In tests, write
 `must(x)` (`__tests__/helpers/must.ts`), not `x!`. Type errors are `typecheck`

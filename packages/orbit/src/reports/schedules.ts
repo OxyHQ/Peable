@@ -44,12 +44,7 @@ export interface ReportScheduleForm {
 }
 
 export type ReportScheduleFormError =
-  | 'type'
-  | 'monthlyAnchor'
-  | 'timezone'
-  | 'recipient'
-  | 'duplicateRecipient'
-  | 'tooManyRecipients';
+  'type' | 'monthlyAnchor' | 'timezone' | 'recipient' | 'duplicateRecipient' | 'tooManyRecipients';
 
 export const SCHEDULE_FORM_ERRORS: Record<ReportScheduleFormError, string> = {
   type: 'reports.schedules.invalid.type',

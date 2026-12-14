@@ -228,9 +228,12 @@ bun run --filter @peable.to/sdk dev
 <br>
 
 **Root**: `dev`, `dev:frontend`, `dev:orbit`, `dev:backend`, `build`, `build:shared-types`,
-`build:frontend`, `build:orbit`, `build:backend`, `test`, `lint`, `lint:fix`, `format`, `clean`,
-`start:frontend`, `start:orbit`, `start:backend`. `lint` is Biome (`biome check .`) over the whole
-repo plus the frontend's and Orbit's minimal Expo ESLint; `format` / `lint:fix` write Biome's fixes.
+`build:frontend`, `build:orbit`, `build:backend`, `lint`, `format`, `typecheck`, `test`, `check`,
+`lint:fix`, `clean`, `start:frontend`, `start:orbit`, `start:backend`. `lint` is Biome
+(`biome check --error-on-warnings .`, read-only) over the whole repo plus the frontend's and Orbit's
+minimal Expo ESLint; `format` / `lint:fix` write Biome's fixes. `typecheck` builds the packages
+others read from `dist/`, then typechecks every package and the examples. `check` is exactly what
+CI's `test` job runs (lint, the validators, the generated-file checks, typecheck and every test).
 
 | Package | Scripts |
 |---|---|

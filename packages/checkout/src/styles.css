@@ -509,13 +509,13 @@ input[readonly] {
   cursor: pointer;
 }
 
-.checkout-button:hover:not(:disabled) {
-  filter: brightness(1.08);
-}
-
 .checkout-button:disabled {
   opacity: 0.6;
   cursor: progress;
+}
+
+.checkout-button:hover:not(:disabled) {
+  filter: brightness(1.08);
 }
 
 .secondary-button {
