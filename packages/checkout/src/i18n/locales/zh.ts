@@ -180,6 +180,7 @@ export default {
   noInvoices: '还没有账单。',
   viewInvoice: '查看',
   privacy: '隐私',
+  healthPrivacy: 'Consumer Health Data Privacy',
   terms: '条款',
   address: '地址',
   save: '保存',

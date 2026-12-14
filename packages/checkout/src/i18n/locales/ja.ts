@@ -187,6 +187,7 @@ export default {
   noInvoices: '請求書はまだありません。',
   viewInvoice: '表示',
   privacy: 'プライバシー',
+  healthPrivacy: 'Consumer Health Data Privacy',
   terms: '規約',
   address: '住所',
   save: '保存',

@@ -187,6 +187,7 @@ export default {
   noInvoices: 'Aucune facture pour l’instant.',
   viewInvoice: 'Voir',
   privacy: 'Confidentialité',
+  healthPrivacy: 'Consumer Health Data Privacy',
   terms: 'Conditions',
   address: 'Adresse',
   save: 'Enregistrer',

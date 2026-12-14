@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PEABLE_MERCHANT_TERMS_URLS } from '@peable.to/contracts/vocabulary/connect';
+import { OXY_CONSUMER_HEALTH_PRIVACY_URL } from '@peable.to/contracts/vocabulary/legal';
 import type { CheckoutSessionPublic } from '@peable.to/shared-types';
 import { type Translate, useI18n } from '../i18n';
 import { type FieldError, fieldErrorOf } from '../lib/apiError';
@@ -528,6 +529,9 @@ export function CheckoutPage({
           rel="noopener noreferrer"
         >
           {t('privacy')}
+        </a>
+        <a href={OXY_CONSUMER_HEALTH_PRIVACY_URL} target="_blank" rel="noopener noreferrer">
+          {t('healthPrivacy')}
         </a>
       </footer>
     </div>

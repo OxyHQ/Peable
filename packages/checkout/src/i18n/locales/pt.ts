@@ -189,6 +189,7 @@ export default {
   noInvoices: 'Ainda não há faturas.',
   viewInvoice: 'Ver',
   privacy: 'Privacidade',
+  healthPrivacy: 'Consumer Health Data Privacy',
   terms: 'Termos',
   address: 'Endereço',
   save: 'Salvar',

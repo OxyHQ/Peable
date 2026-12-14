@@ -9,6 +9,8 @@
  * `public/sitemap.xml`.
  */
 
+import { OXY_CONSUMER_HEALTH_PRIVACY_URL } from '@peable.to/contracts/vocabulary/legal';
+
 export interface LandingLink {
   readonly text: string;
   readonly href: string;
@@ -166,6 +168,7 @@ export const LANDING_COPY: LandingCopy = {
     madeBy: ['Peable is made by ', { text: 'Oxy', href: OXY_URL }, '.'],
     links: [
       { text: 'Privacy', href: PRIVACY_URL },
+      { text: 'Consumer Health Data Privacy', href: OXY_CONSUMER_HEALTH_PRIVACY_URL },
       { text: 'Terms', href: TERMS_URL },
       { text: 'Source code', href: REPOSITORY_URL },
     ],
@@ -294,6 +297,10 @@ const LANDING_COPY_ES: LandingCopy = {
     madeBy: ['Peable está hecho por ', { text: 'Oxy', href: OXY_URL }, '.'],
     links: [
       { text: 'Privacidad', href: PRIVACY_URL },
+      {
+        text: 'Privacidad de datos de salud del consumidor',
+        href: OXY_CONSUMER_HEALTH_PRIVACY_URL,
+      },
       { text: 'Términos', href: TERMS_URL },
       { text: 'Código fuente', href: REPOSITORY_URL },
     ],

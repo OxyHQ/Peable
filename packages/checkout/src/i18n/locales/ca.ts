@@ -188,6 +188,7 @@ export default {
   noInvoices: 'Encara no hi ha factures.',
   viewInvoice: 'Mostra',
   privacy: 'Privadesa',
+  healthPrivacy: 'Privacitat de dades de salut del consumidor',
   terms: 'Condicions',
   address: 'Adreça',
   save: 'Desa',
