@@ -18,7 +18,8 @@ agent. It does nothing, and never fails the install, in CI, in a Docker build or
 against the default branch for a new one): Biome on the changed files; then this repo's
 `verify:fast` package script when it defines one (put the fast guards there); then
 `scripts/check-secret-scan.mjs` when the repo has it. Seconds, no network, no database.
-`bun run verify` runs the same checks by hand.
+`bun run verify` runs the same checks by hand. It is a cheaper subset of `bun run check`
+on purpose (that one builds every package and needs Postgres); CI runs all of `bun run check`.
 
 - It fails closed only when a check fails. A missing tool, no base to compare with or an
   unexpected error lets the push through with a warning.

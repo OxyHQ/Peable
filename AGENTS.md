@@ -4,16 +4,22 @@ Payments platform, self-custodial FairCoin payment app and the SDKs for integrat
 
 ## Commands
 
+| Command | Does |
+|---|---|
+| `bun run lint` | Read-only style and lint checks. |
+| `bun run format` | Writes formatting. |
+| `bun run typecheck` | Type checks. |
+| `bun run test` | Tests. |
+| `bun run check` | What CI runs: lint, typecheck and test together, never modifying files. |
+
 ```bash
 bun install                  # postinstall builds contracts, shared-types, sdk, pay
 bun run dev:backend          # bun --watch src/server.ts
 bun run dev:frontend         # wallet, expo start --clear
 bun run dev:orbit            # merchant dashboard, expo start --web on :8082
 bun run --filter @peable.to/checkout dev   # checkout has no root shortcut
-bun run test                 # every package (backend/frontend/orbit: bun test src)
-bun run --filter '*' typecheck
-bun run lint                 # Biome + expo lint (frontend, orbit); lint:fix / format write fixes
 bun run build:backend        # also build:frontend, build:orbit, build:shared-types, build:sdk, build:pay
+bun run lint:fix             # writes Biome's fixes
 bun run --cwd packages/backend db:generate   # writes migration SQL
 ```
 
@@ -35,7 +41,7 @@ Backend tests need Postgres: `docker compose -f docker-compose.postgres.yml up -
 - Every generated migration carries one `-- oxy:deploy-phase=pre|post` marker; apply only with `bun run db:migrate`. Locks stay short (`db:check-locks`).
 - Payer-facing routes stay anonymous: do not add an Oxy auth requirement to them. [Auth](docs/agent-rules/auth.md)
 - First-party never asks people for permissions: this service acts for a person with `actingFor` on what oxy's first-party registry declares (oxy ADR 0066); permissions, scopes and consent are only for third parties.
-- In tests use `must(x)`, not `x!`; Biome warnings fail CI (`biome ci --error-on-warnings .`). Lint and format rules: [lint-and-format](https://github.com/OxyHQ/oxy/blob/main/docs/engineering/lint-and-format.md).
+- In tests use `must(x)`, not `x!`; Biome warnings fail CI (`bun run lint` runs `--error-on-warnings`). Lint and format rules: [lint-and-format](https://github.com/OxyHQ/oxy/blob/main/docs/engineering/lint-and-format.md).
 - `packages/frontend` is FAIRWallet's history: generic wallet fixes go upstream and are taken with `scripts/fairwallet-pick.sh <sha>`, never a bare cherry-pick. [Upstream](docs/agent-rules/frontend-is-fairwallet.md)
 
 ## Boundaries
@@ -54,7 +60,7 @@ Ask first:
 
 ## Testing
 
-- Run the package's `typecheck` and `test` for any change, plus `bun run lint`; CI also runs the generated-file checks (`check:openapi`, `check:api-docs`, `check:sdk-resources`) and `validate:lockfile`.
+- Run the package's `typecheck` and `test` for any change, plus `bun run lint`; `bun run check` is the whole CI gate (it adds the generated-file checks, `validate:lockfile`, the migration checks and the deploy-gate fixtures).
 - Seed backend tests with the `seedX()` helpers, not raw inserts, so repository invariants run.
 - Done means CI green on the PR, and any rule you changed is updated in `docs/agent-rules/`.
 

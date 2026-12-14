@@ -243,6 +243,25 @@ await expectVerdict(
   'builds on oven/bun:1.0.0 but package.json pins',
 );
 
+// A production image may trail packageManager by patch releases on the same
+// minor line (moving it is a deploy change), with a warning; a newer image, or
+// another minor line (the 1.0.0 case above), still fails.
+const [pinMajor, pinMinor, pinPatch] = Bun.version.split('.').map(Number);
+await expectVerdict(
+  'dockerfile-newer-patch-refused',
+  await createFixture({ dockerfileVersion: `${pinMajor}.${pinMinor}.${pinPatch + 1}` }),
+  1,
+  `builds on oven/bun:${pinMajor}.${pinMinor}.${pinPatch + 1} but package.json pins`,
+);
+if (pinPatch > 0) {
+  await expectVerdict(
+    'dockerfile-trailing-patch-allowed',
+    await createFixture({ dockerfileVersion: `${pinMajor}.${pinMinor}.${pinPatch - 1}` }),
+    0,
+    `builds on oven/bun:${pinMajor}.${pinMinor}.${pinPatch - 1}, trailing package.json's`,
+  );
+}
+
 // A workflow pinning a literal version overrides the authority it should be
 // reading. Floating values are somebody's deliberate choice and must NOT trip it.
 await expectVerdict(
