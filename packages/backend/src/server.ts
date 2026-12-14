@@ -34,6 +34,7 @@ import {
 import { config } from './config';
 import { connectPostgres, disconnectPostgres, isPostgresReady } from './db/postgres';
 import { createPaymentIntentsRouter } from './routes/paymentIntents';
+import { ROBOTS_POLICY } from './lib/robotsPolicy';
 import { isCheckoutSessionPayerRoute } from './lib/checkoutSessionPayerLimit';
 import { oxyGuard, requireOxyUser as oxyUserAuth } from './lib/http';
 import { payerAwareCors } from './lib/payerCors';
@@ -244,6 +245,13 @@ export function createGateway(deps: GatewayDeps = {}): Gateway {
   // regardless of auth (every other route is auth-gated). It reveals nothing.
   app.get('/health', (_req, res) => {
     res.status(200).json({ status: 'ok' });
+  });
+
+  // What a crawler may do with this host. Public like the probes, and mounted
+  // with them: a crawler sends no credential, and a 401, a 429 or a CORS
+  // refusal would read as no policy at all.
+  app.get('/robots.txt', (_req, res) => {
+    res.set('Cache-Control', 'public, max-age=3600').type('text/plain').send(ROBOTS_POLICY);
   });
 
   /**
