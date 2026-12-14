@@ -1,6 +1,8 @@
 node_modules
-.env
-.env.local
+# Every dotenv file: secrets live in SSM / GitHub secrets, never in git.
+# Only the `.example` form (keys, no values) is tracked.
+.env*
+!.env.example
 .expo
 dist
 build
