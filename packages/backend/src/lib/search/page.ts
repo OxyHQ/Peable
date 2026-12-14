@@ -35,8 +35,7 @@ export function encodeSearchPage(resource: string, query: string, after: string)
 }
 
 export type DecodedSearchPage =
-  | { readonly ok: true; readonly after: string }
-  | { readonly ok: false; readonly message: string };
+  { readonly ok: true; readonly after: string } | { readonly ok: false; readonly message: string };
 
 export function decodeSearchPage(
   resource: string,

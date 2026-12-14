@@ -35,9 +35,7 @@ const HTTP_SERVER_ERROR_MIN = 500;
 
 /** One attempt's conclusion, in the outbox's vocabulary. */
 export type AttemptOutcome =
-  | { kind: 'delivered' }
-  | { kind: 'refused'; reason: string }
-  | { kind: 'retry'; reason: string };
+  { kind: 'delivered' } | { kind: 'refused'; reason: string } | { kind: 'retry'; reason: string };
 
 /**
  * How a delivery leaves Peable — the ONE place that decides it (ADR 0014 D4).

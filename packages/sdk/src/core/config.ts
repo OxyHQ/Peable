@@ -102,9 +102,7 @@ export interface PeableWorkloadConfig extends PeableConfigOptions {
   tokenProvider?: undefined;
 }
 export type PeableConfig =
-  | PeableCredentialConfig
-  | PeableTokenProviderConfig
-  | PeableWorkloadConfig;
+  PeableCredentialConfig | PeableTokenProviderConfig | PeableWorkloadConfig;
 
 interface ResolvedPeableConfigOptions {
   baseURL: string;

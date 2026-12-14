@@ -33,12 +33,7 @@ export type IntentMethodType = (typeof INTENT_METHOD_ORDER)[number];
  *    it remains payable in the browser checkout.
  */
 export type IntentMethodUnavailableReason =
-  | 'currency'
-  | 'notOffered'
-  | 'requiresCard'
-  | 'checking'
-  | 'device'
-  | 'host';
+  'currency' | 'notOffered' | 'requiresCard' | 'checking' | 'device' | 'host';
 
 export interface IntentMethodAvailability {
   readonly type: IntentMethodType;
