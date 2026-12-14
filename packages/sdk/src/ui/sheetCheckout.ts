@@ -187,12 +187,7 @@ export function isFaircoinPayment(
 
 /** Where a FairCoin payment stands, as `PeableMethodContent`'s external view shows it. */
 export type FaircoinTransferState =
-  | 'awaiting'
-  | 'detected'
-  | 'processing'
-  | 'succeeded'
-  | 'failure'
-  | 'expired';
+  'awaiting' | 'detected' | 'processing' | 'succeeded' | 'failure' | 'expired';
 
 /**
  * The transfer state from the payment as the gateway holds it. A quote that

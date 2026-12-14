@@ -80,8 +80,7 @@ export function scheduleWindowDays(days: readonly number[]): number {
 }
 
 export type SettingsBodyResult =
-  | { ok: true; body: UpdateBillingSettingsParams }
-  | { ok: false; error: SettingsFormError };
+  { ok: true; body: UpdateBillingSettingsParams } | { ok: false; error: SettingsFormError };
 
 /** Only what changed, so a save never rewrites a field someone else just set. */
 export function buildSettingsBody(

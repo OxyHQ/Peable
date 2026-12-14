@@ -17,9 +17,7 @@ import { formatAmount } from '../lib/money';
 import { getPaymentLink, startPaymentLinkSession } from '../lib/sessionClient';
 
 type StartState =
-  | { status: 'idle' }
-  | { status: 'starting' }
-  | { status: 'error'; message: string };
+  { status: 'idle' } | { status: 'starting' } | { status: 'error'; message: string };
 
 /**
  * `/l/:linkId` — a payment link. Visiting one starts a CHECKOUT SESSION

@@ -24,8 +24,7 @@ import { findFileByPublicId } from '../db/files/fileRepository';
 import { kickReferenceSync } from '../services/oxyFiles/referenceSync';
 
 export type RegisterMerchantResult =
-  | { ok: true; merchant: MerchantRow }
-  | { ok: false; status: number; message: string };
+  { ok: true; merchant: MerchantRow } | { ok: false; status: number; message: string };
 
 /** What an avatar write needs: who is writing, and how to ask Oxy about the file. */
 export interface AvatarAuthority {
