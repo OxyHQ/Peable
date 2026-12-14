@@ -29,7 +29,7 @@
     "check": "bun run validate:deploy-gates && bun run lint && bun run validate:secrets && bun run validate:lockfile && bun run test:validate-lockfile && bun run check:openapi && bun run check:api-docs && bun run test:api-docs && bun run typecheck && bun run check:sdk-resources && bun run check:migrations && bun run --cwd packages/backend db:check-locks && bun run test",
     "validate:deploy-gates": "python3 -B -m unittest discover -s .github/scripts -p test_reviewed_image.py && python3 -B .github/scripts/reviewed-image.py check && python3 -B -m unittest discover -s .github/scripts -p test_bump_base_digests.py && bash .github/scripts/test-deploy-scope.sh",
     "validate:secrets": "bun scripts/test-check-secret-scan.mjs && bun scripts/check-secret-scan.mjs",
-    "check:migrations": "cd packages/backend && bunx drizzle-kit generate && { git diff --quiet -- src/db/migrations || { echo \"the drizzle schema has changes with no migration: run 'bun run db:generate' and add the deploy-phase marker\"; git --no-pager status --porcelain -- src/db/migrations; exit 1; }; }",
+    "check:migrations": "cd packages/backend && bun run db:generate && { git diff --quiet -- src/db/migrations || { echo \"the drizzle schema has changes with no migration: run 'bun run db:generate' and add the deploy-phase marker\"; git --no-pager status --porcelain -- src/db/migrations; exit 1; }; }",
     "validate:lockfile": "bun ./scripts/check-lockfile-sync.mjs",
     "test:validate-lockfile": "bun ./scripts/test-check-lockfile-sync.mjs",
     "clean": "bun run --filter '*' clean && rm -rf node_modules",
@@ -53,7 +53,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
-    "@oxy.so/doctor": "1.11.0",
+    "@oxy.so/doctor": "1.11.1",
     "@types/node": "^20.0.0",
     "esbuild": "0.25.12",
     "github-slugger": "2.0.0",

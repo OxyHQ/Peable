@@ -4,9 +4,6 @@
   "files": {
     "includes": ["!docs/audits", "!packages/backend/src/db/migrations", "!docs/openapi.json"]
   },
-  // Biome 2.5 formatted neither; the base turns both off from @oxy.so/doctor 1.11.1 (remove then).
-  "markdown": { "formatter": { "enabled": false } },
-  "yaml": { "formatter": { "enabled": false } },
   "css": { "parser": { "tailwindDirectives": true } },
   "linter": {
     "rules": {

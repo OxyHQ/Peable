@@ -32,6 +32,14 @@
 // the OTHER pins agree with it: the version is a single fact spelled in more
 // than one file, and the Dockerfile cannot read JSON in a `FROM` line. Before
 // this check existed the agreement was maintained by a comment.
+//
+// One exception, from the org standard (oxy docs/engineering/standards.md): a
+// production image keeps its own digest-pinned bun, because moving it is a
+// deploy change (a new digest and a re-review of reviewed-images.json). So a
+// Dockerfile may TRAIL packageManager by patch releases on the same minor line,
+// with a warning that names it; a newer image, or another minor, still fails.
+// The `image` job's frozen install on that older bun is what proves the
+// lockfile still reads the same there.
 
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
@@ -135,7 +143,15 @@ if (Bun.version !== pinnedBunVersion) {
 
 const SEMVER = /^\d+\.\d+\.\d+$/;
 const pinMismatches = [];
+const trailingImages = [];
 let pinsInspected = 0;
+
+/** True when `version` is `pinned`'s minor line at an older patch. */
+function trailsByPatch(version, pinned) {
+  const [major, minor, patch] = version.split('.').map(Number);
+  const [pinnedMajor, pinnedMinor, pinnedPatch] = pinned.split('.').map(Number);
+  return major === pinnedMajor && minor === pinnedMinor && patch < pinnedPatch;
+}
 
 const trackedFiles = git(['ls-files', '-z']).stdout.split('\0').filter(Boolean);
 
@@ -144,7 +160,12 @@ for (const path of trackedFiles.filter((candidate) => /(?:^|\/)Dockerfile[^/]*$/
   for (const [, version] of text.matchAll(/^FROM\s+oven\/bun:(\S+?)(?:-\S+)?\s/gm)) {
     if (!SEMVER.test(version)) continue;
     pinsInspected += 1;
-    if (version !== pinnedBunVersion) {
+    if (version === pinnedBunVersion) continue;
+    if (SEMVER.test(pinnedBunVersion) && trailsByPatch(version, pinnedBunVersion)) {
+      trailingImages.push(
+        `${path} builds on oven/bun:${version}, trailing package.json's bun@${pinnedBunVersion} (a production image moves in a deploy change).`,
+      );
+    } else {
       pinMismatches.push(
         `${path} builds on oven/bun:${version} but package.json pins bun@${pinnedBunVersion}.`,
       );
@@ -169,6 +190,8 @@ for (const path of trackedFiles.filter((candidate) =>
     }
   }
 }
+
+for (const trailing of trailingImages) console.warn(`::warning::${trailing}`);
 
 if (pinMismatches.length > 0) {
   die('The bun version is pinned inconsistently:', [
