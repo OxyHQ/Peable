@@ -1,2 +1,5 @@
 # Biome adoption: repo-wide formatting (style: format with Biome)
 c1543e9ca6310826c0047660dcb800106f6c806f
+
+# Biome 2.6.11: the format pass (squashed into #366 with the standard developer commands)
+859a31835e4ab8f9773f0fbc9eda4724eae2735b
