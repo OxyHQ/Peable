@@ -3,6 +3,7 @@
 // whole of their authority (`SignInScreen`). On Android the account runs on the device's Oxy session, on the web on this origin's
 // credential; every "Sign in" opens Oxy's account dialog, which the root draws once (`OxyAccountSheet`).
 
+import BuildConfig
 import OrbitApi
 import OxyClient
 import OxyCore
@@ -20,7 +21,7 @@ func previewServer() -> String? { none }
 @MainActor
 public final class OrbitSession {
   /// The app's one session, on Peable's Oxy client (the one the wallet signs in with).
-  public static let shared = OrbitSession(account: OxyAccount(clientId: OXY_CLIENT_ID))
+  public static let shared = OrbitSession(account: OxyAccount(clientId: OXY_CLIENT_ID, apiURL: BuildConfig.oxyApi))
 
   /// The Oxy account every read and verb hands to.
   public let account: OxyAccount
