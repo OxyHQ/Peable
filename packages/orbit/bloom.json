@@ -39,6 +39,11 @@
     ],
     "platforms": { "android": 26, "web": true },
   },
+  // The build's configuration (Bloom ADR 0012), read as `BuildConfig.<name>`: `oxyApi` is Oxy's API, production in every build
+  // (the account is Oxy's, and a local port would read as signed out). The session hands it to `OxyAccount`.
+  "config": {
+    "oxyApi": "https://api.oxy.so",
+  },
   "dependencies": {
     "Bloom": "3.0.0",
     // BloomUI's AppShell and Sidebar: the frame every Oxy app draws.
