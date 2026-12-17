@@ -10,7 +10,7 @@
   ],
   "scripts": {
     "prepare": "node scripts/install-git-hooks.mjs || true",
-    "verify": "bun scripts/pre-push.mjs --all",
+    "verify": "sh .githooks/pre-push --all",
     "dev": "bun run --filter '*' dev",
     "dev:frontend": "bun run --filter @peable.to/frontend dev",
     "dev:backend": "bun run --filter @peable.to/backend dev",
@@ -53,7 +53,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
-    "@oxy.so/doctor": "1.11.1",
+    "@oxy.so/doctor": "1.12.0",
     "@types/node": "^20.0.0",
     "esbuild": "0.25.12",
     "github-slugger": "2.0.0",
