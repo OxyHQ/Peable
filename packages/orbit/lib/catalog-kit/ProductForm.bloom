@@ -119,14 +119,14 @@ public func buildPriceData(_ form: PriceForm) -> FormResult {
     )
   }
   if form.taxBehavior != "unspecified" { out = out.setting("tax_behavior", String.encode(form.taxBehavior)) }
-  return .ok(out: out)
+  return .ok(fields: out)
 }
 
 /// `POST /prices` for an existing product.
 public func buildCreatePriceBody(_ productId: String, _ form: PriceForm) -> FormResult {
   let data = buildPriceData(form)
   guard let out = bodyOf(data) else { return data }
-  return .ok(out: out.setting("product", String.encode(productId)))
+  return .ok(fields: out.setting("product", String.encode(productId)))
 }
 
 /// `POST /products`, with a first price when `price` is given.
@@ -145,7 +145,7 @@ public func buildCreateProductBody(_ form: ProductForm, _ price: PriceForm?) -> 
     guard let priceBody = bodyOf(data) else { return data }
     out = out.setting("default_price_data", jsonObject(priceBody))
   }
-  return .ok(out: out)
+  return .ok(fields: out)
 }
 
 /// `POST /products/:id` with only what changed: a field emptied in the form is sent as `''`, which the gateway reads as "clear it".
@@ -163,7 +163,7 @@ public func buildUpdateProductBody(_ form: ProductForm, _ product: Product) -> F
     let value = entry.1.trimmed()
     if value != (entry.2 ?? "") { out = out.setting(entry.0, String.encode(value)) }
   }
-  return .ok(out: out)
+  return .ok(fields: out)
 }
 
 /// How a price reads in a list: `19.99 EUR / month`, `12.50 EUR every 3 months`, `1.00 FAIR`, or `Tiered (graduated) · EUR / month`.
