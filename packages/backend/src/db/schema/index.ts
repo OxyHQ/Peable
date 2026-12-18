@@ -39,7 +39,14 @@ export {
   paymentMethodDomains,
 } from './paymentMethodConfigurations';
 export { idempotencyKeys } from './idempotency';
-export { couponProducts, coupons, prices, products, promotionCodes } from './catalog';
+export {
+  couponProducts,
+  coupons,
+  priceCurrencyOptions,
+  prices,
+  products,
+  promotionCodes,
+} from './catalog';
 export { apiRequestLogs } from './requestLogs';
 export {
   applicationFeeRefunds,

@@ -50,6 +50,7 @@ generated: "by bun run generate:api-docs from docs/openapi.json; do not edit"
 | `default_price_data[recurring][interval]` **required** | string | One of `day`, `week`, `month`, `year`. |
 | `default_price_data[recurring][interval_count]` | integer | Default 1. Between 1 and 2147483647. |
 | `default_price_data[tax_behavior]` | string | One of `inclusive`, `exclusive`, `unspecified`. |
+| `default_price_data[currency_options]` | map of object | What the price charges in other currencies, keyed by uppercase fiat code (never the price's own, never `FAIR`). Per-unit, non-metered fiat prices only; fixed once created. |
 | `unit_label` | string | 1–12 characters. |
 | `url` | string | At most 2048 characters. Matches `^https?:\/\/\S+$`. |
 | `statement_descriptor` | string | 1–22 characters. Matches `[A-Za-z]`. |

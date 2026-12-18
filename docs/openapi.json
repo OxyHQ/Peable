@@ -27255,6 +27255,49 @@
                     ],
                     "description": "Default `unspecified`."
                   },
+                  "currency_options": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "enum": [
+                        "EUR",
+                        "USD",
+                        "GBP",
+                        "CHF",
+                        "SEK",
+                        "NOK",
+                        "DKK",
+                        "PLN",
+                        "CZK",
+                        "CAD",
+                        "AUD",
+                        "JPY"
+                      ]
+                    },
+                    "additionalProperties": {
+                      "type": "object",
+                      "properties": {
+                        "unit_amount": {
+                          "type": "string",
+                          "description": "Base units of the currency, as an integer string (`\"1999\"` is 19.99 EUR)."
+                        },
+                        "tax_behavior": {
+                          "type": "string",
+                          "enum": [
+                            "inclusive",
+                            "exclusive",
+                            "unspecified"
+                          ],
+                          "description": "Default: the price's own `tax_behavior`."
+                        }
+                      },
+                      "required": [
+                        "unit_amount"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "description": "What the price charges in other currencies, keyed by uppercase fiat code (never the price's own, never `FAIR`). Per-unit, non-metered fiat prices only; fixed once created."
+                  },
                   "product": {
                     "type": "string",
                     "minLength": 1,
@@ -27752,7 +27795,7 @@
           "Prices"
         ],
         "summary": "Update a price",
-        "description": "Only `active`, `nickname`, `metadata`, `lookup_key` and — while it is `unspecified` — `tax_behavior` change. To change an amount, create a new price and archive this one.",
+        "description": "Only `active`, `nickname`, `metadata`, `lookup_key` and — while it is `unspecified` — `tax_behavior` change. To change an amount, or a `currency_options` entry, create a new price (with `transfer_lookup_key`) and archive this one.",
         "security": [
           {
             "oxyServiceToken": []
@@ -28229,6 +28272,49 @@
                           "exclusive",
                           "unspecified"
                         ]
+                      },
+                      "currency_options": {
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string",
+                          "enum": [
+                            "EUR",
+                            "USD",
+                            "GBP",
+                            "CHF",
+                            "SEK",
+                            "NOK",
+                            "DKK",
+                            "PLN",
+                            "CZK",
+                            "CAD",
+                            "AUD",
+                            "JPY"
+                          ]
+                        },
+                        "additionalProperties": {
+                          "type": "object",
+                          "properties": {
+                            "unit_amount": {
+                              "type": "string",
+                              "description": "Base units of the currency, as an integer string (`\"1999\"` is 19.99 EUR)."
+                            },
+                            "tax_behavior": {
+                              "type": "string",
+                              "enum": [
+                                "inclusive",
+                                "exclusive",
+                                "unspecified"
+                              ],
+                              "description": "Default: the price's own `tax_behavior`."
+                            }
+                          },
+                          "required": [
+                            "unit_amount"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "description": "What the price charges in other currencies, keyed by uppercase fiat code (never the price's own, never `FAIR`). Per-unit, non-metered fiat prices only; fixed once created."
                       }
                     },
                     "required": [
@@ -70301,6 +70387,39 @@
             ],
             "description": "Base units per unit; `null` on a tiered price."
           },
+          "currency_options": {
+            "anyOf": [
+              {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "enum": [
+                    "FAIR",
+                    "EUR",
+                    "USD",
+                    "GBP",
+                    "CHF",
+                    "SEK",
+                    "NOK",
+                    "DKK",
+                    "PLN",
+                    "CZK",
+                    "CAD",
+                    "AUD",
+                    "JPY"
+                  ],
+                  "description": "Uppercase ISO 4217 code, or `FAIR`."
+                },
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/PriceCurrencyOption"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Includable: present only with `expand[]=currency_options` (Stripe's rule). Every currency this price charges in, keyed by uppercase code, its own `currency` included; `null` on a tiered price, which charges only in its own currency."
+          },
           "billing_scheme": {
             "type": "string",
             "enum": [
@@ -70452,6 +70571,29 @@
             "created": 1793750400
           }
         ]
+      },
+      "PriceCurrencyOption": {
+        "type": "object",
+        "properties": {
+          "unit_amount": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Base units of this currency per unit."
+          },
+          "tax_behavior": {
+            "type": "string",
+            "enum": [
+              "inclusive",
+              "exclusive",
+              "unspecified"
+            ]
+          }
+        },
+        "required": [
+          "unit_amount",
+          "tax_behavior"
+        ],
+        "additionalProperties": false
       },
       "PriceRecurring": {
         "type": "object",

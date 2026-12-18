@@ -1238,7 +1238,7 @@ export interface PricesResource {
   /**
    * Update a price.
    *
-   * Only `active`, `nickname`, `metadata`, `lookup_key` and — while it is `unspecified` — `tax_behavior` change. To change an amount, create a new price and archive this one.
+   * Only `active`, `nickname`, `metadata`, `lookup_key` and — while it is `unspecified` — `tax_behavior` change. To change an amount, or a `currency_options` entry, create a new price (with `transfer_lookup_key`) and archive this one.
    *
    * `POST /v1/prices/{id}`
    */

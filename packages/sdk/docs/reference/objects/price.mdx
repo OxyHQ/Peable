@@ -22,6 +22,7 @@ Object type: `price`.
 | `product` | string \| [Product](/reference/objects/product) | The product it prices: `prod_…`, or the Product with `expand[]=product`. Expandable. |
 | `currency` | string | Uppercase ISO 4217 code, or `FAIR`. One of `FAIR`, `EUR`, `USD`, `GBP`, `CHF`, `SEK`, `NOK`, `DKK`, `PLN`, `CZK`, `CAD`, `AUD`, `JPY`. |
 | `unit_amount` | string \| null | Base units per unit; `null` on a tiered price. Matches `^(0\|[1-9][0-9]*)$`. |
+| `currency_options` | map of [PriceCurrencyOption](/reference/objects/price-currency-option) \| null | Includable: present only with `expand[]=currency_options` (Stripe's rule). Every currency this price charges in, keyed by uppercase code, its own `currency` included; `null` on a tiered price, which charges only in its own currency. |
 | `billing_scheme` | string | One of `per_unit`, `tiered`. |
 | `tiers` | array of [PriceTier](/reference/objects/price-tier) \| null | `null` unless `billing_scheme` is `tiered`. |
 | `tiers_mode` | string \| null | One of `graduated`, `volume`. |

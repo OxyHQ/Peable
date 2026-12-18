@@ -51,6 +51,7 @@ generated: "by bun run generate:api-docs from docs/openapi.json; do not edit"
 | `recurring[usage_type]` | string | Default `licensed`. One of `licensed`, `metered`. |
 | `recurring[meter]` | string | Required with `usage_type: 'metered'`: the meter (`mtr_…`) it bills. 1–255 characters. |
 | `tax_behavior` | string | Default `unspecified`. One of `inclusive`, `exclusive`, `unspecified`. |
+| `currency_options` | map of object | What the price charges in other currencies, keyed by uppercase fiat code (never the price's own, never `FAIR`). Per-unit, non-metered fiat prices only; fixed once created. |
 | `product` **required** | string | 1–255 characters. |
 | `lookup_key` | string | 1–200 characters. |
 | `transfer_lookup_key` | boolean | Move `lookup_key` here from the price that holds it. |
@@ -240,7 +241,7 @@ Errors answer the error envelope with the HTTP status and `error.type` of the fa
 
 `POST /v1/prices/{id}`
 
-Only `active`, `nickname`, `metadata`, `lookup_key` and — while it is `unspecified` — `tax_behavior` change. To change an amount, create a new price and archive this one.
+Only `active`, `nickname`, `metadata`, `lookup_key` and — while it is `unspecified` — `tax_behavior` change. To change an amount, or a `currency_options` entry, create a new price (with `transfer_lookup_key`) and archive this one.
 
 - **Authentication:** [Oxy service token (EdDSA JWT)](/reference#oxy-service-token-eddsa-jwt)
 - **Scope:** `payments:write`

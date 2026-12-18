@@ -33,7 +33,12 @@
  *   quantity zero, so a graduated price with a flat first tier charges that
  *   flat amount even for no usage (Stripe's behaviour).
  */
-import type { CurrencyCode, PriceTiersMode, TransformQuantityRound } from '@peable.to/shared-types';
+import type {
+  CurrencyCode,
+  PriceTaxBehavior,
+  PriceTiersMode,
+  TransformQuantityRound,
+} from '@peable.to/shared-types';
 
 export interface PricingTier {
   /** Inclusive upper bound; `null` on the last, open tier. */
@@ -59,6 +64,49 @@ export type PricingPrice =
       readonly tiersMode: PriceTiersMode;
       readonly tiers: readonly PricingTier[];
     };
+
+// ---- Currencies (ADR 0027 D10) -----------------------------------------------
+
+/** One `currency_options` entry as pricing needs it. */
+export interface PricingCurrencyOption {
+  readonly currency: CurrencyCode;
+  readonly unitAmount: bigint;
+  readonly taxBehavior: PriceTaxBehavior;
+}
+
+/** A price as it charges in one currency: what {@link amountForQuantity} takes, and its tax behaviour. */
+export interface PriceInCurrency {
+  readonly price: PricingPrice;
+  readonly taxBehavior: PriceTaxBehavior;
+}
+
+/**
+ * The price as it charges in `currency` — its own currency, or one of its
+ * `currency_options` (Stripe's multi-currency prices) — or `null` when the
+ * price does not carry that currency. The one answer to "how much is this
+ * in EUR": an option is never converted, scaled or guessed, and a currency
+ * the price does not name is a refusal for the caller to answer.
+ *
+ * An option keeps the price's `transform_quantity`; only a per-unit price has
+ * options (the contract refuses them on a tiered one).
+ */
+export function priceInCurrency(
+  price: PricingPrice,
+  taxBehavior: PriceTaxBehavior,
+  options: readonly PricingCurrencyOption[],
+  currency: CurrencyCode,
+): PriceInCurrency | null {
+  if (price.currency === currency) return { price, taxBehavior };
+  const option = options.find((candidate) => candidate.currency === currency);
+  if (!option) return null;
+  if (price.billingScheme !== 'per_unit') {
+    throw new Error('a tiered price with currency options');
+  }
+  return {
+    price: { ...price, currency, unitAmount: option.unitAmount },
+    taxBehavior: option.taxBehavior,
+  };
+}
 
 /** The quantity a per-unit price is multiplied by, after `transform_quantity`. */
 export function transformedQuantity(

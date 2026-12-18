@@ -27,6 +27,7 @@ import {
   BASE_UNIT_STRING_PATTERN,
   COUPON_DURATIONS,
   CURRENCY_CODES,
+  FIAT_CURRENCY_CODES,
   PRICE_BILLING_SCHEMES,
   PRICE_TAX_BEHAVIORS,
   PRICE_TIERS_MODES,
@@ -265,6 +266,53 @@ export const prices = pgTable(
       ),
     ),
     check('prices_metadata_check', sql`jsonb_typeof(${table.metadata}) = 'object'`),
+  ],
+);
+
+/**
+ * A price's `currency_options` (ADR 0027 D10, Stripe's multi-currency prices):
+ * what the price charges in another currency. One row per (price, currency),
+ * written only by `insertPrice` in the transaction that creates the price and
+ * never updated — like the price's own amount, an option never changes what
+ * it charges.
+ *
+ * Rows rather than a jsonb map, so the money is a CHECKed base-unit string and
+ * the currency a CHECKed closed set like every other amount and currency
+ * (§Money, §Closed value sets). Rules a CHECK here cannot see are the one
+ * writer's (`prices.ts` contract validator): the option is not the price's own
+ * currency, and only a per-unit, non-metered fiat price has options.
+ */
+export const priceCurrencyOptions = pgTable(
+  'price_currency_options',
+  {
+    priceId: text().notNull(),
+    currency: text().notNull(),
+    unitAmount: text().notNull(),
+    taxBehavior: text().notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'price_currency_options_pkey',
+      columns: [table.priceId, table.currency],
+    }),
+    foreignKey({
+      name: 'price_currency_options_price_fkey',
+      columns: [table.priceId],
+      foreignColumns: [prices.id],
+    }).onDelete('restrict'),
+    check(
+      'price_currency_options_currency_check',
+      sql.raw(`currency in (${inList(FIAT_CURRENCY_CODES)})`),
+    ),
+    check(
+      'price_currency_options_unit_amount_check',
+      sql.raw(`unit_amount ~ '${BASE_UNIT_STRING_PATTERN}'`),
+    ),
+    check(
+      'price_currency_options_tax_behavior_check',
+      sql.raw(`tax_behavior in (${inList(PRICE_TAX_BEHAVIORS)})`),
+    ),
   ],
 );
 

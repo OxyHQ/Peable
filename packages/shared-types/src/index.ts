@@ -142,6 +142,8 @@ export {
   type PriceTransformQuantity,
   type PriceRecurring,
   type Price,
+  type PriceCurrencyOption,
+  type PriceCurrencyOptionsParams,
   type Coupon,
   type DeletedCoupon,
   type PromotionCodeRestrictions,

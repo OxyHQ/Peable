@@ -33,6 +33,8 @@ export type {
   DeletedCoupon,
   DeletedProduct,
   Price,
+  PriceCurrencyOption,
+  PriceCurrencyOptionsParams,
   PriceDataParams,
   PriceListParams,
   PriceRecurring,

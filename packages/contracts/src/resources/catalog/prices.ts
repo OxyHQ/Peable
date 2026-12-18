@@ -10,7 +10,14 @@ import {
   metadataUpdateParam,
   searchQuery,
 } from '../../common/params';
-import { amount, currency, livemode, metadata, unixSeconds } from '../../common/primitives';
+import {
+  amount,
+  currency,
+  fiatCurrency,
+  livemode,
+  metadata,
+  unixSeconds,
+} from '../../common/primitives';
 import { defineRoute } from '../../route';
 import {
   CATALOG_LIMITS,
@@ -29,7 +36,7 @@ import {
   TRANSFORM_QUANTITY_ROUNDS,
   type TransformQuantityRound,
 } from '../../vocabulary/catalog';
-import type { CurrencyCode } from '../../vocabulary/money';
+import type { CurrencyCode, FiatCurrencyCode } from '../../vocabulary/money';
 import {
   amountWithinBound,
   baseUnitAmountParam,
@@ -104,6 +111,21 @@ export const priceRecurringSchema = defineComponent(
 );
 export type PriceRecurring = z.output<typeof priceRecurringSchema>;
 
+/**
+ * What a price charges in one currency (Stripe's `currency_options`, ADR 0027
+ * D10): a per-unit amount and its tax behaviour.
+ */
+export const priceCurrencyOptionSchema = defineComponent(
+  'PriceCurrencyOption',
+  z
+    .object({
+      unit_amount: amount.describe('Base units of this currency per unit.'),
+      tax_behavior: z.enum(PRICE_TAX_BEHAVIORS),
+    })
+    .strict(),
+);
+export type PriceCurrencyOption = z.output<typeof priceCurrencyOptionSchema>;
+
 export const priceSchema = defineObject(
   'price',
   'Price',
@@ -119,6 +141,13 @@ export const priceSchema = defineObject(
       ),
       currency,
       unit_amount: amount.nullable().describe('Base units per unit; `null` on a tiered price.'),
+      currency_options: z
+        .partialRecord(currency, priceCurrencyOptionSchema)
+        .nullable()
+        .optional()
+        .describe(
+          "Includable: present only with `expand[]=currency_options` (Stripe's rule). Every currency this price charges in, keyed by uppercase code, its own `currency` included; `null` on a tiered price, which charges only in its own currency.",
+        ),
       billing_scheme: z.enum(PRICE_BILLING_SCHEMES),
       tiers: z
         .array(priceTierSchema)
@@ -216,6 +245,31 @@ const transformQuantityParams = z
   })
   .strict();
 
+/**
+ * `currency_options` on a create (ADR 0027 D10, Stripe's multi-currency
+ * prices): `{ EUR: { unit_amount: '459' } }`. Keys are uppercase fiat codes
+ * other than the price's own, so a price carries at most one option per
+ * supported fiat currency (11); FairCoin is never an option. Only a per-unit,
+ * non-metered price in a fiat currency takes them. Stripe's
+ * `custom_unit_amount` and `tiers` inside an option are not offered: the
+ * strict object refuses them by name. Fixed at creation, like every amount.
+ */
+const currencyOptionParams = z
+  .object({
+    unit_amount: baseUnitAmountParam,
+    tax_behavior: z
+      .enum(PRICE_TAX_BEHAVIORS)
+      .optional()
+      .describe("Default: the price's own `tax_behavior`."),
+  })
+  .strict();
+const currencyOptionsParam = z
+  .partialRecord(fiatCurrency, currencyOptionParams)
+  .describe(
+    "What the price charges in other currencies, keyed by uppercase fiat code (never the price's own, never `FAIR`). Per-unit, non-metered fiat prices only; fixed once created.",
+  );
+export type PriceCurrencyOptionsParams = z.input<typeof currencyOptionsParam>;
+
 /** The fields that make up a price's shape, as a request names them. */
 const priceShapeFields = {
   currency,
@@ -228,6 +282,7 @@ const priceShapeFields = {
   transform_quantity: transformQuantityParams.optional(),
   recurring: recurringParams.optional().describe('Present: a recurring price. Absent: one-time.'),
   tax_behavior: z.enum(PRICE_TAX_BEHAVIORS).optional().describe('Default `unspecified`.'),
+  currency_options: currencyOptionsParam.optional(),
 };
 
 /** A tier as a parsed request stores it. */
@@ -253,6 +308,15 @@ export interface ParsedPriceShape {
     meterPublicId?: string;
   } | null;
   readonly taxBehavior: PriceTaxBehavior;
+  /** `currency_options`, in currency order; absent when the request named none. */
+  readonly currencyOptions?: readonly ParsedPriceCurrencyOption[];
+}
+
+/** One `currency_options` entry as a parsed request stores it. */
+export interface ParsedPriceCurrencyOption {
+  readonly currency: FiatCurrencyCode;
+  readonly unitAmount: string;
+  readonly taxBehavior: PriceTaxBehavior;
 }
 
 interface PriceShapeInput {
@@ -267,6 +331,44 @@ interface PriceShapeInput {
         Pick<z.output<typeof recurringParams>, 'interval'>)
     | undefined;
   tax_behavior?: PriceTaxBehavior | undefined;
+  currency_options?: z.output<typeof currencyOptionsParam> | undefined;
+}
+
+function currencyOptionsOf(
+  input: PriceShapeInput,
+  scheme: PriceBillingScheme,
+  issue: Issue,
+): ParsedPriceCurrencyOption[] {
+  const options = input.currency_options ?? {};
+  const path = ['currency_options'];
+  if (scheme !== 'per_unit') {
+    issue(path, 'currency_options are only for a per_unit price');
+  } else if (input.currency === 'FAIR') {
+    issue(path, 'a FAIR price has no currency_options');
+  } else if (input.recurring?.usage_type === 'metered') {
+    issue(path, 'a metered price has no currency_options');
+  }
+  const parsed: ParsedPriceCurrencyOption[] = [];
+  for (const [code, option] of Object.entries(options) as [
+    FiatCurrencyCode,
+    z.output<typeof currencyOptionParams> | undefined,
+  ][]) {
+    if (option === undefined) continue;
+    if (code === input.currency) {
+      issue(
+        [...path, code],
+        "the price's own currency is set by currency and unit_amount, not currency_options",
+      );
+      continue;
+    }
+    amountWithinBound(issue, option.unit_amount, code, [...path, code, 'unit_amount']);
+    parsed.push({
+      currency: code,
+      unitAmount: option.unit_amount,
+      taxBehavior: option.tax_behavior ?? input.tax_behavior ?? 'unspecified',
+    });
+  }
+  return parsed.sort((a, b) => a.currency.localeCompare(b.currency));
 }
 
 function tiersOf(
@@ -362,6 +464,9 @@ export function priceShapeOf(
     };
   }
 
+  const currencyOptions =
+    input.currency_options === undefined ? undefined : currencyOptionsOf(input, scheme, issue);
+
   if (failed()) return null;
   return {
     currency: input.currency,
@@ -374,6 +479,7 @@ export function priceShapeOf(
       : null,
     recurring,
     taxBehavior: input.tax_behavior ?? 'unspecified',
+    ...(currencyOptions === undefined ? {} : { currencyOptions }),
   };
 }
 
@@ -402,9 +508,13 @@ export const priceDataParams = z
   });
 export type PriceDataParams = z.input<typeof priceDataParams>;
 
-/** `default_price_data` on a product create — `price_data` for the product being made. */
+/**
+ * `default_price_data` on a product create — `price_data` for the product
+ * being made, which becomes a stored price and so may carry
+ * `currency_options` (Stripe's).
+ */
 export const defaultPriceDataParams = z
-  .object(inlinePriceFields)
+  .object({ ...inlinePriceFields, currency_options: currencyOptionsParam.optional() })
   .strict()
   .transform((input, ctx) => priceShapeOf(input, ctx) ?? z.NEVER);
 export type DefaultPriceDataParams = z.input<typeof defaultPriceDataParams>;
@@ -532,7 +642,7 @@ export const priceRoutes = [
     tag: 'Prices',
     summary: 'Update a price',
     description:
-      'Only `active`, `nickname`, `metadata`, `lookup_key` and — while it is `unspecified` — `tax_behavior` change. To change an amount, create a new price and archive this one.',
+      'Only `active`, `nickname`, `metadata`, `lookup_key` and — while it is `unspecified` — `tax_behavior` change. To change an amount, or a `currency_options` entry, create a new price (with `transfer_lookup_key`) and archive this one.',
     auth: 'service',
     scope: 'payments:write',
     idempotent: true,

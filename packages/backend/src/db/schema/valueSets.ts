@@ -482,6 +482,12 @@ export const TERMINAL_WEBHOOK_DELIVERY_STATUSES = ['delivered', 'failed', 'dead'
 export { CURRENCY_CODES } from '@peable.to/shared-types';
 
 /**
+ * The fiat members of {@link CURRENCY_CODES}: what a price's `currency_options`
+ * may be keyed by (ADR 0027 D10) — FairCoin is never a currency option.
+ */
+export { FIAT_CURRENCY_CODES } from '@peable.to/shared-types';
+
+/**
  * The catalog's closed sets (ADR 0018), re-exported from the wire contract that
  * types the DTOs, so a CHECK can never accept a value the API cannot name nor
  * refuse one it publishes.
