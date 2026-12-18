@@ -58,6 +58,7 @@ export default {
   submitPay: '{amount} का भुगतान करें',
   submitBook: 'बुक करें',
   submitDonate: '{amount} दान करें',
+  submitSubscribe: 'सब्सक्राइब करें',
   submitSetup: 'भुगतान विवरण सेव करें',
   submitting: 'प्रोसेस हो रहा है…',
   paymentHeading: 'भुगतान',

@@ -58,6 +58,7 @@ export default {
   submitPay: '支付 {amount}',
   submitBook: '预订',
   submitDonate: '捐赠 {amount}',
+  submitSubscribe: '订阅',
   submitSetup: '保存付款信息',
   submitting: '正在处理…',
   paymentHeading: '付款',

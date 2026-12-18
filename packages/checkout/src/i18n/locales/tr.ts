@@ -58,6 +58,7 @@ export default {
   submitPay: '{amount} öde',
   submitBook: 'Rezervasyon yap',
   submitDonate: '{amount} bağışla',
+  submitSubscribe: 'Abone ol',
   submitSetup: 'Ödeme bilgilerini kaydet',
   submitting: 'İşleniyor…',
   paymentHeading: 'Ödeme',

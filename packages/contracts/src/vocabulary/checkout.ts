@@ -73,8 +73,16 @@ export function checkoutLocaleDirection(locale: CheckoutLocale): 'ltr' | 'rtl' {
   return CHECKOUT_RTL_LOCALES.includes(locale) ? 'rtl' : 'ltr';
 }
 
-export const CHECKOUT_SUBMIT_TYPES = ['auto', 'pay', 'book', 'donate'] as const;
+/**
+ * Stripe's `submit_type`: what the pay button says. `auto` is `pay` in payment
+ * mode and `subscribe` in subscription mode (ADR 0027 D7).
+ */
+export const CHECKOUT_SUBMIT_TYPES = ['auto', 'pay', 'book', 'donate', 'subscribe'] as const;
 export type CheckoutSubmitType = (typeof CHECKOUT_SUBMIT_TYPES)[number];
+
+/** A payment link sells one-time prices only, so it never subscribes. */
+export const PAYMENT_LINK_SUBMIT_TYPES = ['auto', 'pay', 'book', 'donate'] as const;
+export type PaymentLinkSubmitType = (typeof PAYMENT_LINK_SUBMIT_TYPES)[number];
 
 export const CHECKOUT_CUSTOMER_CREATIONS = ['always', 'if_required'] as const;
 export type CheckoutCustomerCreation = (typeof CHECKOUT_CUSTOMER_CREATIONS)[number];

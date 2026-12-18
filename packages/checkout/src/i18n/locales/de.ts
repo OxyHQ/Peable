@@ -58,6 +58,7 @@ export default {
   submitPay: '{amount} bezahlen',
   submitBook: 'Buchen',
   submitDonate: '{amount} spenden',
+  submitSubscribe: 'Abonnieren',
   submitSetup: 'Zahlungsdaten speichern',
   submitting: 'Wird verarbeitet…',
   paymentHeading: 'Zahlung',

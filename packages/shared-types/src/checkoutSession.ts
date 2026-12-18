@@ -18,6 +18,7 @@ export {
   CHECKOUT_SESSION_MODES,
   CHECKOUT_SESSION_STATUSES,
   CHECKOUT_SUBMIT_TYPES,
+  PAYMENT_LINK_SUBMIT_TYPES,
   CHECKOUT_TAX_ID_TYPES,
   CHECKOUT_UI_MODES,
   FAIRCOIN_UNAVAILABLE_REASONS,
@@ -30,6 +31,7 @@ export {
   type CheckoutSessionPaymentStatus,
   type CheckoutSessionStatus,
   type CheckoutSubmitType,
+  type PaymentLinkSubmitType,
   type CheckoutTaxIdType,
   type CheckoutUiMode,
 } from '@peable.to/contracts/vocabulary';

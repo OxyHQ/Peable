@@ -103,7 +103,7 @@ generated: "by bun run generate:api-docs from docs/openapi.json; do not edit"
 | `expires_at` | integer | Unix seconds, 30 minutes to 24 hours from now. Default 24 hours. |
 | `client_reference_id` | string | 1–200 characters. |
 | `metadata` | map of string | At most 50 keys; keys ≤ 40 characters, values ≤ 500. |
-| `submit_type` | string | One of `auto`, `pay`, `book`, `donate`. |
+| `submit_type` | string | What the pay button says, in payment and subscription mode: `pay`, `book`, `donate` or `subscribe`. `auto` (the default) is `pay` in payment mode and `subscribe` in subscription mode. |
 | `connected_account` | string | Pay this seller (`ca_…`) rather than the merchant (ADR 0012); FairCoin only. Exclusive with `line_items[].connected_account`. 1–255 characters. |
 | `payment_intent_data` | object |  |
 | `payment_intent_data[metadata]` | map of string | At most 50 keys; keys ≤ 40 characters, values ≤ 500. |

@@ -4,7 +4,7 @@ import type { OxyServiceEnvironment } from '@oxy.so/core/server';
 import type {
   CheckoutCustomerCreation,
   CheckoutLocale,
-  CheckoutSubmitType,
+  PaymentLinkSubmitType,
   CurrencyCode,
   PaymentIntentRail,
 } from '@peable.to/shared-types';
@@ -50,7 +50,7 @@ export interface PaymentLinkRow {
   readonly customFields: StoredCustomField[];
   readonly automaticTax: boolean;
   readonly customerCreation: CheckoutCustomerCreation;
-  readonly submitType: CheckoutSubmitType;
+  readonly submitType: PaymentLinkSubmitType;
   readonly locale: CheckoutLocale | null;
   readonly afterCompletionType: AfterCompletionType;
   readonly afterCompletionUrl: string | null;
@@ -127,7 +127,7 @@ export interface PaymentLinkOptions {
   readonly customFields: readonly StoredCustomField[];
   readonly automaticTax: boolean;
   readonly customerCreation: CheckoutCustomerCreation;
-  readonly submitType: CheckoutSubmitType;
+  readonly submitType: PaymentLinkSubmitType;
   readonly locale: CheckoutLocale | null;
   readonly afterCompletionType: AfterCompletionType;
   readonly afterCompletionUrl: string | null;

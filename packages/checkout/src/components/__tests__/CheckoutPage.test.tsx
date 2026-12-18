@@ -18,6 +18,18 @@ afterEach(() => {
   cleanup();
 });
 
+test("the pay button follows submit_type; auto subscribes in subscription mode (Stripe's rule)", () => {
+  const label = (overrides: Parameters<typeof sessionFixture>[0]) => {
+    render(<CheckoutPage initialSession={sessionFixture(overrides)} clientSecret={SECRET} />);
+    const name = screen.getAllByRole('button').map((button) => button.textContent ?? '');
+    cleanup();
+    return name;
+  };
+  expect(label({ mode: 'subscription', submit_type: 'auto' })).toContain('Subscribe');
+  expect(label({ mode: 'payment', submit_type: 'subscribe' })).toContain('Subscribe');
+  expect(label({ mode: 'payment', submit_type: 'auto' })).not.toContain('Subscribe');
+});
+
 test('renders the order with the gateway totals, discount and tax lines', () => {
   render(
     <CheckoutPage

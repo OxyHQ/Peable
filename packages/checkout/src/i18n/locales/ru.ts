@@ -58,6 +58,7 @@ export default {
   submitPay: 'Оплатить {amount}',
   submitBook: 'Забронировать',
   submitDonate: 'Пожертвовать {amount}',
+  submitSubscribe: 'Подписаться',
   submitSetup: 'Сохранить платёжные данные',
   submitting: 'Обрабатываем…',
   paymentHeading: 'Оплата',

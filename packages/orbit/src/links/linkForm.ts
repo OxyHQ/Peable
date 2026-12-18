@@ -3,7 +3,7 @@ import type {
   CheckoutCustomFieldParams,
   CheckoutCustomFieldType,
   CheckoutLocale,
-  CheckoutSubmitType,
+  PaymentLinkSubmitType,
   CreatePaymentLinkParams,
   CurrencyCode,
   PaymentLink,
@@ -39,7 +39,12 @@ export const ORBIT_CHECKOUT_LOCALES: readonly CheckoutLocale[] = [
   'tr',
   'zh',
 ];
-export const ORBIT_SUBMIT_TYPES: readonly CheckoutSubmitType[] = ['auto', 'pay', 'book', 'donate'];
+export const ORBIT_SUBMIT_TYPES: readonly PaymentLinkSubmitType[] = [
+  'auto',
+  'pay',
+  'book',
+  'donate',
+];
 export const ORBIT_CUSTOM_FIELD_TYPES: readonly CheckoutCustomFieldType[] = [
   'text',
   'numeric',
@@ -105,7 +110,7 @@ export interface LinkOptionsForm {
   confirmationMessage: string;
   /** Empty for no limit. */
   sessionsLimit: string;
-  submitType: CheckoutSubmitType;
+  submitType: PaymentLinkSubmitType;
   locale: 'auto' | CheckoutLocale;
 }
 
@@ -379,7 +384,7 @@ interface BuiltOptions {
   automatic_tax: { enabled: boolean };
   after_completion: PaymentLinkAfterCompletionParams;
   restrictions?: { completed_sessions: { limit: number } };
-  submit_type: CheckoutSubmitType;
+  submit_type: PaymentLinkSubmitType;
   locale: CheckoutLocale | 'auto';
 }
 

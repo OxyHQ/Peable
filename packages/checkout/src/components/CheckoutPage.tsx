@@ -50,11 +50,18 @@ type Step = 'details' | 'payment' | 'complete' | 'expired';
 function submitLabel(session: CheckoutSessionPublic, t: Translate, locale: string): string {
   if (session.mode === 'setup') return t('submitSetup');
   const amount = formatAmount(session.amount_total, session.currency, locale);
-  switch (session.submit_type) {
+  // Stripe's `auto`: `pay` in payment mode, `subscribe` in subscription mode.
+  const submitType =
+    session.submit_type === 'auto' && session.mode === 'subscription'
+      ? 'subscribe'
+      : session.submit_type;
+  switch (submitType) {
     case 'book':
       return t('submitBook');
     case 'donate':
       return t('submitDonate', { amount });
+    case 'subscribe':
+      return t('submitSubscribe');
     default:
       return t('submitPay', { amount });
   }

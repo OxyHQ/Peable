@@ -39,6 +39,7 @@ import {
   CHECKOUT_SESSION_STATUSES,
   CHECKOUT_SUBMIT_TYPES,
   CHECKOUT_UI_MODES,
+  PAYMENT_LINK_SUBMIT_TYPES,
   BASE_UNIT_STRING_PATTERN,
   IDENTITY_PUBLIC_KEY_PATTERN,
   CARD_RAIL_PAYMENT_METHOD_TYPES,
@@ -1139,7 +1140,7 @@ export const paymentLinks = pgTable(
     check(
       'payment_links_options_check',
       sql.raw(
-        `customer_creation in (${inList(CHECKOUT_CUSTOMER_CREATIONS)}) and submit_type in (${inList(CHECKOUT_SUBMIT_TYPES)}) and (locale is null or locale in (${inList(CHECKOUT_LOCALES)}))`,
+        `customer_creation in (${inList(CHECKOUT_CUSTOMER_CREATIONS)}) and submit_type in (${inList(PAYMENT_LINK_SUBMIT_TYPES)}) and (locale is null or locale in (${inList(CHECKOUT_LOCALES)}))`,
       ),
     ),
   ],
