@@ -357,7 +357,7 @@ Until phase 6, oxy keeps consuming Peable's events and writing its ledger, so sw
   - Once parity shows zero differences, `hasMentionPlus` reads Peable's active entitlements (D5) instead of oxy.
 - **Checkout and management.**
   - Mention's backend creates checkout sessions.
-  - The shared Plus screen and the account center create Oxy One sessions through the Oxy merchant scope (`oxy_one`, owned by oxy-api's own registry entry, which keeps only this role).
+  - Oxy Accounts (`accounts.oxy.so`, a static client with no backend) sells Oxy One with the person's own session ([ADR 0028](0028-a-person-buys-a-public-price-with-their-own-session.md)): its registry entry declares the `oxy_one` scope with its exact `id`, and Oxy One's prices are public. oxy-api plays no part. The shared Plus screen can use the same route.
   - Withdrawals and Plus ↔ One switches become Peable `withdraw` and subscription plan changes with proration, replacing oxy's credit-note dance.
   - Open `mention_plus_withdrawals` finish under oxy before the cut.
 - **Business Boost and paid Boost.** The Business Boost allowance becomes a credit grant on the plan that includes it, held by the paying account (D5). Seats on a Business plan come later. Mention's paid Boost moves from its unset merchant constants to Mention's scope on the Oxy merchant.
