@@ -319,6 +319,8 @@ describe('head', () => {
     const { html } = await serve('/');
     const footer = landingOf(html).match(/<footer>.*<\/footer>/s)?.[0] ?? '';
     expect(footer).toContain('Peable is made by <a href="https://oxy.so/">Oxy</a>.');
+    expect(footer).toContain('<a href="https://oxy.so/">Built by Oxy</a>');
+    expect(footer).toContain('<a href="https://mention.org/">Mention</a>');
     for (const [name, href] of [
       ['Privacy', 'https://oxy.so/transparency/legal/privacy/'],
       ['Consumer Health Data Privacy', 'https://oxy.so/transparency/legal/health-privacy/'],

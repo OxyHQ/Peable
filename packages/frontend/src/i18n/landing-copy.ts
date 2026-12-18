@@ -36,6 +36,7 @@ export interface LandingCopy {
 }
 
 const OXY_URL = 'https://oxy.so/';
+const MENTION_URL = 'https://mention.org/';
 const PRIVACY_URL = 'https://oxy.so/transparency/legal/privacy/';
 const TERMS_URL = 'https://oxy.so/transparency/legal/terms/';
 const REPOSITORY_URL = 'https://github.com/OxyHQ/Peable';
@@ -167,6 +168,8 @@ export const LANDING_COPY: LandingCopy = {
   footer: {
     madeBy: ['Peable is made by ', { text: 'Oxy', href: OXY_URL }, '.'],
     links: [
+      { text: 'Built by Oxy', href: OXY_URL },
+      { text: 'Mention', href: MENTION_URL },
       { text: 'Privacy', href: PRIVACY_URL },
       { text: 'Consumer Health Data Privacy', href: OXY_CONSUMER_HEALTH_PRIVACY_URL },
       { text: 'Terms', href: TERMS_URL },
@@ -296,6 +299,8 @@ const LANDING_COPY_ES: LandingCopy = {
   footer: {
     madeBy: ['Peable está hecho por ', { text: 'Oxy', href: OXY_URL }, '.'],
     links: [
+      { text: 'Built by Oxy', href: OXY_URL },
+      { text: 'Mention', href: MENTION_URL },
       { text: 'Privacidad', href: PRIVACY_URL },
       {
         text: 'Privacidad de datos de salud del consumidor',
