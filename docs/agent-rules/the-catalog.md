@@ -23,7 +23,6 @@ reused (deleted coupons are tombstones), a promotion code is unique among
 ACTIVE codes case-insensitively, and there is no `price.deleted` /
 `promotion_code.deleted` — those objects are archived, not deleted.
 
-
 **Catalog review: a price change needs a second person (ADR 0027 D11).** On a
 merchant whose billing settings require it (`billing_settings.catalog_review`,
 off by default), a new price, a price's `active` / `lookup_key` (set, clear or
