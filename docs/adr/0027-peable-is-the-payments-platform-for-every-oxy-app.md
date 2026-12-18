@@ -1,6 +1,6 @@
 # ADR 0027 — Peable is the payments platform for every Oxy app, the way Stripe is for merchants
 
-- **Status:** proposed. Design only: nothing in this ADR is built, and no consumer changes until the owner settles the open decisions below.
+- **Status:** proposed. Design only: nothing in this ADR is built. The owner settled the open decisions on 2026-12-18; they are written into the decisions below and listed in *Owner's decisions*.
 - **Date:** 2026-12-18.
 - **Builds on:** ADR 0009 (Peable holds the provider credentials), 0014 (one wire), 0015 (charge ownership), 0016 (Orbit owns its objects), 0017 (test and live), 0018 (native billing engine, entitlements).
 - **Would supersede, in OxyHQ/oxy:** the billing parts of ADR 0033 (subscription credits and product billing) and ADR 0046 (Oxy One catalogue and shared credits, "Oxy's product-access ledger stays the access answer"). Each needs its own superseding ADR in oxy. That is a contract change between Oxy products, so the owner approves it first.
@@ -65,7 +65,7 @@ Peable is already shaped like Stripe below the product line. It has native Produ
   - Retries run for about three days.
   - A first-party lane carries Peable's workload bearer to Oxy's API (ADR 0014 D4).
 - **Missing.**
-  - Peable `sk_`/`rk_`/`pk_` keys: third parties use their Oxy application credential.
+  - Per-resource payment scopes on third-party credentials: today a credential has only `payments:read|write`.
   - Credit grants.
   - Multi-currency prices (`currency_options`).
   - A link from a customer to an Oxy account.
@@ -112,7 +112,7 @@ Peable is the one payments platform for every Oxy app and for third parties, and
   - read entitlements only for features its products or a bundle grant;
   - spend only its own credit types;
   - receive events only about objects in its scope.
-- **The Stripe analogue.** This is Stripe's restricted key, derived from code instead of minted (D3).
+- **The Stripe analogue.** This plays the part of Stripe's restricted key, but it is derived from oxy's registry instead of minted as a key (D3). Peable mints no key.
 - **Third parties.** A third-party merchant is unchanged: one merchant per application, its own connected account, direct charges and the 2 % application fee (ADR 0015).
 
 ### D3 — Authentication: first-party by the registry, third parties by credentials
@@ -127,10 +127,15 @@ Peable is the one payments platform for every Oxy app and for third parties, and
   - It is sent with `actingFor`, checked live by Oxy (`/internal/service-acting-as/verify`) and recorded for the person.
   - The person is never asked; the product switch is the app's own.
 - **Operator access to the Oxy merchant in Orbit** comes from application roles declared in code and held by the Oxy organization's owners and admins (oxy ADR 0056). Peable's `services/oxyAccess.ts` already asks Oxy for exactly that. There are no per-person grants.
+- **Oxy Console is the one place for applications, API keys and credentials**, as Google Cloud Console is. **Peable stores no API key, application or credential.** It only does payments:
+  - a merchant row names the Oxy application it serves (`oxy_app_id`), and every call is verified live against Oxy;
+  - Peable never issues, lists, rotates or revokes a key.
 - **Third parties.**
-  - They keep their Oxy Console application credential: the secret-key equivalent, today with `payments:read|write`.
-  - Peable adds restricted, per-resource scopes on those credentials (Console-issued) and a publishable `pk_test_`/`pk_live_` per merchant for client-side Elements (the parity gaps in `stripe-parity.md`).
+  - They authenticate with their Oxy Console application credential, scoped for payments.
+  - The payment scopes are defined in Peable's contract vocabulary, and Console grants them on the credential. Today these are `payments:read|write`; finer scopes (checkout, refunds, catalog, billing) are added there as needed. Console issues and manages them.
+  - There are no Peable `sk_`, `rk_` or `pk_` keys. If a client-side integration needs a public identifier, Console issues it as the application's public client id, and Peable accepts it only on payer-facing routes.
   - Payer routes stay anonymous (`X-Peable-Client-Secret`).
+- **Webhook signing secrets.** `whsec_` secrets (ADR 0014 D4) stay in Peable. They sign Peable's own outbound deliveries so the receiver can verify them, and they give no access to anything.
 
 ### D4 — A Peable customer is an Oxy account
 
@@ -151,10 +156,9 @@ Peable's Entitlements (Stripe's Features, Product features and Active entitlemen
 
 1. **Values.** A feature may carry a numeric `value` and a `combination` (`max` or `sum`), as `access_offer_benefits.combination` does today. Examples are a storage limit, or seats. Boolean features stay the default.
 2. **Sources beyond subscriptions.** A one-time price may grant features for a fixed `duration` (for example a 30-day pass). Subscriptions remain the main source.
-3. **Beneficiaries.** The person who has access is not always the customer who pays (oxy ADR 0014 inheritance, Family and Business seats).
-   - Peable asks Oxy, as an identity fact, which paying accounts an account benefits from: its billing ancestor, and organizations where it holds a seat.
-   - It unions those customers' summaries.
-   - Seat assignment is a subscription-item fact in Peable (`seat_…` rows naming Oxy accounts). Membership itself stays in Oxy. See open decision O3.
+3. **Only the paying account benefits.** An entitlement belongs to the customer whose subscription or purchase grants it, which is the Oxy account that paid.
+   - Nothing is inherited from a parent account, a family or an organization.
+   - Family plans, child accounts and Business seats come later, each as its own plan with its own ADR.
 4. **The check.**
    - `GET /v1/entitlements/active_entitlements?oxy_account=…[&lookup_key=…]` answers from `customer_entitlement_summaries`: one indexed read, scoped to the caller's app (D2).
    - Apps cache an answer for at most 60 s, and drop it on `entitlements.active_entitlement_summary.updated` (D8).
@@ -175,7 +179,9 @@ Peable's Entitlements (Stripe's Features, Product features and Active entitlemen
 - **Reservations (`crres_…`).** `reserve → settle | release`, with exact amounts (oxy ADR 0009's rule). They are consumed by priority, then by earliest expiry. They carry an app idempotency key. Stripe has no reservations; inference needs them.
 - **Reads.** `GET /v1/billing/credit_balance_summary?oxy_account=&credit_type=` and the credit balance transactions list.
 - **Refunds.** Refunding a pack voids its unconsumed grant, in the refund's transaction.
-- **Not money.** Credits cannot be redeemed for money or used outside Oxy, so the non-custody rule is untouched. The legal classification of prepaid credits is open decision O2.
+- **All credits.** Paid packs, Oxy One's monthly credits and promotional credits such as Gemies' free and daily credits all live here. Apps keep no credit balance of their own.
+- **Not money.** Credits cannot be redeemed for money or used outside Oxy, so the non-custody rule is untouched.
+- **Legal to-do.** The legal classification of prepaid credits (non-redeemable digital content, and the limited-network exclusion) needs a legal review. That review is tracked as a to-do; it does not block this design.
 
 ### D7 — Checkout from the app's server, on Peable's catalog
 
@@ -215,7 +221,7 @@ The rest:
   - Within 14 days it cancels now.
   - It refunds pro rata when immediate performance was accepted and in full otherwise (the rule in `mentionPlusWithdrawal.service.ts`).
   - It issues the credit note, in one operation with one external ref.
-  - A merchant opts in per product. The Oxy merchant opts in everywhere.
+  - It applies to every merchant, Oxy and third parties alike. Peable handles it for every consumer sale of digital content or services to the EU. The merchant sets its terms version, and the refund comes from the account that took the payment.
 - **Credit packs.** With immediate performance accepted, the pack is non-withdrawable once delivered. Without it, a withdrawal voids the unconsumed grant and refunds it.
 - **Tax.**
   - Peable Tax prices every line, as today.
@@ -223,30 +229,47 @@ The rest:
   - Oxy's missing tax registration is a prerequisite tracked outside this ADR.
 - **Support refunds.** Support refunds go through Orbit and follow the same rules.
 
-### D10 — Currencies: EUR and USD on one price
+### D10 — Currencies exactly like Stripe
 
-- Prices gain Stripe's `currency_options`: one price, several currencies, each a base-unit string.
-- Checkout presents the payer's currency from their billing country (EUR in the euro area, USD elsewhere), and the invoice is in that currency.
-- The code constraints "Plus is USD only" and "packs are EUR only" disappear. Which currencies each product carries is a catalog decision (open decision O5).
+- **The price.** A Price has one `currency` and `unit_amount`, plus optional `currency_options`, which is Stripe's multi-currency prices. Each entry is `currency → { unit_amount, tax_behavior }`, and amounts stay base-unit strings.
+- **Which currency is charged.** The customer is charged in their own currency:
+  - Checkout picks the option that matches the payer's location, or the price's own currency when no option matches.
+  - The first purchase fixes `customer.currency`.
+  - Subscriptions, invoices, renewals and credit notes then stay in that currency, as on Stripe.
+- **What disappears.** The code constraints "Plus is USD only" and "packs are EUR only" disappear. Which currencies a product carries is set in the catalog (D11).
+- **Homiio's file pack.** It is 4.99 USD (`unit_amount: "499"`, `USD`) with a EUR option. Its EUR amount is set in Orbit under D11's approval.
 
 ### D11 — Orbit is where products and prices are managed
 
-- **Who.** The Oxy organization's owners and admins manage the Oxy merchant's catalog in Orbit: products, prices with lookup keys and currency options, features, credit types and credit-grant configurations.
+- **Source of truth.** Orbit is the catalog's source of truth. The Oxy organization's owners and admins manage the Oxy merchant's catalog there: products, prices with lookup keys and currency options, features, credit types and credit-grant configurations.
+- **Second-person approval.**
+  - On a merchant whose billing settings require review (the Oxy merchant always does), a change to a price is only a proposal:
+    - a new price;
+    - a `transfer_lookup_key`;
+    - a price's `active` flag;
+    - a change to what a product grants.
+  - It applies only when a second owner or admin, not the proposer, approves it in Orbit.
+  - The proposal, the approval and the applied change are recorded as events.
+  - API writes from an app scope cannot change prices.
 - **Price changes.** A price never changes what it charges (`docs/agent-rules/the-catalog.md`). A new amount is a new price that takes over the lookup key (`transfer_lookup_key`), so apps change no code and nothing deploys.
 - **Selling switch.** Whether something is on sale is the product's and price's `active` flag, not an SSM switch.
 - **What is deleted.**
   - The oxy-infra catalogue and runtime files.
   - Their SSM parameters, `mention-plus-catalogue.tf`, `sync-peable-catalogue.ts`.
   - The catalogue loader and runtime in oxy-api.
-- **Legal annex.** The legal annex that pins Oxy One's terms (Annex D ↔ `one.ts`) is open decision O4.
-- **Orbit must be unpaused** for the Oxy merchant's catalog, customers, subscriptions, refunds and webhooks (open decision O6).
+- **Annex D of the Terms.** Today it is pinned to `one.ts` (`oneAnnexD.test.ts`). Under this ADR it is **generated from Orbit**:
+  - The website renders Annex D (tiers, what each includes, prices per currency) from the Oxy merchant's published catalog, read through Peable's public catalog read by lookup key.
+  - A catalog change that alters the rendered annex cannot apply on approval alone: the approval names the new Terms version, and the website publishes that version together with the change.
+  - A price change for existing subscribers follows the notice period of the Terms before it reaches them.
+  - `one.ts` and `oneAnnexD.test.ts` are deleted in phase 6. Their test becomes the website's check that the published annex equals the live catalog.
+- **Orbit is reactivated as the payments dashboard.** Roadmap item 4 is unpaused for the Oxy merchant's catalog, customers, subscriptions, refunds, withdrawals and webhooks, and then for every merchant. `docs/PEABLE-ROADMAP.md` is updated when this ADR is accepted.
 
 ### What Oxy keeps
 
 - Identity:
-  - accounts, ancestry and organization membership;
+  - accounts and organization membership;
   - workload attestation and the first-party registry (now also `commerce` and `actsForPeople: Peable` declarations);
-  - Console credentials for third parties.
+  - Oxy Console: every application, API key, credential and payment scope, for third parties included.
 - The account center's UI shell, which shows "my subscriptions" from Peable (portal or SDK).
 
 Everything listed under *Context → oxy-api holds* moves to Peable or is deleted.
@@ -256,14 +279,14 @@ Everything listed under *Context → oxy-api holds* moves to Peable or is delete
 | Stripe | Peable today | Peable target |
 |---|---|---|
 | Account (merchant) | Merchant per `(oxy_app_id, environment)`; first-party merchants are platform charges | Same. Oxy's apps share the Oxy merchant through app scopes (D2) |
-| Secret key / restricted key | Oxy application credential (`payments:read|write`), or first-party workload | Third parties: credential plus per-resource restricted scopes. First-party: workload plus registry `commerce` and `actsForPeople` (D3) |
-| Publishable key | ❌ (provider key inside `client_action`) | `pk_test_` / `pk_live_` per merchant |
+| Secret key / restricted key | Oxy application credential (`payments:read|write`), or first-party workload | No Peable keys. Third parties: Oxy Console credential with payment scopes, issued by Console. First-party: workload plus registry `commerce` and `actsForPeople` (D3) |
+| Publishable key | ❌ (provider key inside `client_action`) | No Peable key. If a client needs a public identifier, Console issues it (the application's public client id) |
 | Customer | `cus_`, email-keyed, Oxy link only in metadata | `customers.oxy_account`, verified (D4) |
-| Product, Price, `lookup_key` | ✅ native (`prod_`, `price_`) | + `products.app`, `currency_options`, `transfer_lookup_key`, `credit_grant` config |
+| Product, Price, `lookup_key` | ✅ native (`prod_`, `price_`) | + `products.app`, `currency_options` (Stripe's multi-currency prices), `transfer_lookup_key`, `credit_grant` config, second-person approval |
 | Checkout Session | ✅ `payment`, `setup`, `subscription`; `submit_type` `auto|pay|book|donate` (label only) | + `subscribe`, `consent_collection.immediate_performance`, `oxy_account` |
 | Subscription, Invoice, Credit note | ✅ native engine (ADR 0018) | + `withdraw` (D9), seats (D5) |
 | Customer Portal | ✅ `bpc_`, `bps_` | One portal for everything a person pays Oxy, with withdrawal |
-| Entitlements (Features, Product features, Active entitlements, summary event) | ✅ boolean, from subscriptions | + values and combination, durations, beneficiaries, app-scoped reads (D5) |
+| Entitlements (Features, Product features, Active entitlements, summary event) | ✅ boolean, from subscriptions | + values and combination, durations, app-scoped reads; only the paying account (D5) |
 | Billing Credits (credit grants, balance summary) | ❌ | `credgr_`, credit types, reservations, balance (D6) |
 | Meters | ✅ `mtr_` | Unchanged; usage-priced products can use them |
 | Events, Webhook endpoints | ✅ `evt_`, `we_`, signed, 3-day retries | App-scoped endpoints, first-party lane to app origins (D8) |
@@ -290,9 +313,10 @@ Until phase 6, oxy keeps consuming Peable's events and writing its ledger, so sw
 
 - Build D2–D11 in Peable:
   - `customers.oxy_account` with backfill;
-  - feature values, durations and beneficiaries;
+  - feature values and durations;
   - credit types, grants, reservations and balance;
-  - `currency_options`, `transfer_lookup_key`;
+  - `currency_options`, `customer.currency`, `transfer_lookup_key`;
+  - catalog change proposals and second-person approval;
   - `submit_type: subscribe`;
   - immediate-performance consent and `withdraw`;
   - `unregistered_consumer_sales`;
@@ -302,7 +326,7 @@ Until phase 6, oxy keeps consuming Peable's events and writing its ledger, so sw
 - These are contracts, shared-types and SDK majors, approved first (AGENTS.md "Ask first").
 - In oxy, as their own reviewed ADR:
   - the registry fields `commerce` and `actsForPeople: Peable`;
-  - the identity read Peable needs for beneficiaries (billing ancestor, seats).
+  - the payment scopes for third-party credentials, in Console.
 
 ### Phase 1 — Shadow and catalog import
 
@@ -310,15 +334,16 @@ Until phase 6, oxy keeps consuming Peable's events and writing its ledger, so sw
 - **Backfill.** Immediate-start consent from `personal_plan_checkout_intents` is backfilled onto the matching Peable subscriptions and payments, so the withdrawal windows of subscribers who are still inside 14 days stay exact.
 - **Parity report**, read-only, daily, for every account with a source:
   - Peable's active entitlements against oxy's `/service-grants`;
-  - Peable's computed credit balances (One allowance, plus Gemies paid balance as a dry-run import) against oxy's `one_credit_*` and Gemies' `user_credits`.
+  - Peable's computed credit balances (One allowance, plus Gemies' paid, free and daily balances as a dry-run import) against oxy's `one_credit_*` and Gemies' `user_credits`;
+  - grants that oxy gives through an ancestor account are listed apart as expected differences, because only the paying account benefits (D5). Any live one is reported to the owner before its reader switches.
 
 ### Phase 2 — Gemies credit packs and shared credits
 
 - **Ordering.** Gemies' API creates the Peable Checkout Session itself, as in D7: price `gemies_credits_*`, with the pack's credit grant.
-  - It keeps `credit_pack_orders` only as its order record, keyed by `cs_…`, or drops it (open decision O2).
+  - `credit_pack_orders` is dropped: the Checkout Session is the order, with `client_reference_id` when Gemies needs its own reference.
   - Phone top-ups for a gemie become a credit type or grant metadata.
 - **Balances.**
-  - Each account's paid Gemies balance is imported once as a paid grant. The import is idempotent per account, deduplicated against Gemies' `transactions`, and taken at a quiet point.
+  - Each account's Gemies balances are imported once: paid credits as a paid grant, free and daily credits as promotional grants with their expiry. The import is idempotent per account, deduplicated against Gemies' `transactions`, and taken at a quiet point. From then on Gemies creates its free and daily credits as promotional grants, and `user_credits` is deleted in the next phase.
   - Oxy One's current allowances are imported as period grants.
   - Reserve and settle switch from oxy `/credits/product-operations` and the local ledger to Peable reservations in one Gemies release.
   - In-flight reservations settle on the ledger that made them: a reservation records its ledger.
@@ -335,7 +360,7 @@ Until phase 6, oxy keeps consuming Peable's events and writing its ledger, so sw
   - The shared Plus screen and the account center create Oxy One sessions through the Oxy merchant scope (`oxy_one`, owned by oxy-api's own registry entry, which keeps only this role).
   - Withdrawals and Plus ↔ One switches become Peable `withdraw` and subscription plan changes with proration, replacing oxy's credit-note dance.
   - Open `mention_plus_withdrawals` finish under oxy before the cut.
-- **Business Boost and paid Boost.** The Business Boost allowance becomes a credit grant of Oxy One Business. Mention's paid Boost moves from its unset merchant constants to Mention's scope on the Oxy merchant.
+- **Business Boost and paid Boost.** The Business Boost allowance becomes a credit grant on the plan that includes it, held by the paying account (D5). Seats on a Business plan come later. Mention's paid Boost moves from its unset merchant constants to Mention's scope on the Oxy merchant.
 - **Pending checkouts.** Pending `personal_plan_checkout_intents` need no drain for access, because the subscription a completed session creates grants through Peable. oxy's recovery timer stops once none is pending.
 
 ### Phase 4 — Allo Plus, and every other reader
@@ -362,7 +387,7 @@ Until phase 6, oxy keeps consuming Peable's events and writing its ledger, so sw
 - the Peable lane of `routes/billing.ts`, plus `routes/peableEvents.ts`, `routes/productAccess.ts` and `routes/oneCredits.ts`;
 - the catalogue and runtime services and `sync-peable-catalogue.ts`;
 - the access ledger, intent, withdrawal and credit tables, with a reviewed `post` migration. They are derived state, and the financial record is Peable's invoices, payments and credit notes;
-- `STANDALONE_PLUS_PRODUCTS` and the billing half of `one.ts` (what remains is whatever O4 decides);
+- `STANDALONE_PLUS_PRODUCTS`, `one.ts` and `oneAnnexD.test.ts` (Annex D is generated from Orbit, D11);
 - the `product_access_changed` socket hint;
 - the `oxy:product-access`, `oxy:credit-packs`, `oxy:product-credits` and `oxy:mention-boost` areas;
 - the billing workload `oxy-central-billing`, its IAM role and its SSM configuration;
@@ -385,25 +410,28 @@ Nothing is kept behind a flag or as a frozen copy.
 - **Peable is now access-critical.**
   - A Peable outage makes paid features fail closed in every app, as an oxy outage does today.
   - Peable needs an availability objective and the read path's capacity (one indexed summary read per check, with app caches).
-- **New public surface.** Peable's public API grows (credits, beneficiaries, scopes, consent). Every addition follows ADR 0014: one wire, contracts first, SDK majors with their consumers.
+- **New public surface.** Peable's public API grows (credits, catalog approval, multi-currency prices, consent and withdrawal). Every addition follows ADR 0014: one wire, contracts first, SDK majors with their consumers.
 - **Oxy's role changes.** Oxy becomes smaller and identity-only for commerce. The registry gains two declaration kinds, which is a contract change between Oxy products.
 
 ## Not in this ADR
 
-- **The inference money lane.** This is `/billing/accounts/*`, account balances, auto-recharge, and Kaana top-ups that still call Stripe from oxy (oxy ADR 0014, 0065). It contradicts ADR 0009 ("Peable holds the provider credentials") and should follow in its own ADR once this one is accepted.
+- **The inference money lane.** This is `/billing/accounts/*`, account balances, auto-recharge, and Kaana top-ups that still call Stripe from oxy (oxy ADR 0014, 0065). It contradicts ADR 0009 ("Peable holds the provider credentials"). The owner scheduled it right after phase 6, in its own ADR, onto the credits of D6.
+- **Family plans, child accounts and Business seats.** Each comes later as its own plan and ADR (D5).
 - **Mercaria.** It already calls Peable directly as a marketplace (ADR 0015) and is unaffected.
 
-## Open decisions for the owner
+## Owner's decisions (2026-12-18)
 
-1. **O1 — One Oxy merchant with app scopes (recommended), or one merchant per app.** Per-app merchants lose the single customer, the single portal and cross-product grants such as One → Plus.
-2. **O2 — How far credits move into Peable.**
-   - All credits (paid packs, One monthly, and promotional such as Gemies' daily free credits) are recommended, or only paid credits, with apps keeping promotions locally.
-   - Whether apps keep their own order tables.
-   - Legal review of prepaid credits as non-redeemable digital content.
-3. **O3 — Who benefits from a payment.** Child accounts inheriting a parent's plan, Family members, Business seats: which Oxy identity facts Peable relies on, and whether seat assignment lives in Peable (proposed) or in Oxy.
-4. **O4 — The catalog's source of truth against the legal annex.** Orbit is proposed as the truth, with Annex D generated from or checked against it. The alternative keeps plan terms in `one.ts` and mirrors them into Orbit. Also: whether a price change needs a second person's approval.
-5. **O5 — Currencies.** EUR and USD on every price, or per product. The EUR amount of the 4.99 USD file pack, and of Plus and One.
-6. **O6 — Unpausing Orbit** (roadmap item 4) for the Oxy merchant's catalog, customers, subscriptions, refunds and webhooks.
-7. **O7 — Withdrawal as a Peable feature** that third-party merchants can opt into, as proposed, or only for the Oxy merchant.
-8. **O8 — Third-party keys.** Keep Oxy Console credentials as the secret key and add restricted scopes and `pk_`, as proposed, or have Peable mint its own `sk_`/`rk_`.
-9. **O9 — Order and timing.** Phases 2–5 in the order above, and whether the inference money lane (*Not in this ADR*) is scheduled right after.
+1. **O1 — Merchant.** One "Oxy" merchant, with one scope per app (D2).
+2. **O2 and O9 — Credits.** All credits move to Peable, Gemies' free and daily credits included (D6). Kaana's top-ups come right after phase 6 (*Not in this ADR*). The legal review of prepaid credits is a to-do, not a blocker.
+3. **O3 — Who benefits.** Only the paying account (D5). Family plans, child accounts and seats come later as separate plans.
+4. **O4 — Catalog.** Orbit is the catalog's source of truth, with second-person approval for price changes. Annex D is generated from it (D11).
+5. **O5 — Currencies.** Exactly like Stripe: a Price in one currency plus `currency_options`, charged in the customer's currency (D10). Homiio's file pack is 4.99 USD with a EUR option.
+6. **O6 — Orbit.** Orbit is reactivated as the payments dashboard (D11).
+7. **O7 — Withdrawal.** Peable handles EU withdrawal for every merchant, Oxy and third parties alike (D9).
+8. **O8 — Keys.** Oxy Console is the centre for applications, API keys and credentials. Peable stores none and only does payments. Third parties use Console credentials scoped for payments. First-party apps use the registry and `actsForPeople`, without keys. A public client identifier, if needed, comes from Console (D3).
+
+## To-dos that do not block the design
+
+- Legal review of prepaid credits (D6).
+- Oxy's tax registration for EU consumer sales (D9; oxy-infra runbook 51).
+- The EUR amount of Homiio's file pack, and the EUR options of Plus and One, set in Orbit under second-person approval (D10, D11).
