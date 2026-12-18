@@ -713,7 +713,7 @@ body it answered. Decisions a reader would otherwise undo:
   statement that sets a price's amount or shape and `updatePrice` names only
   `active`, `nickname`, `metadata`, `lookup_key`, `tax_behavior`; the service
   refuses a set `tax_behavior` moving.
-- **`price_currency_options` are rows, not a jsonb map** (`0134`, ADR 0027
+- **`price_currency_options` are rows, not a jsonb map** (`0135`, ADR 0027
   D10): one per `(price_id, currency)` (the primary key), so each option's
   money is a CHECKed base-unit string and its currency a CHECKed closed set —
   the FIAT codes, so FairCoin can never be an option. `insertPrice` writes them
