@@ -54,6 +54,7 @@ export async function captureFinalizationInput(db: DatabaseOrTransaction, invoic
   const catalog = await loadCatalog(
     db,
     lines.map((line) => line.priceId),
+    invoice.currency,
   );
   const coupon = invoice.discountCouponId
     ? await findCouponById(db, invoice.discountCouponId)

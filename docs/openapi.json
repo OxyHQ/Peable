@@ -40264,6 +40264,25 @@
                       "additionalProperties": false
                     }
                   },
+                  "currency": {
+                    "type": "string",
+                    "enum": [
+                      "FAIR",
+                      "EUR",
+                      "USD",
+                      "GBP",
+                      "CHF",
+                      "SEK",
+                      "NOK",
+                      "DKK",
+                      "PLN",
+                      "CZK",
+                      "CAD",
+                      "AUD",
+                      "JPY"
+                    ],
+                    "description": "Stripe's `currency`: the subscription bills in it, each price at its own amount or its `currency_options` entry; a price with neither is refused by `param`. Default: the customer's billing currency, else the first item's price currency. A customer who already bills in another currency is refused (`customer_currency_mismatch`)."
+                  },
                   "default_payment_method": {
                     "type": "string",
                     "minLength": 1,

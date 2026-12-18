@@ -274,6 +274,57 @@ export async function findCurrencyOptionsByPricePublicIds(
   return byPrice;
 }
 
+/**
+ * Prices by INTERNAL id, each as it charges in `currency` (ADR 0027 D10): its
+ * own row when that is its currency; when one of its `currency_options` is,
+ * the row with that option's `currency`, `unitAmount` and `taxBehavior`; and
+ * its own row, unchanged, when it carries neither — so the caller's own
+ * one-currency check refuses it by name. What the billing engine prices a
+ * subscription, invoice or quote in its own currency with.
+ */
+export async function findPricesByRowIdsInCurrency(
+  db: DatabaseOrTransaction,
+  ids: readonly string[],
+  currency: CurrencyCode,
+): Promise<PriceRow[]> {
+  return pricesInCurrency(db, await findPricesByRowIds(db, ids), currency);
+}
+
+/** {@link findPricesByRowIdsInCurrency} for rows already read. */
+export async function pricesInCurrency(
+  db: DatabaseOrTransaction,
+  rows: readonly PriceRow[],
+  currency: CurrencyCode,
+): Promise<PriceRow[]> {
+  const foreign = rows.filter((row) => row.currency !== currency).map((row) => row.id);
+  if (foreign.length === 0) return [...rows];
+  const options = await db
+    .select({
+      priceId: priceCurrencyOptions.priceId,
+      unitAmount: priceCurrencyOptions.unitAmount,
+      taxBehavior: priceCurrencyOptions.taxBehavior,
+    })
+    .from(priceCurrencyOptions)
+    .where(
+      and(
+        inArray(priceCurrencyOptions.priceId, foreign),
+        eq(priceCurrencyOptions.currency, currency),
+      ),
+    );
+  const byPrice = new Map(options.map((option) => [option.priceId, option]));
+  return rows.map((row) => {
+    const option = byPrice.get(row.id);
+    if (!option) return row;
+    return {
+      ...row,
+      currency,
+      unitAmount: option.unitAmount,
+      // CHECK-constrained to the tax behaviours; the cast only restates it.
+      taxBehavior: option.taxBehavior as PriceTaxBehavior,
+    };
+  });
+}
+
 /** One price by its public `price_…`, scoped to the merchant. */
 export async function findPriceForMerchant(
   db: DatabaseOrTransaction,

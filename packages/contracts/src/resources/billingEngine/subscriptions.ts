@@ -29,6 +29,7 @@ import {
 } from '../../vocabulary/subscriptions';
 import {
   automaticTaxParam,
+  currencyParam,
   daysUntilDueParam,
   discountsParam,
   quantityParam,
@@ -228,6 +229,11 @@ export const createSubscriptionParams = z
   .object({
     customer: idParam,
     items: z.array(createSubscriptionItemEntry).min(1).max(20),
+    currency: currencyParam
+      .optional()
+      .describe(
+        "Stripe's `currency`: the subscription bills in it, each price at its own amount or its `currency_options` entry; a price with neither is refused by `param`. Default: the customer's billing currency, else the first item's price currency. A customer who already bills in another currency is refused (`customer_currency_mismatch`).",
+      ),
     default_payment_method: idParam.optional(),
     collection_method: z.enum(COLLECTION_METHODS).optional(),
     days_until_due: daysUntilDueParam.optional(),

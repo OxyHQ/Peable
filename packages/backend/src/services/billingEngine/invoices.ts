@@ -5,7 +5,11 @@
  */
 import type { CollectionMethod, CurrencyCode, DiscountParams } from '@peable.to/shared-types';
 import { findCouponById } from '../../db/catalog/couponRepository';
-import { findPriceForMerchant, findPricesByRowIds } from '../../db/catalog/priceRepository';
+import {
+  findPriceForMerchant,
+  findPricesByRowIdsInCurrency,
+  pricesInCurrency,
+} from '../../db/catalog/priceRepository';
 import { toCustomerDTO } from '../../lib/serialize';
 import { recordCustomerObjectEvent } from '../intentTransition';
 import {
@@ -97,6 +101,7 @@ export async function recomputeDraft(tx: Transaction, invoice: InvoiceRow): Prom
   const catalog = await loadCatalog(
     tx,
     lines.map((line) => line.priceId),
+    invoice.currency,
   );
   const coupon = invoice.discountCouponId
     ? await findCouponById(tx, invoice.discountCouponId)
@@ -279,6 +284,7 @@ async function recomputeDraftQuietly(tx: Transaction, invoice: InvoiceRow): Prom
   const catalog = await loadCatalog(
     tx,
     lines.map((line) => line.priceId),
+    invoice.currency,
   );
   const coupon = invoice.discountCouponId
     ? await findCouponById(tx, invoice.discountCouponId)
@@ -594,9 +600,14 @@ export async function createInvoiceItem(
   let unitAmount: string | null = null;
   let description = input.description ?? null;
   if (input.price !== undefined) {
-    const price = await findPriceForMerchant(db, input.price, merchant.id);
-    if (!price)
+    const found = await findPriceForMerchant(db, input.price, merchant.id);
+    if (!found)
       throw new BillingEngineError('resource_missing', `no such price: '${input.price}'`, 'price');
+    // A customer who bills in a currency is invoiced in it, at the price's own
+    // amount or its `currency_options` entry (ADR 0027 D10); one without it
+    // keeps its own currency and the customer-currency check refuses it.
+    const [price = found] =
+      customer.currency === null ? [found] : await pricesInCurrency(db, [found], customer.currency);
     if (!price.active) throw invalid('this price is archived', 'price');
     if (price.recurringUsageType === 'metered')
       throw invalid('a metered price is billed by its meter, not as an item', 'price');
@@ -702,7 +713,7 @@ export async function updateInvoiceItem(
     if (patch.quantity !== undefined) {
       if (item.proration) throw invalid('a proration has no quantity to change', 'quantity');
       if (item.priceId) {
-        const [price] = await findPricesByRowIds(tx, [item.priceId]);
+        const [price] = await findPricesByRowIdsInCurrency(tx, [item.priceId], item.currency);
         if (!price) throw new Error('item price vanished');
         amount = amountForQuantity(pricingPriceOf(price), BigInt(patch.quantity)).toString();
       } else if (item.unitAmount !== null) {
