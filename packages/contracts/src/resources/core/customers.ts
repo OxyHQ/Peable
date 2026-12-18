@@ -67,6 +67,12 @@ export const customerSchema = defineObject(
         .string()
         .nullable()
         .describe('The test clock (`clock_…`) it lives on; test mode only.'),
+      oxy_account: z
+        .string()
+        .nullable()
+        .describe(
+          'The Oxy account this customer is, when Oxy verified it: set at creation from the account the calling Oxy service acts for, and never changed. One live customer per Oxy account per merchant. `null` for a customer with no Oxy identity.',
+        ),
       created: unixSeconds,
     })
     .strict(),
@@ -88,6 +94,7 @@ export const customerSchema = defineObject(
         balance: '0',
         currency: 'EUR',
         test_clock: null,
+        oxy_account: null,
         created: 1793750400,
       },
     ],
@@ -108,6 +115,7 @@ declare module '../../common/objects' {
 const name = z.string().max(500);
 const phone = z.string().max(40);
 const description = z.string().max(1000);
+const oxyAccount = z.string().min(1).max(128);
 const preferredLocales = z
   .array(z.enum(CHECKOUT_LOCALES))
   .max(CHECKOUT_LOCALES.length)
@@ -130,6 +138,11 @@ export const createCustomerParams = z
     test_clock: idParam
       .optional()
       .describe('Create only, test mode only: attach the customer to a test clock (`clock_…`).'),
+    oxy_account: oxyAccount
+      .optional()
+      .describe(
+        'Create only: the Oxy account this customer is. It must be the account Oxy verified the calling service acts for (`X-Oxy-User-Id`, checked live by Oxy); anything else is refused. A second live customer for the same account answers `resource_already_exists`: look it up with `GET /v1/customers?oxy_account=`.',
+      ),
     expand: expandParam.optional(),
   })
   .strict();
@@ -159,6 +172,9 @@ export type UpdateCustomerParams = z.input<typeof updateCustomerParams>;
 
 export const listCustomersQuery = listQuery({
   email: z.string().min(1).max(512).optional().describe('Exact match.'),
+  oxy_account: oxyAccount
+    .optional()
+    .describe('Exact match: the live customer that is this Oxy account, if any.'),
 });
 export type ListCustomersParams = z.input<typeof listCustomersQuery>;
 

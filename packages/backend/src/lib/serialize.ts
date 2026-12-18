@@ -574,6 +574,7 @@ export function toCustomerDTO(row: CustomerRow): Customer {
     balance: row.balance,
     currency: row.currency,
     test_clock: row.testClockPublicId,
+    oxy_account: row.oxyAccountId,
     created: toUnix(row.createdAt),
   };
 }

@@ -63,6 +63,7 @@ generated: "by bun run generate:api-docs from docs/openapi.json; do not edit"
 | `invoice_settings[default_payment_method]` | string | 1–255 characters. |
 | `metadata` | map of string | At most 50 keys; keys ≤ 40 characters, values ≤ 500. |
 | `test_clock` | string | Create only, test mode only: attach the customer to a test clock (`clock_…`). 1–255 characters. |
+| `oxy_account` | string | Create only: the Oxy account this customer is. It must be the account Oxy verified the calling service acts for (`X-Oxy-User-Id`, checked live by Oxy); anything else is refused. A second live customer for the same account answers `resource_already_exists`: look it up with `GET /v1/customers?oxy_account=`. 1–128 characters. |
 | `expand` | array of string | Dot paths of references to replace with the objects they name (at most four levels; `data.`-prefixed on a list). At most 20 items. |
 
 **Response `201`**
@@ -93,6 +94,7 @@ Returns [Customer](/reference/objects/customer).
   "balance": "0",
   "currency": "EUR",
   "test_clock": null,
+  "oxy_account": null,
   "created": 1793750400
 }
 ```
@@ -127,6 +129,7 @@ Your live customers, newest first. Deleted customers are not listed.
 | `created[lte]` | query | integer |  |
 | `expand[]` | query | array of string | Dot paths of references to replace with the objects they name (at most four levels; `data.`-prefixed on a list). At most 20 items. |
 | `email` | query | string | Exact match. 1–512 characters. |
+| `oxy_account` | query | string | Exact match: the live customer that is this Oxy account, if any. 1–128 characters. |
 | `Peable-Version` | header | string | The wire date the caller was written against. Only `2026-11-03` exists. |
 
 **Response `200`**
@@ -167,6 +170,7 @@ A list (`object: "list"`) whose `data` holds [Customer](/reference/objects/custo
       "balance": "0",
       "currency": "EUR",
       "test_clock": null,
+      "oxy_account": null,
       "created": 1793750400
     }
   ],
@@ -227,6 +231,7 @@ Returns [Customer](/reference/objects/customer) or [DeletedCustomer](/reference/
   "balance": "0",
   "currency": "EUR",
   "test_clock": null,
+  "oxy_account": null,
   "created": 1793750400
 }
 ```
@@ -316,6 +321,7 @@ Returns [Customer](/reference/objects/customer).
   "balance": "0",
   "currency": "EUR",
   "test_clock": null,
+  "oxy_account": null,
   "created": 1793750400
 }
 ```
@@ -409,6 +415,7 @@ A search result (`object: "search_result"`) whose `data` holds [Customer](/refer
       "balance": "0",
       "currency": "EUR",
       "test_clock": null,
+      "oxy_account": null,
       "created": 1793750400
     }
   ],

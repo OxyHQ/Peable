@@ -389,6 +389,7 @@ const customer: Customer = {
   balance: '0',
   currency: null,
   test_clock: null,
+  oxy_account: null,
   created: EVENT.created,
 };
 const paymentMethod: PaymentMethod = {

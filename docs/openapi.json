@@ -10086,6 +10086,12 @@
                     "maxLength": 255,
                     "description": "Create only, test mode only: attach the customer to a test clock (`clock_…`)."
                   },
+                  "oxy_account": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "description": "Create only: the Oxy account this customer is. It must be the account Oxy verified the calling service acts for (`X-Oxy-User-Id`, checked live by Oxy); anything else is refused. A second live customer for the same account answers `resource_already_exists`: look it up with `GET /v1/customers?oxy_account=`."
+                  },
                   "expand": {
                     "type": "array",
                     "items": {
@@ -10258,6 +10264,16 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 512
+            }
+          },
+          {
+            "in": "query",
+            "name": "oxy_account",
+            "description": "Exact match: the live customer that is this Oxy account, if any.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
             }
           },
           {
@@ -65276,6 +65292,13 @@
               "null"
             ]
           },
+          "oxy_account": {
+            "description": "The Oxy account this customer is, when Oxy verified it: set at creation from the account the calling Oxy service acts for, and never changed. One live customer per Oxy account per merchant. `null` for a customer with no Oxy identity.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "created": {
             "type": "integer",
             "minimum": 0,
@@ -65299,6 +65322,7 @@
           "balance",
           "currency",
           "test_clock",
+          "oxy_account",
           "created"
         ],
         "additionalProperties": false,
@@ -65326,6 +65350,7 @@
             "balance": "0",
             "currency": "EUR",
             "test_clock": null,
+            "oxy_account": null,
             "created": 1793750400
           }
         ]
