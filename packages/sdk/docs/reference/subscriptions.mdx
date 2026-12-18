@@ -43,6 +43,7 @@ generated: "by bun run generate:api-docs from docs/openapi.json; do not edit"
 | `items[][price]` **required** | string | 1–255 characters. |
 | `items[][quantity]` | integer | Between 0 and 1000000000. |
 | `items[][metadata]` | map of string | At most 50 keys; keys ≤ 40 characters, values ≤ 500. |
+| `currency` | string | Stripe's `currency`: the subscription bills in it, each price at its own amount or its `currency_options` entry; a price with neither is refused by `param`. Default: the customer's billing currency, else the first item's price currency. A customer who already bills in another currency is refused (`customer_currency_mismatch`). One of `FAIR`, `EUR`, `USD`, `GBP`, `CHF`, `SEK`, `NOK`, `DKK`, `PLN`, `CZK`, `CAD`, `AUD`, `JPY`. |
 | `default_payment_method` | string | 1–255 characters. |
 | `collection_method` | string | One of `charge_automatically`, `send_invoice`. |
 | `days_until_due` | integer | Between 0 and 365. |

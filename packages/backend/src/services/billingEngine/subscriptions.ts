@@ -29,7 +29,11 @@ import type {
 } from '@peable.to/shared-types';
 import { findCouponById } from '../../db/catalog/couponRepository';
 import { findPromotionCodeById } from '../../db/catalog/promotionCodeRepository';
-import { findPricesByPublicIds, type PriceRow } from '../../db/catalog/priceRepository';
+import {
+  findPricesByPublicIds,
+  pricesInCurrency,
+  type PriceRow,
+} from '../../db/catalog/priceRepository';
 import {
   findCustomerById,
   findLiveCustomerForMerchant,
@@ -328,6 +332,12 @@ async function writeDraft(
 
 export interface CreateSubscriptionInput {
   readonly customer: string;
+  /**
+   * Stripe's `currency` (ADR 0027 D10): the subscription bills in it, each
+   * price at its own amount or its `currency_options` entry. Default: the
+   * customer's currency, else the first item's price currency.
+   */
+  readonly currency?: CurrencyCode;
   readonly items: readonly {
     price: string;
     quantity?: number;
@@ -402,22 +412,37 @@ async function checkoutApplied(
   };
 }
 
+/**
+ * The named prices, each as it charges in `currency` when one is given (ADR
+ * 0027 D10). With `explicit`, a price with no amount in that currency is
+ * refused by name; otherwise it keeps its own, and the one-currency and
+ * customer-currency checks refuse it as they always have.
+ */
 async function resolveItems(
   merchant: MerchantRow,
   items: CreateSubscriptionInput['items'],
   paramBase = 'items',
+  currency?: CurrencyCode,
+  explicit = false,
 ): Promise<ResolvedItem[]> {
-  const prices = await findPricesByPublicIds(
+  const found = await findPricesByPublicIds(
     getDb(),
     merchant.id,
     items.map((item) => item.price),
   );
+  const prices = currency === undefined ? found : await pricesInCurrency(getDb(), found, currency);
   return items.map((item, index) => {
     const price = prices.find((candidate) => candidate.publicId === item.price);
     if (!price) {
       throw new BillingEngineError(
         'resource_missing',
         `no such price: '${item.price}'`,
+        `${paramBase}[${index}][price]`,
+      );
+    }
+    if (explicit && currency !== undefined && price.currency !== currency) {
+      throw invalid(
+        `this price has no amount in ${currency}: add it to the price's currency_options or use another price`,
         `${paramBase}[${index}][price]`,
       );
     }
@@ -448,7 +473,31 @@ export async function createSubscription(
   const db = getDb();
   const customer = await findLiveCustomerForMerchant(db, input.customer, merchant.id);
   if (!customer) throw missing('customer', 'customer');
-  const items = await resolveItems(merchant, input.items);
+  if (
+    input.currency !== undefined &&
+    customer.currency !== null &&
+    customer.currency !== input.currency
+  ) {
+    throw new BillingEngineError(
+      'customer_currency_mismatch',
+      `this customer bills in ${customer.currency}; a ${input.currency} subscription needs another customer`,
+      'currency',
+    );
+  }
+  // ADR 0027 D10: the subscription bills in one currency — the one asked for,
+  // else the customer's, else the first item's own — and every price is read
+  // as it charges in it.
+  const billingCurrency =
+    input.currency ??
+    customer.currency ??
+    (await resolveItems(merchant, input.items))[0]?.price.currency;
+  const items = await resolveItems(
+    merchant,
+    input.items,
+    'items',
+    billingCurrency,
+    input.currency !== undefined,
+  );
   const { currency, recurrence } = assertCoherentItems(
     items.map((item, i) => ({ price: item.price, param: `items[${i}][price]` })),
   );
@@ -564,6 +613,7 @@ export async function createSubscription(
   const catalog = await loadCatalog(
     db,
     items.map((item) => item.price.id),
+    currency,
   );
   const oneTime = input.addInvoiceItems ?? [];
   for (const [i, item] of oneTime.entries()) {
@@ -578,6 +628,7 @@ export async function createSubscription(
   const oneTimeCatalog = await loadCatalog(
     db,
     oneTime.map((item) => item.price.id),
+    currency,
   );
   const draftLines: DraftLine[] = [
     ...periodLines(catalog, subscriptionId, provisionalItems, period, {
@@ -1105,11 +1156,19 @@ async function planItems(
   const catalog = await loadCatalog(
     db,
     live.map((item) => item.priceId),
+    subscription.currency,
   );
-  const named = await findPricesByPublicIds(
+  // Each named price as it charges in the subscription's currency (ADR 0027
+  // D10); one without it keeps its own, and the update refuses the change of
+  // currency by name.
+  const named = await pricesInCurrency(
     db,
-    merchant.id,
-    entries.flatMap((entry) => (entry.price ? [entry.price] : [])),
+    await findPricesByPublicIds(
+      db,
+      merchant.id,
+      entries.flatMap((entry) => (entry.price ? [entry.price] : [])),
+    ),
+    subscription.currency,
   );
   const planned: PlannedItem[] = [];
   const touched = new Set<string>();
@@ -1188,10 +1247,11 @@ async function applyItemChanges(
   options: { prorationBehavior: ProrationBehavior; prorationDate: Date; now: Date },
 ): Promise<{ patch: SubscriptionPatch; invoiceNow: boolean }> {
   const live = await listLiveItems(tx, subscription.id);
-  const catalog = await loadCatalog(tx, [
-    ...live.map((item) => item.priceId),
-    ...planned.map((item) => item.price.id),
-  ]);
+  const catalog = await loadCatalog(
+    tx,
+    [...live.map((item) => item.priceId), ...planned.map((item) => item.price.id)],
+    subscription.currency,
+  );
   const oldRecurrence = await subscriptionRecurrence(catalog, live);
   const remaining = planned.filter((item) => !item.deleted);
   const newRecurrence = recurrenceOf((remaining[0] as PlannedItem).price);
@@ -1318,6 +1378,7 @@ async function invoicePendingNow(
   const catalog = await loadCatalog(
     tx,
     lines.map((line) => line.priceId),
+    subscription.currency,
   );
   const coupon = await couponInEffect(
     tx,
@@ -1414,6 +1475,7 @@ async function cancelInTx(
   const catalog = await loadCatalog(
     tx,
     items.map((item) => item.priceId),
+    subscription.currency,
   );
   if (
     options.prorate &&
@@ -1504,6 +1566,7 @@ export async function resumeSubscription(
     const catalog = await loadCatalog(
       tx,
       items.map((item) => item.priceId),
+      subscription.currency,
     );
     const recurrence = await subscriptionRecurrence(catalog, items);
     const keep = options.billingCycleAnchor === 'unchanged';
@@ -1580,6 +1643,7 @@ async function draftPeriodInvoice(
   const lineCatalog = await loadCatalog(
     tx,
     lines.map((line) => line.priceId),
+    subscription.currency,
   );
   const coupon = await couponInEffect(
     tx,
@@ -1815,6 +1879,7 @@ async function renew(
   const catalog = await loadCatalog(
     tx,
     items.map((item) => item.priceId),
+    subscription.currency,
   );
   const recurrence = await subscriptionRecurrence(catalog, items);
   const end = nextBoundaryAfter(subscription.billingCycleAnchor, recurrence, start);

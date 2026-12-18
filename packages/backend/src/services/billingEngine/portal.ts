@@ -21,7 +21,12 @@ import type {
   PublicPortalSession,
 } from '@peable.to/shared-types';
 import { config } from '../../config';
-import { findPricesByRowIds, findPricesByPublicIds } from '../../db/catalog/priceRepository';
+import {
+  findPricesByPublicIds,
+  findPricesByRowIds,
+  pricesInCurrency,
+  type PriceRow,
+} from '../../db/catalog/priceRepository';
 import { findProductsByIds, findProductsByPublicIds } from '../../db/catalog/productRepository';
 import {
   findCustomerById,
@@ -356,15 +361,22 @@ export async function portalView(token: string): Promise<PublicPortalSession> {
     db,
     subscriptions.map((row) => row.id),
   );
-  const prices = await findPricesByRowIds(
-    db,
-    items.map((item) => item.priceId),
+  // What the customer sees, in the currency they bill in (ADR 0027 D10).
+  const inCustomerCurrency = (rows: PriceRow[]) =>
+    customer.currency === null ? rows : pricesInCurrency(db, rows, customer.currency);
+  const prices = await inCustomerCurrency(
+    await findPricesByRowIds(
+      db,
+      items.map((item) => item.priceId),
+    ),
   );
   const plans = configuration.features.subscription_update.products;
-  const planPrices = await findPricesByPublicIds(
-    db,
-    merchant.id,
-    plans.flatMap((plan) => plan.prices),
+  const planPrices = await inCustomerCurrency(
+    await findPricesByPublicIds(
+      db,
+      merchant.id,
+      plans.flatMap((plan) => plan.prices),
+    ),
   );
   const products = await findProductsByIds(db, [
     ...prices.map((price) => price.productId),

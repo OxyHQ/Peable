@@ -123,6 +123,7 @@ export async function prepareInvoice(input: {
     (await loadCatalog(
       db,
       input.lines.map((line) => line.priceId),
+      input.currency,
     ));
   const discounts = discountsFor(input.lines, catalog, input.coupon, input.currency);
   const nets = input.lines.map((line, i) => line.amount - (discounts[i] ?? 0n));

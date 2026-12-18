@@ -671,6 +671,157 @@ describe('subscriptions on a test clock', () => {
   });
 });
 
+describe('multi-currency prices (ADR 0027 D10)', () => {
+  /** A monthly USD price that also charges in EUR. */
+  async function usdWithEur(usd: string, eur: string): Promise<Json> {
+    const product = (await ok('POST', '/v1/products', { name: `Plan ${usd}` })).id;
+    return ok('POST', '/v1/prices', {
+      product,
+      currency: 'USD',
+      unit_amount: usd,
+      recurring: { interval: 'month' },
+      currency_options: { EUR: { unit_amount: eur } },
+    });
+  }
+
+  test('a subscription bills in the currency asked for, at the option amount, renewals included', async () => {
+    const tc = await clock();
+    const payer = await customer(tc.id, { card: false });
+    const plan = await usdWithEur('599', '549');
+    const sub = await ok('POST', '/v1/subscriptions', {
+      customer: payer.id,
+      items: [{ price: plan.id }],
+      currency: 'EUR',
+      collection_method: 'send_invoice',
+      days_until_due: 10,
+      expand: ['latest_invoice'],
+    });
+    expect(sub.currency).toBe('EUR');
+    expect(sub.latest_invoice).toMatchObject({ currency: 'EUR', total: '549' });
+    expect((await ok('GET', `/v1/customers/${payer.id}`)).currency).toBe('EUR');
+
+    await advance(tc.id, sub.current_period_end + 2 * 3600);
+    const all = await invoices(sub.id);
+    expect(all.map((invoice) => [invoice.currency, invoice.total])).toEqual([
+      ['EUR', '549'],
+      ['EUR', '549'],
+    ]);
+  });
+
+  test("the customer's currency is the default, and the price's own currency otherwise", async () => {
+    const payer = await customer(null, { card: false });
+    const plan = await usdWithEur('599', '549');
+    const usd = await ok('POST', '/v1/subscriptions', {
+      customer: payer.id,
+      items: [{ price: plan.id }],
+      collection_method: 'send_invoice',
+      days_until_due: 10,
+      expand: ['latest_invoice'],
+    });
+    expect(usd.latest_invoice).toMatchObject({ currency: 'USD', total: '599' });
+
+    const eurPayer = await customer(null, { card: false });
+    await ok('POST', '/v1/subscriptions', {
+      customer: eurPayer.id,
+      items: [{ price: (await usdWithEur('100', '90')).id }],
+      currency: 'EUR',
+      collection_method: 'send_invoice',
+      days_until_due: 10,
+    });
+    const second = await ok('POST', '/v1/subscriptions', {
+      customer: eurPayer.id,
+      items: [{ price: plan.id }],
+      collection_method: 'send_invoice',
+      days_until_due: 10,
+      expand: ['latest_invoice'],
+    });
+    expect(second.latest_invoice).toMatchObject({ currency: 'EUR', total: '549' });
+  });
+
+  test('a currency a price cannot charge in is refused by param, and nothing is written', async () => {
+    const payer = await customer(null, { card: false });
+    const usdOnly = await price('700', { currency: 'USD' });
+    const refused = await call('POST', '/v1/subscriptions', {
+      customer: payer.id,
+      items: [{ price: usdOnly.id }],
+      currency: 'EUR',
+      collection_method: 'send_invoice',
+      days_until_due: 10,
+    });
+    expect(refused.status).toBe(400);
+    expect(refused.json.error.param).toBe('items[0][price]');
+    expect((await ok('GET', `/v1/subscriptions?customer=${payer.id}`)).data).toEqual([]);
+
+    const eurPayer = await customer(null, { card: false });
+    await ok('POST', '/v1/subscriptions', {
+      customer: eurPayer.id,
+      items: [{ price: (await usdWithEur('100', '90')).id }],
+      currency: 'EUR',
+      collection_method: 'send_invoice',
+      days_until_due: 10,
+    });
+    const mismatch = await call('POST', '/v1/subscriptions', {
+      customer: eurPayer.id,
+      items: [{ price: usdOnly.id }],
+      currency: 'USD',
+      collection_method: 'send_invoice',
+      days_until_due: 10,
+    });
+    expect(mismatch.status).toBe(400);
+    expect(mismatch.json.error.code).toBe('customer_currency_mismatch');
+  });
+
+  test('a plan change prices the new item in the subscription currency; a price without it is refused', async () => {
+    const payer = await customer(null, { card: false });
+    const small = await usdWithEur('500', '460');
+    const large = await usdWithEur('900', '830');
+    const sub = await ok('POST', '/v1/subscriptions', {
+      customer: payer.id,
+      items: [{ price: small.id }],
+      currency: 'EUR',
+      collection_method: 'send_invoice',
+      days_until_due: 10,
+    });
+    const item = sub.items.data[0];
+    const upcoming = await ok(
+      'GET',
+      `/v1/invoices/upcoming?customer=${payer.id}&subscription=${sub.id}&subscription_items[0][id]=${item.id}&subscription_items[0][price]=${large.id}&subscription_proration_behavior=none`,
+    );
+    expect(upcoming.currency).toBe('EUR');
+    expect(upcoming.total).toBe('830');
+    const usdOnly = await price('950', { currency: 'USD' });
+    const refused = await call('POST', `/v1/subscriptions/${sub.id}`, {
+      items: [{ id: item.id, price: usdOnly.id }],
+      proration_behavior: 'none',
+    });
+    expect(refused.status).toBe(400);
+  });
+
+  test("an invoice item of a price is in the customer's currency", async () => {
+    const payer = await customer(null, { card: false });
+    await ok('POST', '/v1/subscriptions', {
+      customer: payer.id,
+      items: [{ price: (await usdWithEur('100', '90')).id }],
+      currency: 'EUR',
+      collection_method: 'send_invoice',
+      days_until_due: 10,
+    });
+    const product = (await ok('POST', '/v1/products', { name: 'Setup' })).id;
+    const oneTime = await ok('POST', '/v1/prices', {
+      product,
+      currency: 'USD',
+      unit_amount: '2000',
+      currency_options: { EUR: { unit_amount: '1850' } },
+    });
+    const item = await ok('POST', '/v1/invoiceitems', {
+      customer: payer.id,
+      price: oneTime.id,
+      quantity: 2,
+    });
+    expect(item).toMatchObject({ currency: 'EUR', amount: '3700' });
+  });
+});
+
 describe('search (Stripe Search API, Orbit Phase 8)', () => {
   test('subscriptions and invoices are searchable, canceled subscriptions included', async () => {
     const payer = await customer(null);

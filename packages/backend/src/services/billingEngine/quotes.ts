@@ -182,11 +182,13 @@ function assertCoherent(lines: readonly QuotedLine[]): {
 /** Lines as the engine drafts them: price × quantity for one period, in the quote's order. */
 async function draftOf(
   lines: readonly QuotedLine[],
+  currency: CurrencyCode,
   ids: readonly { id: string; publicId: string }[] = [],
 ) {
   const catalog = await loadCatalog(
     getDb(),
     lines.map((line) => line.price.id),
+    currency,
   );
   const draft: DraftLine[] = lines.map((line, i) => ({
     id: ids[i]?.id ?? orderedId(),
@@ -218,7 +220,7 @@ async function priceDraft(
   currency: CurrencyCode,
   automaticTax: boolean,
 ): Promise<{ rows: InsertQuoteLineParams[]; totals: QuotePatch }> {
-  const { draft, catalog } = await draftOf(lines);
+  const { draft, catalog } = await draftOf(lines, currency);
   const discounts = discountsFor(draft, catalog, coupon, currency);
   const totals = draftTotals(draft, discounts, automaticTax);
   return {
@@ -649,7 +651,7 @@ export async function finalizeQuote(
     );
   }
   const coupon = quote.discountCouponId ? await findCouponById(db, quote.discountCouponId) : null;
-  const { draft } = await draftOf(lines, rows);
+  const { draft } = await draftOf(lines, quote.currency, rows);
   let prepared: Awaited<ReturnType<typeof prepareInvoice>>;
   try {
     prepared = await prepareInvoice({
@@ -797,6 +799,7 @@ async function acceptOneTime(
   const settings = await ensureBillingSettings(db, merchant.id);
   const { draft, catalog } = await draftOf(
     lines,
+    quote.currency,
     lines.map(() => ({ id: orderedId(), publicId: newId('il') })),
   );
   const pending = draft.map((line, i) => ({

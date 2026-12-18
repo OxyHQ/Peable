@@ -86,6 +86,7 @@ async function create(req: Request, res: Response, merchant: MerchantRow) {
       ...(item.quantity !== undefined ? { quantity: item.quantity } : {}),
       ...(item.metadata ? { metadata: item.metadata } : {}),
     })),
+    ...(body.currency ? { currency: body.currency } : {}),
     ...(body.default_payment_method ? { defaultPaymentMethod: body.default_payment_method } : {}),
     ...(body.collection_method ? { collectionMethod: body.collection_method } : {}),
     ...(body.days_until_due !== undefined ? { daysUntilDue: body.days_until_due } : {}),

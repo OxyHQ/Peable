@@ -10,7 +10,7 @@
  * tax on, `tax` is `null` and is computed when the real invoice finalizes.
  */
 import type { Invoice, Price } from '@peable.to/shared-types';
-import { findPricesByPublicIds } from '../../db/catalog/priceRepository';
+import { findPricesByPublicIds, pricesInCurrency } from '../../db/catalog/priceRepository';
 import {
   findChargedLineCovering,
   readPendingItems,
@@ -60,16 +60,21 @@ export async function upcomingInvoice(
   let items = live;
   const extra: DraftLine[] = [];
   const named = options.items
-    ? await findPricesByPublicIds(
+    ? await pricesInCurrency(
         db,
-        subscription.merchantId,
-        options.items.flatMap((entry) => (entry.price ? [entry.price] : [])),
+        await findPricesByPublicIds(
+          db,
+          subscription.merchantId,
+          options.items.flatMap((entry) => (entry.price ? [entry.price] : [])),
+        ),
+        subscription.currency,
       )
     : [];
-  const catalog = await loadCatalog(db, [
-    ...live.map((item) => item.priceId),
-    ...named.map((p) => p.id),
-  ]);
+  const catalog = await loadCatalog(
+    db,
+    [...live.map((item) => item.priceId), ...named.map((p) => p.id)],
+    subscription.currency,
+  );
   if (options.items) {
     const t = options.prorationDate ?? now;
     const whole =
@@ -214,6 +219,7 @@ export async function upcomingInvoice(
   const lineCatalog = await loadCatalog(
     db,
     lines.map((line) => line.priceId),
+    subscription.currency,
   );
   const coupon = await couponInEffect(
     db,

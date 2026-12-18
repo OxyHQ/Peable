@@ -32,6 +32,14 @@ rebuild a provider-billed subscription beside it. Invariants:
 - **Entitlements are the access answer**: features attached to products,
   active while a granting product is on a `trialing`/`active`/`past_due`
   subscription — Mention Plus through Plus OR Oxy One is one entitlement.
+- **A price is read in the subscription's, invoice's or quote's own currency**
+  (ADR 0027 D10): `loadCatalog(db, ids, currency)` and `pricesInCurrency` give
+  each price as it charges in that currency — its own amount or its
+  `currency_options` entry — and leave a price without it in its own currency,
+  so the one-currency checks refuse it by name. Never read a price's
+  `unit_amount` for a subscription or invoice any other way. A subscription's
+  currency is `currency`, else the customer's, else the first item's own; an
+  invoice item of a price is in the customer's currency.
 - Amounts only from `services/catalog/pricing.ts` + `invoiceMath.ts`; proration
   from `periods.ts`. Mail only through Orbit's email outbox (`services/email`,
   owed in the change's transaction; `invoice.sent` only once the relay took it).

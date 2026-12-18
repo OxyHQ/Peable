@@ -7,7 +7,7 @@
  */
 import { createHash } from 'node:crypto';
 import type { CurrencyCode } from '@peable.to/shared-types';
-import { findPricesByRowIds, type PriceRow } from '../../db/catalog/priceRepository';
+import { findPricesByRowIdsInCurrency, type PriceRow } from '../../db/catalog/priceRepository';
 import { findProductsByIds, type ProductRow } from '../../db/catalog/productRepository';
 import type {
   InsertLineParams,
@@ -52,14 +52,22 @@ export interface Catalog {
   readonly products: Map<string, ProductRow>;
 }
 
-/** The prices and their products a set of lines names, in two reads. */
+/**
+ * The prices and their products a set of lines names, each price as it
+ * charges in `currency` — the subscription's, invoice's or quote's own (ADR
+ * 0027 D10: a price's `currency_options`). A price that carries neither its
+ * own nor an option in `currency` keeps its own currency, so the caller's
+ * one-currency check refuses it.
+ */
 export async function loadCatalog(
   db: DatabaseOrTransaction,
   priceIds: readonly (string | null)[],
+  currency: CurrencyCode,
 ): Promise<Catalog> {
-  const prices = await findPricesByRowIds(
+  const prices = await findPricesByRowIdsInCurrency(
     db,
     priceIds.filter((id): id is string => id !== null),
+    currency,
   );
   const products = await findProductsByIds(
     db,
