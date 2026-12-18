@@ -3360,6 +3360,112 @@
         }
       }
     },
+    "/v1/billing_portal/public/{token}/withdraw": {
+      "post": {
+        "operationId": "withdrawPortalSubscription",
+        "tags": [
+          "Hosted portal"
+        ],
+        "summary": "Withdraw from a subscription from the portal",
+        "description": "The customer's EU right of withdrawal while `withdrawable_until` is open, whatever the configuration (`POST /v1/subscriptions/{id}/withdraw`). Answers the portal as it now is.",
+        "security": [],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "description": "The portal session token (from the session `url`).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Peable-Version",
+            "description": "The wire date the caller was written against. Only `2026-11-03` exists.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "2026-11-03"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "subscription": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  }
+                },
+                "required": [
+                  "subscription"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Request-Id": {
+                "description": "Identifies this request to Peable support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Peable-Version": {
+                "description": "The date of the wire this answer is spelled in.",
+                "schema": {
+                  "type": "string",
+                  "example": "2026-11-03"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicPortalSession"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error envelope; the HTTP status and `error.type` identify the failure.",
+            "headers": {
+              "Request-Id": {
+                "description": "Identifies this request to Peable support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Peable-Version": {
+                "description": "The date of the wire this answer is spelled in.",
+                "schema": {
+                  "type": "string",
+                  "example": "2026-11-03"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/billing_portal/sessions": {
       "post": {
         "operationId": "createBillingPortalSession",
@@ -8427,6 +8533,20 @@
                           "none",
                           "required"
                         ]
+                      },
+                      "immediate_performance": {
+                        "type": "object",
+                        "properties": {
+                          "terms_version": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9._-]{1,80}$"
+                          }
+                        },
+                        "required": [
+                          "terms_version"
+                        ],
+                        "additionalProperties": false,
+                        "description": "EU consumer law for digital content and services (ADR 0027 D9): checkout shows a required, unticked checkbox by which the payer expressly asks for immediate start and acknowledges losing (one-time purchase) or limiting (subscription) their 14-day right of withdrawal; confirm is refused without it. `terms_version` is your own reference to the terms they accept. The acceptance is recorded on the session (`consent.immediate_performance`) and copied to its payment and subscription, so `POST /v1/subscriptions/{id}/withdraw` refunds pro rata. `payment` and `subscription` mode."
                       }
                     },
                     "additionalProperties": false
@@ -9858,6 +9978,11 @@
                       "terms_of_service": {
                         "type": "string",
                         "const": "accepted"
+                      },
+                      "immediate_performance": {
+                        "type": "string",
+                        "const": "accepted",
+                        "description": "The payer ticked the immediate-performance checkbox (`consent_collection.immediate_performance`); recorded with the time and the terms version."
                       }
                     },
                     "additionalProperties": false
@@ -10017,6 +10142,118 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CheckoutSessionPublic"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error envelope; the HTTP status and `error.type` identify the failure.",
+            "headers": {
+              "Request-Id": {
+                "description": "Identifies this request to Peable support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Peable-Version": {
+                "description": "The date of the wire this answer is spelled in.",
+                "schema": {
+                  "type": "string",
+                  "example": "2026-11-03"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/checkout_sessions/{id}/withdraw": {
+      "post": {
+        "operationId": "withdrawCheckoutSession",
+        "tags": [
+          "Checkout Sessions"
+        ],
+        "summary": "Withdraw from a one-time purchase (EU right of withdrawal)",
+        "description": "A paid `payment`-mode session, within 14 days of its payment: refunds the payment in full, with its tax reversal. 409 `withdrawal_waived` when the payer asked for immediate performance (`consent.immediate_performance`): delivered digital content has no withdrawal. Repeating it answers the same withdrawal. A Peable extension (ADR 0027 D9); anything the purchase granted in your app is yours to take back.",
+        "security": [
+          {
+            "oxyServiceToken": []
+          }
+        ],
+        "x-peable-scope": "payments:write",
+        "x-peable-sdk": "checkout.sessions.withdraw",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "description": "The Checkout Session (`cs_…`).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "description": "Makes a retry safe: the same key with the same request answers the stored response for 24 hours (ADR 0014 D3). The SDK sends one on every POST.",
+            "schema": {
+              "type": "string",
+              "maxLength": 255
+            }
+          },
+          {
+            "in": "header",
+            "name": "Peable-Version",
+            "description": "The wire date the caller was written against. Only `2026-11-03` exists.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "2026-11-03"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Request-Id": {
+                "description": "Identifies this request to Peable support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Peable-Version": {
+                "description": "The date of the wire this answer is spelled in.",
+                "schema": {
+                  "type": "string",
+                  "example": "2026-11-03"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Withdrawal"
                 }
               }
             }
@@ -42740,6 +42977,118 @@
         }
       }
     },
+    "/v1/subscriptions/{id}/withdraw": {
+      "post": {
+        "operationId": "withdrawSubscription",
+        "tags": [
+          "Subscriptions"
+        ],
+        "summary": "Withdraw from a subscription (EU right of withdrawal)",
+        "description": "Within 14 days of the subscription's first paid invoice: cancels it now (no proration invoice), refunds that invoice's payment (pro rata by the time served if the payer asked for immediate performance, in full otherwise, rounded once in the currency's base unit) and issues the credit note with its tax reversal, in one operation. 409 `withdrawal_window_closed` after the window, `withdrawal_refund_unavailable` for a FairCoin payment. Repeating it answers the same withdrawal and finishes a refund an outage interrupted. A Peable extension (ADR 0027 D9).",
+        "security": [
+          {
+            "oxyServiceToken": []
+          }
+        ],
+        "x-peable-scope": "payments:write",
+        "x-peable-sdk": "subscriptions.withdraw",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "description": "The subscription (`sub_…`).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "description": "Makes a retry safe: the same key with the same request answers the stored response for 24 hours (ADR 0014 D3). The SDK sends one on every POST.",
+            "schema": {
+              "type": "string",
+              "maxLength": 255
+            }
+          },
+          {
+            "in": "header",
+            "name": "Peable-Version",
+            "description": "The wire date the caller was written against. Only `2026-11-03` exists.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "2026-11-03"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Request-Id": {
+                "description": "Identifies this request to Peable support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Peable-Version": {
+                "description": "The date of the wire this answer is spelled in.",
+                "schema": {
+                  "type": "string",
+                  "example": "2026-11-03"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Withdrawal"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error envelope; the HTTP status and `error.type` identify the failure.",
+            "headers": {
+              "Request-Id": {
+                "description": "Identifies this request to Peable support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Peable-Version": {
+                "description": "The date of the wire this answer is spelled in.",
+                "schema": {
+                  "type": "string",
+                  "example": "2026-11-03"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/subscriptions/search": {
       "get": {
         "operationId": "searchSubscriptions",
@@ -67391,10 +67740,31 @@
                       "none",
                       "required"
                     ]
+                  },
+                  "immediate_performance": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "terms_version": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "terms_version"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The payer must expressly ask for the digital content or service to start at once and acknowledge that this ends (one-time purchase) or limits (subscription: a pro-rata refund) their 14-day right of withdrawal, under the merchant's terms `terms_version` (ADR 0027 D9). `null` when not asked."
                   }
                 },
                 "required": [
-                  "terms_of_service"
+                  "terms_of_service",
+                  "immediate_performance"
                 ],
                 "additionalProperties": false
               },
@@ -67428,10 +67798,22 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "immediate_performance": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/ImmediatePerformanceAcceptance"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The payer asked for immediate performance (`consent_collection.immediate_performance`); copied to the payment and the subscription the session creates."
                   }
                 },
                 "required": [
-                  "terms_of_service"
+                  "terms_of_service",
+                  "immediate_performance"
                 ],
                 "additionalProperties": false
               },
@@ -67949,10 +68331,31 @@
                       "none",
                       "required"
                     ]
+                  },
+                  "immediate_performance": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "terms_version": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "terms_version"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The payer must expressly ask for the digital content or service to start at once and acknowledge that this ends (one-time purchase) or limits (subscription: a pro-rata refund) their 14-day right of withdrawal, under the merchant's terms `terms_version` (ADR 0027 D9). `null` when not asked."
                   }
                 },
                 "required": [
-                  "terms_of_service"
+                  "terms_of_service",
+                  "immediate_performance"
                 ],
                 "additionalProperties": false
               },
@@ -67986,10 +68389,22 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "immediate_performance": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/ImmediatePerformanceAcceptance"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The payer asked for immediate performance (`consent_collection.immediate_performance`); copied to the payment and the subscription the session creates."
                   }
                 },
                 "required": [
-                  "terms_of_service"
+                  "terms_of_service",
+                  "immediate_performance"
                 ],
                 "additionalProperties": false
               },
@@ -71816,6 +72231,26 @@
             "created": 1793750400
           }
         ]
+      },
+      "ImmediatePerformanceAcceptance": {
+        "type": "object",
+        "properties": {
+          "terms_version": {
+            "type": "string",
+            "description": "The merchant's terms reference the payer accepted."
+          },
+          "accepted_at": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "When the payer gave it."
+          }
+        },
+        "required": [
+          "terms_version",
+          "accepted_at"
+        ],
+        "additionalProperties": false
       },
       "Invoice": {
         "type": "object",
@@ -76656,6 +77091,20 @@
               "send_invoice"
             ]
           },
+          "withdrawable_until": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "description": "Unix seconds."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Until when the customer may withdraw (the EU 14-day right, ADR 0027 D9): the portal offers it with every configuration. `null` when it is not, or no longer, open."
+          },
           "items": {
             "type": "array",
             "items": {
@@ -76719,6 +77168,7 @@
           "cancel_at",
           "trial_end",
           "collection_method",
+          "withdrawable_until",
           "items"
         ],
         "additionalProperties": false
@@ -84362,6 +84812,138 @@
             "created": 1793750000,
             "updated_at": 1793750000,
             "secret": "whsec_9f4a7d3e0193b8f2c1a87d3e9f4a7d3e"
+          }
+        ]
+      },
+      "Withdrawal": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "object": {
+            "type": "string",
+            "const": "withdrawal"
+          },
+          "livemode": {
+            "type": "boolean",
+            "description": "`true` in live mode, `false` in test mode."
+          },
+          "subscription": {
+            "description": "The subscription (`sub_…`) withdrawn from, now cancelled; `null` for a one-time purchase.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checkout_session": {
+            "description": "The one-time purchase (`cs_…`) withdrawn from; `null` for a subscription.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payment_intent": {
+            "type": "string",
+            "description": "The payment (`pi_…`) refunded."
+          },
+          "invoice": {
+            "description": "A subscription's first paid invoice (`in_…`), the one credited.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "credit_note": {
+            "description": "The credit note (`cn_…`) issued against `invoice`; `null` for a one-time purchase or a zero refund.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "refund": {
+            "description": "The refund (`re_…`); its own `status` says whether the money went back. `null` when nothing is owed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "amount": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "What is refunded, in `currency`: pro rata for the time not yet served when `immediate_performance` is set, the whole payment otherwise; less anything already refunded on it."
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "FAIR",
+              "EUR",
+              "USD",
+              "GBP",
+              "CHF",
+              "SEK",
+              "NOK",
+              "DKK",
+              "PLN",
+              "CZK",
+              "CAD",
+              "AUD",
+              "JPY"
+            ],
+            "description": "Uppercase ISO 4217 code, or `FAIR`."
+          },
+          "immediate_performance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImmediatePerformanceAcceptance"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The payer's immediate-performance request the refund was computed with."
+          },
+          "created": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "When the payer withdrew."
+          }
+        },
+        "required": [
+          "id",
+          "object",
+          "livemode",
+          "subscription",
+          "checkout_session",
+          "payment_intent",
+          "invoice",
+          "credit_note",
+          "refund",
+          "amount",
+          "currency",
+          "immediate_performance",
+          "created"
+        ],
+        "additionalProperties": false,
+        "examples": [
+          {
+            "id": "wdr_0193b8f2c1a87d3e9f60",
+            "object": "withdrawal",
+            "livemode": false,
+            "subscription": "sub_0193b8f2c1a87d3e9f4b",
+            "checkout_session": null,
+            "payment_intent": "pi_0193b8f2c1a87d3e9f4c",
+            "invoice": "in_0193b8f2c1a87d3e9f4d",
+            "credit_note": "cn_0193b8f2c1a87d3e9f4e",
+            "refund": "re_0193b8f2c1a87d3e9f4f",
+            "amount": "766",
+            "currency": "EUR",
+            "immediate_performance": {
+              "terms_version": "2026-12-01",
+              "accepted_at": 1793750400
+            },
+            "created": 1793923200
           }
         ]
       }

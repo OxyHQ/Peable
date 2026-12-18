@@ -22,6 +22,7 @@
  * tax transaction.
  */
 import type { CheckoutLocale } from '@peable.to/shared-types';
+import { copyImmediatePerformanceConsent } from '../../db/billingEngine/withdrawalRepository';
 import { redeemCoupon } from '../../db/catalog/couponRepository';
 import { redeemPromotionCode } from '../../db/catalog/promotionCodeRepository';
 import { claimCustomerCurrency } from '../../db/billingEngine/balanceRepository';
@@ -43,6 +44,7 @@ import { countLinkCompletion } from '../../db/payments/paymentLinkRepository';
 import { type DatabaseOrTransaction, getDb, type Transaction } from '../../db/postgres';
 import type { DiscountRefusal } from '../catalog/pricing';
 import { newId } from '../../lib/ids';
+import { fromUnix } from '../../lib/time';
 import { toCustomerDTO } from '../../lib/serialize';
 import { toCheckoutSessionDTO } from '../../lib/serializeCheckout';
 import { enqueueCheckoutConfirmation } from '../email/outbox';
@@ -146,6 +148,19 @@ async function finalizeCompletion(
       object: toCustomerDTO(customer),
     });
     row = (await setSessionCustomer(tx, row.id, customer.id)) ?? row;
+  }
+  // The payer's immediate-performance request goes with the payment (and,
+  // through the fulfiller, the subscription) a later withdrawal reads it from
+  // (ADR 0027 D9).
+  const immediate = row.consent?.immediate_performance;
+  if (immediate && row.paymentIntentId !== null) {
+    await copyImmediatePerformanceConsent(tx, {
+      merchantId: row.merchantId,
+      checkoutSessionId: row.id,
+      paymentIntentId: row.paymentIntentId,
+      termsVersion: immediate.terms_version,
+      acceptedAt: fromUnix(immediate.accepted_at),
+    });
   }
   if (row.mode === 'subscription') {
     await subscriptionCheckoutFulfiller()?.complete(tx, row);

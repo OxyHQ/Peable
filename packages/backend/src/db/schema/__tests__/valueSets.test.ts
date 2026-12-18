@@ -211,6 +211,7 @@ describe('the base-unit amount pattern', () => {
     // Quotes (ADR 0018 §5): a quote's four totals and its lines' four amounts.
     // The direct charge amendment reinstates the two destination amount checks.
     // ADR 0027 D10: a price currency option's `unit_amount`.
-    expect(occurrences).toBe(57);
+    // ADR 0027 D9: a withdrawal's `amount`.
+    expect(occurrences).toBe(58);
   });
 });

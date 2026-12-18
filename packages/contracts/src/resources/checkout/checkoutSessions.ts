@@ -40,6 +40,7 @@ import {
   checkoutAutomaticTaxSchema,
   checkoutBrandingSchema,
   checkoutConsentSchema,
+  checkoutSessionConsentCollectionSchema,
   checkoutCustomerDetailsSchema,
   checkoutDiscountSchema,
   checkoutIdParam,
@@ -55,6 +56,7 @@ import {
   quantityParam,
   railSchema,
   redirectUrlParam,
+  termsVersionParam,
 } from './shared';
 
 /**
@@ -104,6 +106,7 @@ const sessionFields = {
   allow_promotion_codes: z.boolean(),
   automatic_tax: checkoutAutomaticTaxSchema,
   ...collectionResponseFields,
+  consent_collection: checkoutSessionConsentCollectionSchema.nullable(),
   shipping_details: checkoutShippingDetailsSchema.nullable(),
   consent: checkoutConsentSchema.nullable(),
   expires_at: unixSeconds,
@@ -423,6 +426,19 @@ export const createCheckoutSessionParams = z
       .optional()
       .describe('Default `if_required` (a customer is created only when something needs one).'),
     ...collectionParams,
+    consent_collection: z
+      .object({
+        terms_of_service: z.enum(['none', 'required']).optional(),
+        immediate_performance: z
+          .object({ terms_version: termsVersionParam })
+          .strict()
+          .optional()
+          .describe(
+            'EU consumer law for digital content and services (ADR 0027 D9): checkout shows a required, unticked checkbox by which the payer expressly asks for immediate start and acknowledges losing (one-time purchase) or limiting (subscription) their 14-day right of withdrawal; confirm is refused without it. `terms_version` is your own reference to the terms they accept. The acceptance is recorded on the session (`consent.immediate_performance`) and copied to its payment and subscription, so `POST /v1/subscriptions/{id}/withdraw` refunds pro rata. `payment` and `subscription` mode.',
+          ),
+      })
+      .strict()
+      .optional(),
     automatic_tax: z.object({ enabled: z.boolean() }).strict().optional(),
     payment_method_types: z
       .array(z.enum(['card', 'faircoin']))
@@ -513,6 +529,9 @@ export const createCheckoutSessionParams = z
     }
     if (body.payment_intent_data !== undefined && mode === 'setup') {
       issue('payment_intent_data', 'a setup session creates no payment');
+    }
+    if (body.consent_collection?.immediate_performance !== undefined && mode === 'setup') {
+      issue('consent_collection', 'a setup session sells nothing to perform');
     }
   });
 export type CreateCheckoutSessionParams = z.input<typeof createCheckoutSessionParams>;
@@ -607,7 +626,15 @@ export const updateCheckoutSessionPublicParams = z
       .optional()
       .describe("By `key`: the payer's value for each custom field."),
     consent: z
-      .object({ terms_of_service: z.literal('accepted').optional() })
+      .object({
+        terms_of_service: z.literal('accepted').optional(),
+        immediate_performance: z
+          .literal('accepted')
+          .optional()
+          .describe(
+            'The payer ticked the immediate-performance checkbox (`consent_collection.immediate_performance`); recorded with the time and the terms version.',
+          ),
+      })
       .strict()
       .optional(),
   })

@@ -46,6 +46,10 @@ export default {
   selectOption: 'Scegli un’opzione',
   consentPrefix: 'Accetto i',
   termsLink: 'termini di servizio',
+  immediatePerformancePayment:
+    'Voglio accedere subito e capisco che perdo il diritto di recesso non appena inizia.',
+  immediatePerformanceSubscription:
+    'Voglio che il servizio inizi subito e capisco che, se recedo entro 14 giorni, pago il tempo già utilizzato.',
   errSessionChanged: 'Questo ordine è cambiato. Ricarica la pagina e riprova.',
   errRateLimited: 'Troppe richieste. Attendi un momento e riprova.',
   errOffline: 'Sembri offline. Controlla la connessione e riprova.',
@@ -176,6 +180,8 @@ export default {
   cancelNow: 'Annulla ora',
   cancelSubscription: 'Annulla l’abbonamento',
   keepSubscription: 'Mantieni l’abbonamento',
+  withdraw: 'Recedi e ricevi il rimborso',
+  withdrawUntil: 'Puoi recedere fino al {date}',
   switchTo: 'Passa a {plan}',
   cardOnFile: '{brand} •••• {last4} (scade {month}/{year})',
   noCardOnFile: 'Nessuna carta salvata.',

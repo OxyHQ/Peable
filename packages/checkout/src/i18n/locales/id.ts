@@ -46,6 +46,10 @@ export default {
   selectOption: 'Pilih opsi',
   consentPrefix: 'Saya menyetujui',
   termsLink: 'ketentuan layanan',
+  immediatePerformancePayment:
+    'Saya ingin akses segera dimulai, dan saya memahami bahwa hak penarikan saya hilang begitu akses dimulai.',
+  immediatePerformanceSubscription:
+    'Saya ingin layanan segera dimulai, dan saya memahami bahwa jika saya menarik diri dalam 14 hari, saya membayar waktu yang sudah terpakai.',
   errSessionChanged: 'Pesanan ini berubah. Muat ulang halaman dan coba lagi.',
   errRateLimited: 'Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi.',
   errOffline: 'Anda tampaknya offline. Periksa koneksi dan coba lagi.',
@@ -176,6 +180,8 @@ export default {
   cancelNow: 'Batalkan sekarang',
   cancelSubscription: 'Batalkan langganan',
   keepSubscription: 'Pertahankan langganan',
+  withdraw: 'Tarik diri dan dapatkan pengembalian dana',
+  withdrawUntil: 'Anda dapat menarik diri hingga {date}',
   switchTo: 'Beralih ke {plan}',
   cardOnFile: '{brand} •••• {last4} (berlaku hingga {month}/{year})',
   noCardOnFile: 'Belum ada kartu tersimpan.',

@@ -54,6 +54,8 @@ export type {
   CreditBalanceTransaction,
   CreditBalanceTransactionListParams,
   CreditGrant,
+  Withdrawal,
+  WithdrawParams,
   CreditGrantActionParams,
   CreditGrantListParams,
   CreditReservation,

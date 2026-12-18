@@ -1,0 +1,56 @@
+---
+title: "Withdrawal"
+description: "The withdrawal object: its attributes, expandable fields and an example."
+order: 1400
+generated: "by bun run generate:api-docs from docs/openapi.json; do not edit"
+---
+
+# Withdrawal
+
+Object type: `withdrawal`.
+
+## Attributes
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | string |  |
+| `object` | `"withdrawal"` |  |
+| `livemode` | boolean | `true` in live mode, `false` in test mode. |
+| `subscription` | string \| null | The subscription (`sub_…`) withdrawn from, now cancelled; `null` for a one-time purchase. |
+| `checkout_session` | string \| null | The one-time purchase (`cs_…`) withdrawn from; `null` for a subscription. |
+| `payment_intent` | string | The payment (`pi_…`) refunded. |
+| `invoice` | string \| null | A subscription's first paid invoice (`in_…`), the one credited. |
+| `credit_note` | string \| null | The credit note (`cn_…`) issued against `invoice`; `null` for a one-time purchase or a zero refund. |
+| `refund` | string \| null | The refund (`re_…`); its own `status` says whether the money went back. `null` when nothing is owed. |
+| `amount` | string | What is refunded, in `currency`: pro rata for the time not yet served when `immediate_performance` is set, the whole payment otherwise; less anything already refunded on it. Matches `^(0\|[1-9][0-9]*)$`. |
+| `currency` | string | Uppercase ISO 4217 code, or `FAIR`. One of `FAIR`, `EUR`, `USD`, `GBP`, `CHF`, `SEK`, `NOK`, `DKK`, `PLN`, `CZK`, `CAD`, `AUD`, `JPY`. |
+| `immediate_performance` | [ImmediatePerformanceAcceptance](/reference/objects/immediate-performance-acceptance) \| null | The payer's immediate-performance request the refund was computed with. |
+| `created` | integer | When the payer withdrew. |
+
+## Example
+
+```json
+{
+  "id": "wdr_0193b8f2c1a87d3e9f60",
+  "object": "withdrawal",
+  "livemode": false,
+  "subscription": "sub_0193b8f2c1a87d3e9f4b",
+  "checkout_session": null,
+  "payment_intent": "pi_0193b8f2c1a87d3e9f4c",
+  "invoice": "in_0193b8f2c1a87d3e9f4d",
+  "credit_note": "cn_0193b8f2c1a87d3e9f4e",
+  "refund": "re_0193b8f2c1a87d3e9f4f",
+  "amount": "766",
+  "currency": "EUR",
+  "immediate_performance": {
+    "terms_version": "2026-12-01",
+    "accepted_at": 1793750400
+  },
+  "created": 1793923200
+}
+```
+
+## Returned by
+
+- [`POST /v1/checkout_sessions/{id}/withdraw`](/reference/checkout-sessions#withdraw-from-a-one-time-purchase-eu-right-of-withdrawal) — Withdraw from a one-time purchase (EU right of withdrawal)
+- [`POST /v1/subscriptions/{id}/withdraw`](/reference/subscriptions#withdraw-from-a-subscription-eu-right-of-withdrawal) — Withdraw from a subscription (EU right of withdrawal)

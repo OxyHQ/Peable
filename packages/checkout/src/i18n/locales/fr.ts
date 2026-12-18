@@ -46,6 +46,10 @@ export default {
   selectOption: 'Choisissez une option',
   consentPrefix: 'J’accepte les',
   termsLink: 'conditions d’utilisation',
+  immediatePerformancePayment:
+    'Je veux un accès immédiat et je comprends que je perds mon droit de rétractation dès qu’il commence.',
+  immediatePerformanceSubscription:
+    'Je veux que le service commence immédiatement et je comprends que, si je me rétracte dans les 14 jours, je paie le temps déjà utilisé.',
   errSessionChanged: 'Cette commande a changé. Rechargez la page et réessayez.',
   errRateLimited: 'Trop de requêtes. Patientez un instant et réessayez.',
   errOffline: 'Vous semblez hors ligne. Vérifiez votre connexion et réessayez.',
@@ -177,6 +181,8 @@ export default {
   cancelNow: 'Résilier maintenant',
   cancelSubscription: 'Résilier l’abonnement',
   keepSubscription: 'Conserver l’abonnement',
+  withdraw: 'Me rétracter et être remboursé',
+  withdrawUntil: 'Vous pouvez vous rétracter jusqu’au {date}',
   switchTo: 'Passer à {plan}',
   cardOnFile: '{brand} •••• {last4} (expire {month}/{year})',
   noCardOnFile: 'Aucune carte enregistrée.',

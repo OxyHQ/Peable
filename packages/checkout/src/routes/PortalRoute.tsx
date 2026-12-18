@@ -185,6 +185,18 @@ function PortalPage() {
                 {t('keepSubscription')}
               </button>
             ) : null}
+            {subscription.withdrawable_until !== null ? (
+              <p>
+                {t('withdrawUntil', { date: formatDate(subscription.withdrawable_until) })}{' '}
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void act('withdraw', { subscription: subscription.id })}
+                >
+                  {t('withdraw')}
+                </button>
+              </p>
+            ) : null}
             {features.subscription_update.enabled &&
             subscription.items.length === 1 &&
             session.plans.length > 0 ? (

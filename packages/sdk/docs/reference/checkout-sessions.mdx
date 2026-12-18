@@ -18,6 +18,7 @@ generated: "by bun run generate:api-docs from docs/openapi.json; do not edit"
 | [`GET /v1/checkout_sessions/{id}/public`](#retrieve-a-checkout-session-as-its-payer) | Retrieve a Checkout Session as its payer |
 | [`POST /v1/checkout_sessions/{id}/public`](#update-a-checkout-session-as-its-payer) | Update a Checkout Session as its payer |
 | [`POST /v1/checkout_sessions/{id}/public/confirm`](#confirm-a-checkout-session-as-its-payer) | Confirm a Checkout Session as its payer |
+| [`POST /v1/checkout_sessions/{id}/withdraw`](#withdraw-from-a-one-time-purchase-eu-right-of-withdrawal) | Withdraw from a one-time purchase (EU right of withdrawal) |
 
 ## Create a Checkout Session
 
@@ -76,6 +77,8 @@ generated: "by bun run generate:api-docs from docs/openapi.json; do not edit"
 | `tax_id_collection[enabled]` **required** | boolean |  |
 | `consent_collection` | object |  |
 | `consent_collection[terms_of_service]` | string | One of `none`, `required`. |
+| `consent_collection[immediate_performance]` | object | EU consumer law for digital content and services (ADR 0027 D9): checkout shows a required, unticked checkbox by which the payer expressly asks for immediate start and acknowledges losing (one-time purchase) or limiting (subscription) their 14-day right of withdrawal; confirm is refused without it. `terms_version` is your own reference to the terms they accept. The acceptance is recorded on the session (`consent.immediate_performance`) and copied to its payment and subscription, so `POST /v1/subscriptions/{id}/withdraw` refunds pro rata. `payment` and `subscription` mode. |
+| `consent_collection[immediate_performance][terms_version]` **required** | string | Matches `^[A-Za-z0-9._-]{1,80}$`. |
 | `custom_fields` | array of object | At most 3 items. |
 | `custom_fields[][key]` **required** | string | Matches `^[A-Za-z0-9_]{1,200}$`. |
 | `custom_fields[][label]` **required** | object |  |
@@ -732,6 +735,7 @@ Quantities, promotion code, the payer's details. Authorized by the session's `cl
 | `custom_fields[][value]` **required** | string | At most 255 characters. |
 | `consent` | object |  |
 | `consent[terms_of_service]` | `"accepted"` |  |
+| `consent[immediate_performance]` | `"accepted"` | The payer ticked the immediate-performance checkbox (`consent_collection.immediate_performance`); recorded with the time and the terms version. |
 
 **Response `200`**
 
@@ -764,5 +768,54 @@ Locks the order and creates its payment (or setup): the answer carries `payment_
 **Response `200`**
 
 Returns [CheckoutSessionPublic](/reference/objects/checkout-session-public).
+
+Errors answer the error envelope with the HTTP status and `error.type` of the failure ([error codes](/errors)).
+
+## Withdraw from a one-time purchase (EU right of withdrawal)
+
+`POST /v1/checkout_sessions/{id}/withdraw`
+
+A paid `payment`-mode session, within 14 days of its payment: refunds the payment in full, with its tax reversal. 409 `withdrawal_waived` when the payer asked for immediate performance (`consent.immediate_performance`): delivered digital content has no withdrawal. Repeating it answers the same withdrawal. A Peable extension (ADR 0027 D9); anything the purchase granted in your app is yours to take back.
+
+- **Authentication:** [Oxy service token (EdDSA JWT)](/reference#oxy-service-token-eddsa-jwt)
+- **Scope:** `payments:write`
+- **SDK:** `peable.checkout.sessions.withdraw()`
+
+**Parameters**
+
+| Name | In | Type | Description |
+| --- | --- | --- | --- |
+| `id` **required** | path | string | The Checkout Session (`cs_…`). |
+| `Idempotency-Key` | header | string | Makes a retry safe: the same key with the same request answers the stored response for 24 hours (ADR 0014 D3). The SDK sends one on every POST. At most 255 characters. |
+| `Peable-Version` | header | string | The wire date the caller was written against. Only `2026-11-03` exists. |
+
+**Request body** (`application/json`)
+
+
+
+**Response `200`**
+
+Returns [Withdrawal](/reference/objects/withdrawal).
+
+```json
+{
+  "id": "wdr_0193b8f2c1a87d3e9f60",
+  "object": "withdrawal",
+  "livemode": false,
+  "subscription": "sub_0193b8f2c1a87d3e9f4b",
+  "checkout_session": null,
+  "payment_intent": "pi_0193b8f2c1a87d3e9f4c",
+  "invoice": "in_0193b8f2c1a87d3e9f4d",
+  "credit_note": "cn_0193b8f2c1a87d3e9f4e",
+  "refund": "re_0193b8f2c1a87d3e9f4f",
+  "amount": "766",
+  "currency": "EUR",
+  "immediate_performance": {
+    "terms_version": "2026-12-01",
+    "accepted_at": 1793750400
+  },
+  "created": 1793923200
+}
+```
 
 Errors answer the error envelope with the HTTP status and `error.type` of the failure ([error codes](/errors)).

@@ -44,6 +44,7 @@ const SESSION: PublicPortalSession = {
       cancel_at: null,
       trial_end: null,
       collection_method: 'charge_automatically',
+      withdrawable_until: null,
       items: [
         {
           id: 'si_1',
@@ -151,6 +152,32 @@ test('cancels at period end, then offers to keep it', async () => {
       body: { subscription: 'sub_1' },
     },
   ]);
+});
+
+test('offers the EU withdrawal while its window is open, whatever the configuration', async () => {
+  respond({
+    ...SESSION,
+    features: {
+      ...SESSION.features,
+      subscription_cancel: { enabled: false, mode: 'at_period_end', proration_behavior: 'none' },
+    },
+    subscriptions: SESSION.subscriptions.map((s) => ({ ...s, withdrawable_until: 1_801_000_000 })),
+  });
+  renderRoute();
+  expect(await screen.findByText(/You can withdraw until/)).toBeDefined();
+  expect(screen.queryByRole('button', { name: 'Cancel subscription' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Withdraw and get a refund' }));
+  await waitFor(() => expect(posts.length).toBe(1));
+  expect(posts[0]).toEqual({
+    url: expect.stringContaining('/v1/billing_portal/public/bps_tok_x/withdraw'),
+    body: { subscription: 'sub_1' },
+  });
+});
+
+test('offers no withdrawal once the window is closed', async () => {
+  renderRoute();
+  await screen.findByText('Basic');
+  expect(screen.queryByRole('button', { name: 'Withdraw and get a refund' })).toBeNull();
 });
 
 test('switches plan to one the configuration offers', async () => {

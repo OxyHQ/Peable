@@ -452,6 +452,85 @@ export async function reverseInvoiceTax(
   });
 }
 
+/**
+ * Issue a credit note against `invoice` (locked by the caller) in the caller's
+ * transaction: the note, the invoice's credited totals, a balance credit, the
+ * tax reversal and `credit_note.created`. A refund it names is the caller's to
+ * make — `createCreditNote` after the commit, a withdrawal in the same
+ * transaction (`reserveRefundIn`, ADR 0027 D9).
+ */
+export async function issueCreditNoteIn(
+  tx: Transaction,
+  merchant: MerchantRow,
+  invoice: InvoiceRow,
+  input: CreditNoteInput,
+): Promise<CreditNoteRow> {
+  const planned = await plan(tx, invoice, input);
+  const now = await engineNow(tx, invoice.testClockId);
+  const sequence = (await listInvoiceCreditNotes(tx, invoice.id)).length + 1;
+  const row = await insertCreditNote(
+    tx,
+    {
+      publicId: newId('cn'),
+      merchantId: merchant.id,
+      invoiceId: invoice.id,
+      customerId: invoice.customerId,
+      number: `${invoice.number}-CN-${String(sequence).padStart(2, '0')}`,
+      type: planned.type,
+      reason: input.reason ?? null,
+      currency: invoice.currency,
+      subtotal: planned.subtotal.toString(),
+      tax: planned.tax.toString(),
+      total: planned.total.toString(),
+      refundAmount: planned.refund.toString(),
+      creditAmount: planned.credit.toString(),
+      outOfBandAmount: planned.outOfBand.toString(),
+      memo: input.memo ?? null,
+      metadata: input.metadata,
+    },
+    planned.lines.map((line) => ({
+      type: line.type,
+      invoiceLineItemId: line.invoiceLineItemId,
+      description: line.description,
+      quantity: line.quantity,
+      amount: line.amount.toString(),
+      taxAmount: line.taxAmount.toString(),
+    })),
+  );
+  if (planned.type === 'pre_payment') {
+    const credited = BigInt(invoice.prePaymentCreditNotesAmount) + planned.total;
+    let after = await patchInvoice(tx, invoice, {
+      prePaymentCreditNotesAmount: credited.toString(),
+    });
+    const remaining = BigInt(after.amountDue) - BigInt(after.amountPaid) - credited;
+    if (remaining <= 0n) after = await markInvoicePaid(tx, after, now, { amountPaid: 0n });
+  } else {
+    await patchInvoice(tx, invoice, {
+      postPaymentCreditNotesAmount: (
+        BigInt(invoice.postPaymentCreditNotesAmount) + planned.total
+      ).toString(),
+    });
+    if (planned.credit > 0n) {
+      const written = await recordBalanceTransaction(tx, {
+        publicId: newId('cbtxn'),
+        merchantId: merchant.id,
+        customerId: invoice.customerId,
+        type: 'credit_note',
+        amount: -planned.credit,
+        currency: invoice.currency,
+        invoiceId: invoice.id,
+        creditNoteId: row.id,
+      });
+      if (typeof written === 'string')
+        throw new Error(`balance refused the credit note: ${written}`);
+    }
+    await reverseInvoiceTax(tx, invoice, row.publicId, planned.total, now);
+  }
+  const [dto] = await renderCreditNotes(tx, [row]);
+  if (dto) await recordBillingEvent(tx, merchant.id, 'credit_note.created', dto);
+  return row;
+}
+
 export async function createCreditNote(
   merchant: MerchantRow,
   input: CreditNoteInput,
@@ -467,70 +546,7 @@ export async function createCreditNote(
   const note = await db.transaction(async (tx) => {
     const invoice = await lockInvoice(tx, found.id);
     if (!invoice) throw missing('invoice');
-    const planned = await plan(tx, invoice, input);
-    const now = await engineNow(tx, invoice.testClockId);
-    const sequence = (await listInvoiceCreditNotes(tx, invoice.id)).length + 1;
-    const row = await insertCreditNote(
-      tx,
-      {
-        publicId: newId('cn'),
-        merchantId: merchant.id,
-        invoiceId: invoice.id,
-        customerId: invoice.customerId,
-        number: `${invoice.number}-CN-${String(sequence).padStart(2, '0')}`,
-        type: planned.type,
-        reason: input.reason ?? null,
-        currency: invoice.currency,
-        subtotal: planned.subtotal.toString(),
-        tax: planned.tax.toString(),
-        total: planned.total.toString(),
-        refundAmount: planned.refund.toString(),
-        creditAmount: planned.credit.toString(),
-        outOfBandAmount: planned.outOfBand.toString(),
-        memo: input.memo ?? null,
-        metadata: input.metadata,
-      },
-      planned.lines.map((line) => ({
-        type: line.type,
-        invoiceLineItemId: line.invoiceLineItemId,
-        description: line.description,
-        quantity: line.quantity,
-        amount: line.amount.toString(),
-        taxAmount: line.taxAmount.toString(),
-      })),
-    );
-    if (planned.type === 'pre_payment') {
-      const credited = BigInt(invoice.prePaymentCreditNotesAmount) + planned.total;
-      let after = await patchInvoice(tx, invoice, {
-        prePaymentCreditNotesAmount: credited.toString(),
-      });
-      const remaining = BigInt(after.amountDue) - BigInt(after.amountPaid) - credited;
-      if (remaining <= 0n) after = await markInvoicePaid(tx, after, now, { amountPaid: 0n });
-    } else {
-      await patchInvoice(tx, invoice, {
-        postPaymentCreditNotesAmount: (
-          BigInt(invoice.postPaymentCreditNotesAmount) + planned.total
-        ).toString(),
-      });
-      if (planned.credit > 0n) {
-        const written = await recordBalanceTransaction(tx, {
-          publicId: newId('cbtxn'),
-          merchantId: merchant.id,
-          customerId: invoice.customerId,
-          type: 'credit_note',
-          amount: -planned.credit,
-          currency: invoice.currency,
-          invoiceId: invoice.id,
-          creditNoteId: row.id,
-        });
-        if (typeof written === 'string')
-          throw new Error(`balance refused the credit note: ${written}`);
-      }
-      await reverseInvoiceTax(tx, invoice, row.publicId, planned.total, now);
-    }
-    const [dto] = await renderCreditNotes(tx, [row]);
-    if (dto) await recordBillingEvent(tx, merchant.id, 'credit_note.created', dto);
-    return row;
+    return issueCreditNoteIn(tx, merchant, invoice, input);
   });
   kickWebhookOutbox();
   if (BigInt(note.refundAmount) > 0n) {

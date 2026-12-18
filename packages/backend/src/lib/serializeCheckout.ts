@@ -30,7 +30,11 @@ import type {
 } from '../db/payments/checkoutSessionRepository';
 import type { PaymentLinkRow } from '../db/payments/paymentLinkRepository';
 import type { MerchantRow } from '../db/merchants/merchantRepository';
-import type { StoredCheckoutCollection, StoredCustomField } from '../db/schema/payments';
+import type {
+  StoredCheckoutCollection,
+  StoredCheckoutConsent,
+  StoredCustomField,
+} from '../db/schema/payments';
 import { oxy } from '../oxy';
 import { substituteSessionId } from '../services/checkout/params';
 import { toContributionDetails } from './serialize';
@@ -69,6 +73,30 @@ function collectionView(collection: StoredCheckoutCollection | null) {
     consent_collection: collection?.termsOfService
       ? { terms_of_service: 'required' as const }
       : null,
+  };
+}
+
+/**
+ * A session's `consent_collection`: a link's, plus `immediate_performance`
+ * (ADR 0027 D9), which only a session asks for.
+ */
+function sessionConsentCollection(
+  collection: StoredCheckoutCollection | null,
+): CheckoutSession['consent_collection'] {
+  const immediate = collection?.immediatePerformance;
+  if (!collection?.termsOfService && !immediate) return null;
+  return {
+    terms_of_service: collection?.termsOfService ? 'required' : 'none',
+    immediate_performance: immediate ? { terms_version: immediate.termsVersion } : null,
+  };
+}
+
+/** A session's `consent`, every key present (older rows lack `immediate_performance`). */
+function consentView(consent: StoredCheckoutConsent | null): CheckoutSession['consent'] {
+  if (consent === null) return null;
+  return {
+    terms_of_service: consent.terms_of_service,
+    immediate_performance: consent.immediate_performance ?? null,
   };
 }
 
@@ -128,9 +156,10 @@ export function toCheckoutSessionDTO(row: CheckoutSessionRow): CheckoutSession {
     customer_details: row.customerDetails,
     contact_collection: row.collection?.contactCollection ?? 'email',
     ...collectionView(row.collection),
+    consent_collection: sessionConsentCollection(row.collection),
     shipping_details: row.shippingDetails,
     custom_fields: row.customFields.map(toCustomFieldDTO),
-    consent: row.consent,
+    consent: consentView(row.consent),
     payment_intent: row.paymentIntentPublicId,
     setup_intent: row.setupIntentPublicId,
     connected_account: row.connectedAccountPublicId,
@@ -283,9 +312,10 @@ export function toCheckoutSessionPublicDTO(view: PublicSessionView): CheckoutSes
     customer_email_locked: row.customerEmail !== null,
     contact_collection: row.collection?.contactCollection ?? 'email',
     ...collectionView(row.collection),
+    consent_collection: sessionConsentCollection(row.collection),
     shipping_details: row.shippingDetails,
     custom_fields: row.customFields.map(toCustomFieldDTO),
-    consent: row.consent,
+    consent: consentView(row.consent),
     terms_of_service_url: row.collection?.termsOfService ? view.termsOfServiceUrl : null,
     payment_intent: view.paymentIntent,
     setup_intent: view.setupIntent,

@@ -46,6 +46,10 @@ export default {
   selectOption: 'Bir seçenek seç',
   consentPrefix: 'Şunu kabul ediyorum:',
   termsLink: 'hizmet şartları',
+  immediatePerformancePayment:
+    'Erişimin hemen başlamasını istiyorum ve başladığı anda cayma hakkımı kaybettiğimi anlıyorum.',
+  immediatePerformanceSubscription:
+    'Hizmetin hemen başlamasını istiyorum ve 14 gün içinde cayarsam kullanılan süreyi ödeyeceğimi anlıyorum.',
   errSessionChanged: 'Bu sipariş değişti. Sayfayı yenileyip tekrar deneyin.',
   errRateLimited: 'Çok fazla istek. Biraz bekleyip tekrar deneyin.',
   errOffline: 'Çevrimdışı görünüyorsunuz. Bağlantınızı kontrol edip tekrar deneyin.',
@@ -174,6 +178,8 @@ export default {
   cancelNow: 'Şimdi iptal et',
   cancelSubscription: 'Aboneliği iptal et',
   keepSubscription: 'Aboneliği sürdür',
+  withdraw: 'Cayma hakkını kullan ve geri ödeme al',
+  withdrawUntil: '{date} tarihine kadar cayabilirsiniz',
   switchTo: '{plan} planına geç',
   cardOnFile: '{brand} •••• {last4} (son kullanma {month}/{year})',
   noCardOnFile: 'Kayıtlı kart yok.',

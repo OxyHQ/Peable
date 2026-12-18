@@ -840,6 +840,18 @@ export interface CheckoutSessionsResource {
     params?: QueryOf<Op<'listCheckoutSessionLineItems'>>,
     options?: RequestOptions,
   ): ListPromiseOf<Op<'listCheckoutSessionLineItems'>>;
+  /**
+   * Withdraw from a one-time purchase (EU right of withdrawal).
+   *
+   * A paid `payment`-mode session, within 14 days of its payment: refunds the payment in full, with its tax reversal. 409 `withdrawal_waived` when the payer asked for immediate performance (`consent.immediate_performance`): delivered digital content has no withdrawal. Repeating it answers the same withdrawal. A Peable extension (ADR 0027 D9); anything the purchase granted in your app is yours to take back.
+   *
+   * `POST /v1/checkout_sessions/{id}/withdraw`
+   */
+  withdraw(
+    id: string,
+    params?: BodyOf<Op<'withdrawCheckoutSession'>>,
+    options?: RequestOptions & IdempotencyOptions,
+  ): Promise<ResponseOf<Op<'withdrawCheckoutSession'>>>;
 }
 
 /**
@@ -1921,6 +1933,18 @@ export interface SubscriptionsResource {
     params: QueryOf<Op<'searchSubscriptions'>>,
     options?: RequestOptions,
   ): SearchPromiseOf<Op<'searchSubscriptions'>>;
+  /**
+   * Withdraw from a subscription (EU right of withdrawal).
+   *
+   * Within 14 days of the subscription's first paid invoice: cancels it now (no proration invoice), refunds that invoice's payment (pro rata by the time served if the payer asked for immediate performance, in full otherwise, rounded once in the currency's base unit) and issues the credit note with its tax reversal, in one operation. 409 `withdrawal_window_closed` after the window, `withdrawal_refund_unavailable` for a FairCoin payment. Repeating it answers the same withdrawal and finishes a refund an outage interrupted. A Peable extension (ADR 0027 D9).
+   *
+   * `POST /v1/subscriptions/{id}/withdraw`
+   */
+  withdraw(
+    id: string,
+    params?: BodyOf<Op<'withdrawSubscription'>>,
+    options?: RequestOptions & IdempotencyOptions,
+  ): Promise<ResponseOf<Op<'withdrawSubscription'>>>;
 }
 
 /**
@@ -5386,6 +5410,28 @@ export const ROUTE_SPECS: readonly RouteSpec[] = [
     operationId: 'deleteSubscriptionItem',
     method: 'DELETE',
     path: '/v1/subscription_items/{id}',
+    pathParams: ['id'],
+    input: 'body',
+    encoding: 'json',
+    kind: 'json',
+    account: false,
+  },
+  {
+    sdk: 'subscriptions.withdraw',
+    operationId: 'withdrawSubscription',
+    method: 'POST',
+    path: '/v1/subscriptions/{id}/withdraw',
+    pathParams: ['id'],
+    input: 'body',
+    encoding: 'json',
+    kind: 'json',
+    account: false,
+  },
+  {
+    sdk: 'checkout.sessions.withdraw',
+    operationId: 'withdrawCheckoutSession',
+    method: 'POST',
+    path: '/v1/checkout_sessions/{id}/withdraw',
     pathParams: ['id'],
     input: 'body',
     encoding: 'json',

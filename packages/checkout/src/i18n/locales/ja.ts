@@ -46,6 +46,10 @@ export default {
   selectOption: '選択してください',
   consentPrefix: '次の内容に同意します：',
   termsLink: '利用規約',
+  immediatePerformancePayment:
+    'すぐに利用を開始することを希望し、開始した時点で撤回権を失うことを理解しています。',
+  immediatePerformanceSubscription:
+    'サービスをすぐに開始することを希望し、14日以内に撤回した場合は利用済みの期間分を支払うことを理解しています。',
   errSessionChanged: 'この注文は変更されました。ページを再読み込みして、もう一度お試しください。',
   errRateLimited: 'リクエストが多すぎます。しばらく待ってからもう一度お試しください。',
   errOffline: 'オフラインのようです。接続を確認して、もう一度お試しください。',
@@ -177,6 +181,8 @@ export default {
   cancelNow: '今すぐ解約',
   cancelSubscription: 'サブスクリプションを解約',
   keepSubscription: 'サブスクリプションを継続',
+  withdraw: '撤回して返金を受ける',
+  withdrawUntil: '{date}まで撤回できます',
   switchTo: '{plan} に変更',
   cardOnFile: '{brand} •••• {last4}（有効期限 {month}/{year}）',
   noCardOnFile: '登録されているカードはありません。',

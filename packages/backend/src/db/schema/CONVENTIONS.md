@@ -1110,6 +1110,38 @@ table references them. Decisions a reader would otherwise undo:
   for `billing.credit_reservation.created|updated|settled|released|expired`, re-added
   `NOT VALID` by hand; `0143` (`post`) validates them.
 
+## Withdrawal (ADR 0027 D9)
+
+`immediate_performance_consents` and `withdrawals` (`schema/withdrawals.ts`).
+Decisions a reader would otherwise undo:
+
+- **The consent is copied, not referenced through the session.** The
+  session's `consent` jsonb is where the payer gave it; completion copies it
+  onto a row naming the payment (`payment_intent_id`, unique) and, in
+  `subscription` mode, the subscription (`subscription_id`, unique, composite
+  with `merchant_id`). A withdrawal reads the object it withdraws from, and a
+  session's `payment_intent_id` can be relinked before completion (a method
+  change), so the copy is taken only once the payment is final. Insert is
+  `ON CONFLICT DO NOTHING`: a re-recorded completion writes nothing.
+- **`terms_version` is a reference, not text** — the same pattern as the
+  contract's `TERMS_VERSION_PATTERN`, as a CHECK.
+- **One withdrawal per subscription or purchase**
+  (`withdrawals_subscription_key`, `withdrawals_checkout_session_key`), and
+  `withdrawals_object_check` makes it exactly one of them, a subscription's
+  always naming the invoice it credits and a purchase's never an invoice or a
+  credit note. The row commits with the cancellation, the credit note and the
+  refund row, so its existence IS "this was withdrawn".
+- **`(amount = '0') = (refund_id is null)`** (`withdrawals_amount_check`):
+  money is owed exactly when a refund was reserved for it; the refund's own
+  `status` says whether it went back.
+- **The immediate-performance snapshot is on the withdrawal too**
+  (`terms_version`, `accepted_at`, both or neither): the amount was computed
+  with it, and the wire shows it.
+- **Migration `0142`** is `pre` only: two new tables and their references;
+  no existing table changes shape and no event type is added (a withdrawal
+  is told by `customer.subscription.deleted`, `credit_note.created` and
+  `refund.*`, the note and the refund carrying `metadata.withdrawal`).
+
 ## Tax business compliance (ADR 0020)
 
 - **Nothing here is read by the calculator.** `tax_registration_declarations`

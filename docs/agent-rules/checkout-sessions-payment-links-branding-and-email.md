@@ -124,6 +124,17 @@ rules, each of which is easy to undo:
   platform charge (it pays sellers with transfers). There is never a fee output.
 - **`payment_intent_data.metadata` is copied to every payment a session creates**
   (each method, each quote; ADR 0021 D8) — a platform matches events by its own id.
+- **Immediate performance is the payer's express request, never assumed
+  (ADR 0027 D9).** `consent_collection.immediate_performance: { terms_version }`
+  (sessions in `payment` and `subscription` mode, every merchant, no opt-out
+  flag) renders an UNTICKED checkbox; only the payer's own `consent:
+  { immediate_performance: 'accepted' }` on `…/public` records it, as
+  `consent.immediate_performance { terms_version, accepted_at }` (the first
+  time it was given), and confirm refuses without it (`parameter_missing`,
+  `consent[immediate_performance]`). Completion copies it, in its transaction,
+  onto the payment and (through the fulfiller) the subscription
+  (`immediate_performance_consents`): a withdrawal reads it from there, never
+  from a request. A link cannot ask for it yet.
 - **`mode: 'subscription'`** is validated and refused with 400 `param: mode`
   until the billing engine calls `registerSubscriptionCheckoutFulfiller`.
 - **Payment links are over prices**; their lines are fixed once shared and only

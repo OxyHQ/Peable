@@ -168,7 +168,7 @@ test('collected fields are sent with the order, and a custom field refused by in
   const session = sessionFixture({
     billing_address_collection: 'required',
     phone_number_collection: { enabled: true },
-    consent_collection: { terms_of_service: 'required' },
+    consent_collection: { terms_of_service: 'required', immediate_performance: null },
     terms_of_service_url: 'https://merchant.example/terms',
     custom_fields: [
       {
@@ -216,6 +216,61 @@ test('collected fields are sent with the order, and a custom field refused by in
   expect(screen.getByRole('link', { name: 'terms of service' }).getAttribute('href')).toBe(
     'https://merchant.example/terms',
   );
+});
+
+test('immediate performance is an unticked checkbox, sent only once the payer ticks it (ADR 0027 D9)', async () => {
+  const session = sessionFixture({
+    mode: 'subscription',
+    consent_collection: {
+      terms_of_service: 'none',
+      immediate_performance: { terms_version: 'v3' },
+    },
+  });
+  mocks.updateCheckoutSession.mockImplementation(async () => session);
+  mocks.confirmCheckoutSession.mockImplementation(async () => {
+    throw refusal(
+      'ask for the immediate start and acknowledge the right of withdrawal',
+      'consent[immediate_performance]',
+    );
+  });
+  render(<CheckoutPage initialSession={session} clientSecret={SECRET} />);
+  const box = screen.getByRole('checkbox', {
+    name: /if I withdraw within 14 days I pay for the time already used/,
+  }) as HTMLInputElement;
+  expect(box.checked).toBe(false);
+  fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ana@example.com' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Subscribe' }));
+  // Unticked, nothing is claimed for the payer: the gateway refuses at the box.
+  expect(await screen.findByRole('alert')).toBeTruthy();
+  expect(box.getAttribute('aria-invalid')).toBe('true');
+  expect(mocks.updateCheckoutSession.mock.calls[0]?.[2]).toEqual({
+    customer_details: { email: 'ana@example.com' },
+  });
+
+  fireEvent.click(box);
+  fireEvent.click(screen.getByRole('button', { name: 'Subscribe' }));
+  await waitFor(() => expect(mocks.updateCheckoutSession).toHaveBeenCalledTimes(2));
+  expect(mocks.updateCheckoutSession.mock.calls[1]?.[2]).toEqual({
+    customer_details: { email: 'ana@example.com' },
+    consent: { immediate_performance: 'accepted' },
+  });
+});
+
+test('a one-time purchase words immediate performance as losing the right of withdrawal', () => {
+  render(
+    <CheckoutPage
+      initialSession={sessionFixture({
+        consent_collection: {
+          terms_of_service: 'none',
+          immediate_performance: { terms_version: 'v3' },
+        },
+      })}
+      clientSecret={SECRET}
+    />,
+  );
+  expect(
+    screen.getByRole('checkbox', { name: /I lose my right of withdrawal once it starts/ }),
+  ).toBeTruthy();
 });
 
 test('a locked email is shown read-only and never sent', async () => {

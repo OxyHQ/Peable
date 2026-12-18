@@ -46,6 +46,10 @@ export default {
   selectOption: 'Option wählen',
   consentPrefix: 'Ich akzeptiere die',
   termsLink: 'Nutzungsbedingungen',
+  immediatePerformancePayment:
+    'Ich möchte sofort Zugang erhalten und weiß, dass ich mein Widerrufsrecht verliere, sobald er beginnt.',
+  immediatePerformanceSubscription:
+    'Ich möchte, dass die Leistung sofort beginnt, und weiß, dass ich bei einem Widerruf innerhalb von 14 Tagen die bereits genutzte Zeit bezahle.',
   errSessionChanged: 'Diese Bestellung hat sich geändert. Seite neu laden und erneut versuchen.',
   errRateLimited: 'Zu viele Anfragen. Bitte einen Moment warten und erneut versuchen.',
   errOffline: 'Sie scheinen offline zu sein. Verbindung prüfen und erneut versuchen.',
@@ -178,6 +182,8 @@ export default {
   cancelNow: 'Jetzt kündigen',
   cancelSubscription: 'Abonnement kündigen',
   keepSubscription: 'Abonnement behalten',
+  withdraw: 'Widerrufen und Geld zurück erhalten',
+  withdrawUntil: 'Du kannst bis zum {date} widerrufen',
   switchTo: 'Zu {plan} wechseln',
   cardOnFile: '{brand} •••• {last4} (gültig bis {month}/{year})',
   noCardOnFile: 'Keine Karte hinterlegt.',

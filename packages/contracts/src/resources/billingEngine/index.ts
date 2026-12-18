@@ -10,6 +10,7 @@ import { invoiceRoutes } from './invoices';
 import { publicBillingRoutes } from './public';
 import { quoteRoutes } from './quotes';
 import { subscriptionRoutes } from './subscriptions';
+import { withdrawalRoutes } from './withdrawals';
 
 export * from './billingPortal';
 export * from './creditNotes';
@@ -21,10 +22,12 @@ export * from './invoices';
 export * from './public';
 export * from './quotes';
 export * from './subscriptions';
+export * from './withdrawals';
 
 /** Orbit's native billing engine (ADR 0018): subscriptions, invoices, credit notes, quotes, the balance ledger, billing credits (ADR 0027 D6) and the customer portal. */
 export const billingEngineRoutes = [
   ...subscriptionRoutes,
+  ...withdrawalRoutes,
   ...invoiceRoutes,
   ...invoiceItemRoutes,
   ...creditNoteRoutes,
