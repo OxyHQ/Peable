@@ -1,0 +1,43 @@
+---
+title: "CreditBalanceSummary"
+description: "The billing.credit_balance_summary object: its attributes, expandable fields and an example."
+order: 1400
+generated: "by bun run generate:api-docs from docs/openapi.json; do not edit"
+---
+
+# CreditBalanceSummary
+
+Object type: `billing.credit_balance_summary`.
+
+## Attributes
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `object` | `"billing.credit_balance_summary"` |  |
+| `livemode` | boolean | `true` in live mode, `false` in test mode. |
+| `customer` | string | The customer (`cus_…`). |
+| `balances` | array of object | One entry per credit type: the one asked for, or every type the customer was ever granted, by `lookup_key`. |
+| `balances[].credit_type` | string | The credit type (`crtyp_…`). |
+| `balances[].available_balance` | string | What can be spent now: the live grants (effective, not expired, not voided) less what was spent from them. Matches `^(0\|[1-9][0-9]*)$`. |
+| `balances[].ledger_balance` | string | The live grants less what was spent from them, counting nothing held. Equal to `available_balance` until credits can be reserved. Matches `^(0\|[1-9][0-9]*)$`. |
+
+## Example
+
+```json
+{
+  "object": "billing.credit_balance_summary",
+  "livemode": false,
+  "customer": "cus_0193b8f2c1a87d3e9f4a",
+  "balances": [
+    {
+      "credit_type": "crtyp_0193b8f2c1a87d3e9f51",
+      "available_balance": "1000",
+      "ledger_balance": "1000"
+    }
+  ]
+}
+```
+
+## Returned by
+
+- [`GET /v1/billing/credit_balance_summary`](/reference/billing-credits#a-customers-credit-balance) — A customer's credit balance

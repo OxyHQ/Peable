@@ -1,0 +1,81 @@
+---
+title: "CreditGrant"
+description: "The billing.credit_grant object: its attributes, expandable fields and an example."
+order: 1400
+generated: "by bun run generate:api-docs from docs/openapi.json; do not edit"
+---
+
+# CreditGrant
+
+Object type: `billing.credit_grant`.
+
+## Attributes
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | string |  |
+| `object` | `"billing.credit_grant"` |  |
+| `livemode` | boolean | `true` in live mode, `false` in test mode. |
+| `customer` | string \| [Customer](/reference/objects/customer) | `cus_…`, or the Customer with `expand[]=customer`. Expandable. |
+| `credit_type` | string | The credit type (`crtyp_…`) the amount is counted in. |
+| `amount` | string | How many units of `credit_type` it grants. Matches `^(0\|[1-9][0-9]*)$`. |
+| `category` | string | `paid`: bought. `promotional`: given. Neither is redeemable for money. |
+| `effective_at` | integer | From when the credits count toward the balance. |
+| `expires_at` | integer \| null | When the unspent credits lapse; `null` never. |
+| `priority` | integer | Spending order, Stripe’s: the lower is spent first. Between 0 and 100. |
+| `name` | string \| null |  |
+| `source` | object | What created the grant: `api`, a request to this API. |
+| `source.type` | string | One of `api`. |
+| `metadata` | map of string | Your own key/value pairs: at most 50 keys, keys ≤ 40 characters, values ≤ 500. |
+| `voided_at` | integer \| null | When it was voided: a voided grant no longer counts, ever. |
+| `created` | integer | Unix seconds. |
+| `updated` | integer | Unix seconds. |
+
+## Expandable fields
+
+Each is an id unless you ask for the object with `expand[]`; expansion resolves inside your own account.
+
+- `customer` → [Customer](/reference/objects/customer)
+
+## Example
+
+```json
+{
+  "id": "credgr_0193b8f2c1a87d3e9f52",
+  "object": "billing.credit_grant",
+  "livemode": false,
+  "customer": "cus_0193b8f2c1a87d3e9f4a",
+  "credit_type": "crtyp_0193b8f2c1a87d3e9f51",
+  "amount": "1000",
+  "category": "promotional",
+  "effective_at": 1793750400,
+  "expires_at": 1793836800,
+  "priority": 50,
+  "name": "Daily free credits",
+  "source": {
+    "type": "api"
+  },
+  "metadata": {},
+  "voided_at": null,
+  "created": 1793750400,
+  "updated": 1793750400
+}
+```
+
+## Returned by
+
+- [`POST /v1/billing/credit_grants`](/reference/billing-credits#create-a-credit-grant) — Create a credit grant
+- [`GET /v1/billing/credit_grants`](/reference/billing-credits#list-credit-grants) — List credit grants
+- [`GET /v1/billing/credit_grants/{id}`](/reference/billing-credits#retrieve-a-credit-grant) — Retrieve a credit grant
+- [`POST /v1/billing/credit_grants/{id}`](/reference/billing-credits#update-a-credit-grant) — Update a credit grant
+- [`POST /v1/billing/credit_grants/{id}/expire`](/reference/billing-credits#expire-a-credit-grant) — Expire a credit grant
+- [`POST /v1/billing/credit_grants/{id}/void`](/reference/billing-credits#void-a-credit-grant) — Void a credit grant
+
+## Events
+
+- [`billing.credit_grant.created`](/reference/webhook-events#billingcredit_grantcreated)
+- [`billing.credit_grant.updated`](/reference/webhook-events#billingcredit_grantupdated)
+
+## Used in
+
+[Event](/reference/objects/event)

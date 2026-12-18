@@ -66,6 +66,7 @@ export {
 } from './checkout';
 export { testClocks } from './testClocks';
 export { billingMeters } from './meters';
+export { creditGrants, creditTypes } from './credits';
 export {
   billingMeterEvents,
   billingPortalConfigurations,

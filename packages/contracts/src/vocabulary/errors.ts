@@ -186,6 +186,9 @@ export const ERROR_CODE_DESCRIPTIONS = {
   test_clock_unexpected_state: 'The test clock is advancing; wait until it is ready.',
   meter_event_customer_missing: 'The meter event names no customer of this merchant.',
   feature_lookup_key_taken: 'Another feature already uses this `lookup_key`.',
+  credit_type_lookup_key_taken: 'Another credit type already uses this `lookup_key`.',
+  credit_grant_unexpected_state:
+    'The credit grant is voided or has lapsed, so this change does not apply to it.',
   portal_feature_disabled: 'The customer portal configuration does not allow this action.',
   portal_session_expired: 'The customer portal session has expired.',
   card_declined: 'The card was declined.',

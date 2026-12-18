@@ -3,6 +3,11 @@
 // sets from its zod-free vocabulary.
 export {
   BILLING_SETTINGS_LIMITS,
+  CREDIT_GRANT_CATEGORIES,
+  CREDIT_GRANT_PRIORITY,
+  CREDIT_GRANT_SOURCE_TYPES,
+  type CreditGrantCategory,
+  type CreditGrantSourceType,
   DUNNING_FINAL_ACTIONS,
   DUNNING_INVOICE_ACTIONS,
   type DunningFinalAction,
@@ -28,8 +33,17 @@ export type {
   BillingSettings,
   CreateBillingMeterEventParams,
   CreateBillingMeterParams,
+  CreateCreditGrantParams,
+  CreateCreditTypeParams,
   CreateEntitlementFeatureParams,
   CreateTestClockParams,
+  CreditBalanceSummary,
+  CreditBalanceSummaryParams,
+  CreditGrant,
+  CreditGrantActionParams,
+  CreditGrantListParams,
+  CreditType,
+  CreditTypeListParams,
   DeletedProductFeature,
   DeletedTestClock,
   EntitlementFeature,
@@ -40,6 +54,8 @@ export type {
   TestClockListParams,
   UpdateBillingMeterParams,
   UpdateBillingSettingsParams,
+  UpdateCreditGrantParams,
+  UpdateCreditTypeParams,
   UpdateEntitlementFeatureParams,
 } from '@peable.to/contracts';
 

@@ -1,0 +1,596 @@
+---
+title: "Billing credits"
+description: "The Billing credits endpoints of the Peable API."
+order: 906
+generated: "by bun run generate:api-docs from docs/openapi.json; do not edit"
+---
+
+# Billing credits
+
+| Endpoint | Summary |
+| --- | --- |
+| [`GET /v1/billing/credit_balance_summary`](#a-customers-credit-balance) | A customer's credit balance |
+| [`POST /v1/billing/credit_grants`](#create-a-credit-grant) | Create a credit grant |
+| [`GET /v1/billing/credit_grants`](#list-credit-grants) | List credit grants |
+| [`GET /v1/billing/credit_grants/{id}`](#retrieve-a-credit-grant) | Retrieve a credit grant |
+| [`POST /v1/billing/credit_grants/{id}`](#update-a-credit-grant) | Update a credit grant |
+| [`POST /v1/billing/credit_grants/{id}/expire`](#expire-a-credit-grant) | Expire a credit grant |
+| [`POST /v1/billing/credit_grants/{id}/void`](#void-a-credit-grant) | Void a credit grant |
+| [`POST /v1/billing/credit_types`](#create-a-credit-type) | Create a credit type |
+| [`GET /v1/billing/credit_types`](#list-credit-types) | List credit types |
+| [`GET /v1/billing/credit_types/{id}`](#retrieve-a-credit-type) | Retrieve a credit type |
+| [`POST /v1/billing/credit_types/{id}`](#update-a-credit-type) | Update a credit type |
+
+## A customer's credit balance
+
+`GET /v1/billing/credit_balance_summary`
+
+Per credit type: the live grants (effective, not expired, not voided, on the customer's clock) less what was spent from them.
+
+- **Authentication:** [Oxy service token (EdDSA JWT)](/reference#oxy-service-token-eddsa-jwt)
+- **Scope:** `payments:read`
+- **SDK:** `peable.billing.creditBalanceSummary.retrieve()`
+
+**Parameters**
+
+| Name | In | Type | Description |
+| --- | --- | --- | --- |
+| `customer` **required** | query | string | The customer (`cus_…`). 1–255 characters. |
+| `credit_type` | query | string | Only this credit type (`crtyp_…`); absent, every type the customer was granted. 1–255 characters. |
+| `Peable-Version` | header | string | The wire date the caller was written against. Only `2026-11-03` exists. |
+
+**Response `200`**
+
+Returns [CreditBalanceSummary](/reference/objects/credit-balance-summary).
+
+```json
+{
+  "object": "billing.credit_balance_summary",
+  "livemode": false,
+  "customer": "cus_0193b8f2c1a87d3e9f4a",
+  "balances": [
+    {
+      "credit_type": "crtyp_0193b8f2c1a87d3e9f51",
+      "available_balance": "1000",
+      "ledger_balance": "1000"
+    }
+  ]
+}
+```
+
+Errors answer the error envelope with the HTTP status and `error.type` of the failure ([error codes](/errors)).
+
+## Create a credit grant
+
+`POST /v1/billing/credit_grants`
+
+Gives the customer `amount` units of `credit_type`. Records `billing.credit_grant.created`.
+
+- **Authentication:** [Oxy service token (EdDSA JWT)](/reference#oxy-service-token-eddsa-jwt)
+- **Scope:** `payments:write`
+- **SDK:** `peable.billing.creditGrants.create()`
+
+**Parameters**
+
+| Name | In | Type | Description |
+| --- | --- | --- | --- |
+| `Idempotency-Key` | header | string | Makes a retry safe: the same key with the same request answers the stored response for 24 hours (ADR 0014 D3). The SDK sends one on every POST. At most 255 characters. |
+| `Peable-Version` | header | string | The wire date the caller was written against. Only `2026-11-03` exists. |
+
+**Request body** (`application/json`)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `customer` **required** | string | The customer (`cus_…`) the credits are for. 1–255 characters. |
+| `credit_type` **required** | string | The credit type (`crtyp_…`) they are counted in. 1–255 characters. |
+| `amount` **required** | string | How many units of `credit_type`: a positive integer string. Matches `^[1-9][0-9]{0,29}$`. |
+| `category` **required** | string | One of `paid`, `promotional`. |
+| `effective_at` | integer | Default now (the customer's clock). Between 0 and 253402300799. |
+| `expires_at` | integer | After `effective_at` and in the future. Absent: the credits never lapse. Between 0 and 253402300799. |
+| `priority` | integer | Default 50. The lower is spent first. Between 0 and 100. |
+| `name` | string | 1–100 characters. |
+| `metadata` | map of string | At most 50 keys; keys ≤ 40 characters, values ≤ 500. |
+| `expand` | array of string | Dot paths of references to replace with the objects they name (at most four levels; `data.`-prefixed on a list). At most 20 items. |
+
+**Response `200`**
+
+Returns [CreditGrant](/reference/objects/credit-grant).
+
+```json
+{
+  "id": "credgr_0193b8f2c1a87d3e9f52",
+  "object": "billing.credit_grant",
+  "livemode": false,
+  "customer": "cus_0193b8f2c1a87d3e9f4a",
+  "credit_type": "crtyp_0193b8f2c1a87d3e9f51",
+  "amount": "1000",
+  "category": "promotional",
+  "effective_at": 1793750400,
+  "expires_at": 1793836800,
+  "priority": 50,
+  "name": "Daily free credits",
+  "source": {
+    "type": "api"
+  },
+  "metadata": {},
+  "voided_at": null,
+  "created": 1793750400,
+  "updated": 1793750400
+}
+```
+
+**Expandable** with `expand[]` (dot paths chain into an expanded object's own fields, at most four levels):
+
+- `customer` → [Customer](/reference/objects/customer)
+
+Errors answer the error envelope with the HTTP status and `error.type` of the failure ([error codes](/errors)).
+
+## List credit grants
+
+`GET /v1/billing/credit_grants`
+
+- **Authentication:** [Oxy service token (EdDSA JWT)](/reference#oxy-service-token-eddsa-jwt)
+- **Scope:** `payments:read`
+- **SDK:** `peable.billing.creditGrants.list()`
+
+**Parameters**
+
+| Name | In | Type | Description |
+| --- | --- | --- | --- |
+| `limit` | query | integer | Between 1 and 100. Default `10`. |
+| `starting_after` | query | string | The id of the LAST object of the previous page: the next page is older. 1–255 characters. |
+| `ending_before` | query | string | The id of the FIRST object of the current page: the page returned is newer. 1–255 characters. |
+| `created` | query | integer \| object | Unix seconds: exactly one second, or a range with `gt`, `gte`, `lt`, `lte`. |
+| `created[gt]` | query | integer |  |
+| `created[gte]` | query | integer |  |
+| `created[lt]` | query | integer |  |
+| `created[lte]` | query | integer |  |
+| `expand[]` | query | array of string | Dot paths of references to replace with the objects they name (at most four levels; `data.`-prefixed on a list). At most 20 items. |
+| `customer` | query | string | Only this customer’s grants (`cus_…`). 1–255 characters. |
+| `credit_type` | query | string | Only grants of this credit type (`crtyp_…`). 1–255 characters. |
+| `Peable-Version` | header | string | The wire date the caller was written against. Only `2026-11-03` exists. |
+
+**Response `200`**
+
+A list (`object: "list"`) whose `data` holds [CreditGrant](/reference/objects/credit-grant) objects, newest first.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `object` | `"list"` |  |
+| `data` | array of [CreditGrant](/reference/objects/credit-grant) |  |
+| `has_more` | boolean | Whether another page exists in the direction this one was read. |
+| `url` | string | The path that was listed. |
+
+```json
+{
+  "object": "list",
+  "data": [
+    {
+      "id": "credgr_0193b8f2c1a87d3e9f52",
+      "object": "billing.credit_grant",
+      "livemode": false,
+      "customer": "cus_0193b8f2c1a87d3e9f4a",
+      "credit_type": "crtyp_0193b8f2c1a87d3e9f51",
+      "amount": "1000",
+      "category": "promotional",
+      "effective_at": 1793750400,
+      "expires_at": 1793836800,
+      "priority": 50,
+      "name": "Daily free credits",
+      "source": {
+        "type": "api"
+      },
+      "metadata": {},
+      "voided_at": null,
+      "created": 1793750400,
+      "updated": 1793750400
+    }
+  ],
+  "has_more": false,
+  "url": "/v1/billing/credit_grants"
+}
+```
+
+**Expandable** with `expand[]` (dot paths chain into an expanded object's own fields, at most four levels):
+
+- `data.customer` → [Customer](/reference/objects/customer)
+
+Errors answer the error envelope with the HTTP status and `error.type` of the failure ([error codes](/errors)).
+
+## Retrieve a credit grant
+
+`GET /v1/billing/credit_grants/{id}`
+
+- **Authentication:** [Oxy service token (EdDSA JWT)](/reference#oxy-service-token-eddsa-jwt)
+- **Scope:** `payments:read`
+- **SDK:** `peable.billing.creditGrants.retrieve()`
+
+**Parameters**
+
+| Name | In | Type | Description |
+| --- | --- | --- | --- |
+| `id` **required** | path | string | The credit grant (`credgr_…`). |
+| `expand[]` | query | array of string | Dot paths of references to replace with the objects they name (at most four levels; `data.`-prefixed on a list). At most 20 items. |
+| `Peable-Version` | header | string | The wire date the caller was written against. Only `2026-11-03` exists. |
+
+**Response `200`**
+
+Returns [CreditGrant](/reference/objects/credit-grant).
+
+```json
+{
+  "id": "credgr_0193b8f2c1a87d3e9f52",
+  "object": "billing.credit_grant",
+  "livemode": false,
+  "customer": "cus_0193b8f2c1a87d3e9f4a",
+  "credit_type": "crtyp_0193b8f2c1a87d3e9f51",
+  "amount": "1000",
+  "category": "promotional",
+  "effective_at": 1793750400,
+  "expires_at": 1793836800,
+  "priority": 50,
+  "name": "Daily free credits",
+  "source": {
+    "type": "api"
+  },
+  "metadata": {},
+  "voided_at": null,
+  "created": 1793750400,
+  "updated": 1793750400
+}
+```
+
+**Expandable** with `expand[]` (dot paths chain into an expanded object's own fields, at most four levels):
+
+- `customer` → [Customer](/reference/objects/customer)
+
+Errors answer the error envelope with the HTTP status and `error.type` of the failure ([error codes](/errors)).
+
+## Update a credit grant
+
+`POST /v1/billing/credit_grants/{id}`
+
+Only `expires_at` and `metadata` change. Records `billing.credit_grant.updated`.
+
+- **Authentication:** [Oxy service token (EdDSA JWT)](/reference#oxy-service-token-eddsa-jwt)
+- **Scope:** `payments:write`
+- **SDK:** `peable.billing.creditGrants.update()`
+
+**Parameters**
+
+| Name | In | Type | Description |
+| --- | --- | --- | --- |
+| `id` **required** | path | string | The credit grant (`credgr_…`). |
+| `Idempotency-Key` | header | string | Makes a retry safe: the same key with the same request answers the stored response for 24 hours (ADR 0014 D3). The SDK sends one on every POST. At most 255 characters. |
+| `Peable-Version` | header | string | The wire date the caller was written against. Only `2026-11-03` exists. |
+
+**Request body** (`application/json`)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `expires_at` | integer \| `""` | In the future; `''` removes the expiry. Not on a voided or lapsed grant. Between 0 and 253402300799. |
+| `metadata` | map of string | At most 50 keys; keys ≤ 40 characters, values ≤ 500. |
+| `expand` | array of string | Dot paths of references to replace with the objects they name (at most four levels; `data.`-prefixed on a list). At most 20 items. |
+
+**Response `200`**
+
+Returns [CreditGrant](/reference/objects/credit-grant).
+
+```json
+{
+  "id": "credgr_0193b8f2c1a87d3e9f52",
+  "object": "billing.credit_grant",
+  "livemode": false,
+  "customer": "cus_0193b8f2c1a87d3e9f4a",
+  "credit_type": "crtyp_0193b8f2c1a87d3e9f51",
+  "amount": "1000",
+  "category": "promotional",
+  "effective_at": 1793750400,
+  "expires_at": 1793836800,
+  "priority": 50,
+  "name": "Daily free credits",
+  "source": {
+    "type": "api"
+  },
+  "metadata": {},
+  "voided_at": null,
+  "created": 1793750400,
+  "updated": 1793750400
+}
+```
+
+**Expandable** with `expand[]` (dot paths chain into an expanded object's own fields, at most four levels):
+
+- `customer` → [Customer](/reference/objects/customer)
+
+Errors answer the error envelope with the HTTP status and `error.type` of the failure ([error codes](/errors)).
+
+## Expire a credit grant
+
+`POST /v1/billing/credit_grants/{id}/expire`
+
+Sets `expires_at` to now (the customer's clock): its unspent credits lapse. Records `billing.credit_grant.updated`.
+
+- **Authentication:** [Oxy service token (EdDSA JWT)](/reference#oxy-service-token-eddsa-jwt)
+- **Scope:** `payments:write`
+- **SDK:** `peable.billing.creditGrants.expire()`
+
+**Parameters**
+
+| Name | In | Type | Description |
+| --- | --- | --- | --- |
+| `id` **required** | path | string | The credit grant (`credgr_…`). |
+| `Idempotency-Key` | header | string | Makes a retry safe: the same key with the same request answers the stored response for 24 hours (ADR 0014 D3). The SDK sends one on every POST. At most 255 characters. |
+| `Peable-Version` | header | string | The wire date the caller was written against. Only `2026-11-03` exists. |
+
+**Request body** (`application/json`)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `expand` | array of string | Dot paths of references to replace with the objects they name (at most four levels; `data.`-prefixed on a list). At most 20 items. |
+
+**Response `200`**
+
+Returns [CreditGrant](/reference/objects/credit-grant).
+
+```json
+{
+  "id": "credgr_0193b8f2c1a87d3e9f52",
+  "object": "billing.credit_grant",
+  "livemode": false,
+  "customer": "cus_0193b8f2c1a87d3e9f4a",
+  "credit_type": "crtyp_0193b8f2c1a87d3e9f51",
+  "amount": "1000",
+  "category": "promotional",
+  "effective_at": 1793750400,
+  "expires_at": 1793836800,
+  "priority": 50,
+  "name": "Daily free credits",
+  "source": {
+    "type": "api"
+  },
+  "metadata": {},
+  "voided_at": null,
+  "created": 1793750400,
+  "updated": 1793750400
+}
+```
+
+**Expandable** with `expand[]` (dot paths chain into an expanded object's own fields, at most four levels):
+
+- `customer` → [Customer](/reference/objects/customer)
+
+Errors answer the error envelope with the HTTP status and `error.type` of the failure ([error codes](/errors)).
+
+## Void a credit grant
+
+`POST /v1/billing/credit_grants/{id}/void`
+
+The grant no longer counts, ever. Records `billing.credit_grant.updated`.
+
+- **Authentication:** [Oxy service token (EdDSA JWT)](/reference#oxy-service-token-eddsa-jwt)
+- **Scope:** `payments:write`
+- **SDK:** `peable.billing.creditGrants.voidGrant()`
+
+**Parameters**
+
+| Name | In | Type | Description |
+| --- | --- | --- | --- |
+| `id` **required** | path | string | The credit grant (`credgr_…`). |
+| `Idempotency-Key` | header | string | Makes a retry safe: the same key with the same request answers the stored response for 24 hours (ADR 0014 D3). The SDK sends one on every POST. At most 255 characters. |
+| `Peable-Version` | header | string | The wire date the caller was written against. Only `2026-11-03` exists. |
+
+**Request body** (`application/json`)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `expand` | array of string | Dot paths of references to replace with the objects they name (at most four levels; `data.`-prefixed on a list). At most 20 items. |
+
+**Response `200`**
+
+Returns [CreditGrant](/reference/objects/credit-grant).
+
+```json
+{
+  "id": "credgr_0193b8f2c1a87d3e9f52",
+  "object": "billing.credit_grant",
+  "livemode": false,
+  "customer": "cus_0193b8f2c1a87d3e9f4a",
+  "credit_type": "crtyp_0193b8f2c1a87d3e9f51",
+  "amount": "1000",
+  "category": "promotional",
+  "effective_at": 1793750400,
+  "expires_at": 1793836800,
+  "priority": 50,
+  "name": "Daily free credits",
+  "source": {
+    "type": "api"
+  },
+  "metadata": {},
+  "voided_at": null,
+  "created": 1793750400,
+  "updated": 1793750400
+}
+```
+
+**Expandable** with `expand[]` (dot paths chain into an expanded object's own fields, at most four levels):
+
+- `customer` → [Customer](/reference/objects/customer)
+
+Errors answer the error envelope with the HTTP status and `error.type` of the failure ([error codes](/errors)).
+
+## Create a credit type
+
+`POST /v1/billing/credit_types`
+
+The unit an app counts its credits in. Its `lookup_key` is never reused.
+
+- **Authentication:** [Oxy service token (EdDSA JWT)](/reference#oxy-service-token-eddsa-jwt)
+- **Scope:** `payments:write`
+- **SDK:** `peable.billing.creditTypes.create()`
+
+**Parameters**
+
+| Name | In | Type | Description |
+| --- | --- | --- | --- |
+| `Idempotency-Key` | header | string | Makes a retry safe: the same key with the same request answers the stored response for 24 hours (ADR 0014 D3). The SDK sends one on every POST. At most 255 characters. |
+| `Peable-Version` | header | string | The wire date the caller was written against. Only `2026-11-03` exists. |
+
+**Request body** (`application/json`)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `lookup_key` **required** | string | Unique per merchant, for ever: `gemies_credit`. Matches `^[A-Za-z0-9_.:-]{1,80}$`. |
+| `name` **required** | string | 1–80 characters. |
+| `metadata` | map of string | At most 50 keys; keys ≤ 40 characters, values ≤ 500. |
+
+**Response `200`**
+
+Returns [CreditType](/reference/objects/credit-type).
+
+```json
+{
+  "id": "crtyp_0193b8f2c1a87d3e9f51",
+  "object": "billing.credit_type",
+  "livemode": false,
+  "lookup_key": "gemies_credit",
+  "name": "Gemies credits",
+  "metadata": {},
+  "created": 1793750400
+}
+```
+
+Errors answer the error envelope with the HTTP status and `error.type` of the failure ([error codes](/errors)).
+
+## List credit types
+
+`GET /v1/billing/credit_types`
+
+- **Authentication:** [Oxy service token (EdDSA JWT)](/reference#oxy-service-token-eddsa-jwt)
+- **Scope:** `payments:read`
+- **SDK:** `peable.billing.creditTypes.list()`
+
+**Parameters**
+
+| Name | In | Type | Description |
+| --- | --- | --- | --- |
+| `limit` | query | integer | Between 1 and 100. Default `10`. |
+| `starting_after` | query | string | The id of the LAST object of the previous page: the next page is older. 1–255 characters. |
+| `ending_before` | query | string | The id of the FIRST object of the current page: the page returned is newer. 1–255 characters. |
+| `created` | query | integer \| object | Unix seconds: exactly one second, or a range with `gt`, `gte`, `lt`, `lte`. |
+| `created[gt]` | query | integer |  |
+| `created[gte]` | query | integer |  |
+| `created[lt]` | query | integer |  |
+| `created[lte]` | query | integer |  |
+| `expand[]` | query | array of string | Dot paths of references to replace with the objects they name (at most four levels; `data.`-prefixed on a list). At most 20 items. |
+| `lookup_key` | query | string | Matches `^[A-Za-z0-9_.:-]{1,80}$`. |
+| `Peable-Version` | header | string | The wire date the caller was written against. Only `2026-11-03` exists. |
+
+**Response `200`**
+
+A list (`object: "list"`) whose `data` holds [CreditType](/reference/objects/credit-type) objects, newest first.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `object` | `"list"` |  |
+| `data` | array of [CreditType](/reference/objects/credit-type) |  |
+| `has_more` | boolean | Whether another page exists in the direction this one was read. |
+| `url` | string | The path that was listed. |
+
+```json
+{
+  "object": "list",
+  "data": [
+    {
+      "id": "crtyp_0193b8f2c1a87d3e9f51",
+      "object": "billing.credit_type",
+      "livemode": false,
+      "lookup_key": "gemies_credit",
+      "name": "Gemies credits",
+      "metadata": {},
+      "created": 1793750400
+    }
+  ],
+  "has_more": false,
+  "url": "/v1/billing/credit_types"
+}
+```
+
+Errors answer the error envelope with the HTTP status and `error.type` of the failure ([error codes](/errors)).
+
+## Retrieve a credit type
+
+`GET /v1/billing/credit_types/{id}`
+
+- **Authentication:** [Oxy service token (EdDSA JWT)](/reference#oxy-service-token-eddsa-jwt)
+- **Scope:** `payments:read`
+- **SDK:** `peable.billing.creditTypes.retrieve()`
+
+**Parameters**
+
+| Name | In | Type | Description |
+| --- | --- | --- | --- |
+| `id` **required** | path | string | The credit type (`crtyp_…`). |
+| `expand[]` | query | array of string | Dot paths of references to replace with the objects they name (at most four levels; `data.`-prefixed on a list). At most 20 items. |
+| `Peable-Version` | header | string | The wire date the caller was written against. Only `2026-11-03` exists. |
+
+**Response `200`**
+
+Returns [CreditType](/reference/objects/credit-type).
+
+```json
+{
+  "id": "crtyp_0193b8f2c1a87d3e9f51",
+  "object": "billing.credit_type",
+  "livemode": false,
+  "lookup_key": "gemies_credit",
+  "name": "Gemies credits",
+  "metadata": {},
+  "created": 1793750400
+}
+```
+
+Errors answer the error envelope with the HTTP status and `error.type` of the failure ([error codes](/errors)).
+
+## Update a credit type
+
+`POST /v1/billing/credit_types/{id}`
+
+Only `name` and `metadata` change.
+
+- **Authentication:** [Oxy service token (EdDSA JWT)](/reference#oxy-service-token-eddsa-jwt)
+- **Scope:** `payments:write`
+- **SDK:** `peable.billing.creditTypes.update()`
+
+**Parameters**
+
+| Name | In | Type | Description |
+| --- | --- | --- | --- |
+| `id` **required** | path | string | The credit type (`crtyp_…`). |
+| `Idempotency-Key` | header | string | Makes a retry safe: the same key with the same request answers the stored response for 24 hours (ADR 0014 D3). The SDK sends one on every POST. At most 255 characters. |
+| `Peable-Version` | header | string | The wire date the caller was written against. Only `2026-11-03` exists. |
+
+**Request body** (`application/json`)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `name` | string | 1–80 characters. |
+| `metadata` | map of string | At most 50 keys; keys ≤ 40 characters, values ≤ 500. |
+
+**Response `200`**
+
+Returns [CreditType](/reference/objects/credit-type).
+
+```json
+{
+  "id": "crtyp_0193b8f2c1a87d3e9f51",
+  "object": "billing.credit_type",
+  "livemode": false,
+  "lookup_key": "gemies_credit",
+  "name": "Gemies credits",
+  "metadata": {},
+  "created": 1793750400
+}
+```
+
+Errors answer the error envelope with the HTTP status and `error.type` of the failure ([error codes](/errors)).

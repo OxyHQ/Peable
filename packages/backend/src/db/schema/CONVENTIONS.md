@@ -1047,6 +1047,44 @@ otherwise undo:
   `webhook_endpoints_enabled_events_check` re-added `NOT VALID` by hand) and
   `0116` (`post`, validates them).
 
+## Billing credits (ADR 0027 D6)
+
+`credit_types` and `credit_grants` (`schema/credits.ts`). Credits are app
+units, never money: no column here is an amount of a currency, and no money
+table references them. Decisions a reader would otherwise undo:
+
+- **A credit type is the unit, per merchant.** `lookup_key` is unique per
+  merchant for ever (`credit_types_merchant_lookup_key_key`, a plain unique: a
+  credit type is never deleted or archived, so a key is never reused), the
+  same rule as `entitlement_features`.
+- **Same-merchant references are composite**: `(customer_id, merchant_id) →
+  customers` and `(credit_type_id, merchant_id) → credit_types` (the latter's
+  `credit_types_id_merchant_id_key` is emitted inside its `CREATE TABLE`, so no
+  hand move is needed). A grant cannot name another merchant's customer or
+  credit type even if code tried.
+- **`amount` is positive, one spelling** (`credit_grants_amount_check`,
+  `^[1-9][0-9]*$`, text for §Money's reason): a grant of nothing is not a
+  grant. It never changes after insert; the balance is summed as `numeric`, so
+  it stays exact past 2^63.
+- **No `expires_at > effective_at` CHECK — considered and REJECTED.** `expire`
+  sets `expires_at` to now, and expiring a grant that has not started yet
+  (`effective_at` in the future) legally writes an expiry BEFORE its start: the
+  grant simply never becomes live. Create and update check the order in the
+  service, where it is a request error.
+- **`source_type` (`api` today) leaves room for its references.** The
+  invoice-line and subscription-period sources (a price's `credit_grant`
+  configuration) add nullable reference columns beside it and widen the CHECK
+  to tie each type to its reference, in their own migration.
+- **No ledger table yet.** Nothing spends credits in slice 1, so the balance is
+  the live grants' sum (`liveCreditBalances`, one statement per credit type on
+  `credit_grants_customer_credit_type_idx`). Reservations and
+  `credit_balance_transactions` arrive together in the next slice, each
+  debiting a specific grant, so a lapsed grant drops only its unspent rest.
+- **Migrations `0136`/`0137`.** `0136` is `pre`: the two new tables and the
+  `events_type_check` / `webhook_endpoints_enabled_events_check` widened for
+  `billing.credit_grant.created|updated`, re-added `NOT VALID` by hand; `0137`
+  (`post`) validates them.
+
 ## Tax business compliance (ADR 0020)
 
 - **Nothing here is read by the calculator.** `tax_registration_declarations`

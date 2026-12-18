@@ -84,6 +84,8 @@ const WEBHOOK_EVENT_TYPES = {
   'billing.meter.updated': true,
   'billing.meter.deactivated': true,
   'billing.meter.reactivated': true,
+  'billing.credit_grant.created': true,
+  'billing.credit_grant.updated': true,
   'entitlements.active_entitlement_summary.updated': true,
   'billing_portal.configuration.created': true,
   'billing_portal.configuration.updated': true,
