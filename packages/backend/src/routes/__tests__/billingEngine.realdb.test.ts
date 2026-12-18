@@ -1437,6 +1437,115 @@ describe('checkout in subscription mode', () => {
   });
 });
 
+describe('checkout charges in the session currency (ADR 0027 D10)', () => {
+  async function usdWithEur(usd: string, eur: string, recurring: boolean): Promise<Json> {
+    const product = (await ok('POST', '/v1/products', { name: `Item ${usd}` })).id;
+    return ok('POST', '/v1/prices', {
+      product,
+      currency: 'USD',
+      unit_amount: usd,
+      ...(recurring ? { recurring: { interval: 'month' } } : {}),
+      currency_options: { EUR: { unit_amount: eur } },
+    });
+  }
+  const secretOf = (cs: Json) => decodeURIComponent(String(cs.url).split('#cs=')[1] ?? '');
+  const confirm = (cs: Json) =>
+    fetch(`${baseUrl}/v1/checkout_sessions/${cs.id}/public/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Peable-Client-Secret': secretOf(cs) },
+      body: '{}',
+    }).then(async (response) => ({
+      status: response.status,
+      json: (await response.json()) as Json,
+    }));
+  async function pay(cs: Json): Promise<void> {
+    const confirmed = await confirm(cs);
+    expect(confirmed.status).toBe(200);
+    const intentId = confirmed.json.payment_intent.id ?? confirmed.json.payment_intent;
+    const intent = must(await findIntentForMerchant(gatewayDb(), intentId, merchant.id));
+    expect(intent.currency).toBe('EUR');
+    await applyProviderPaymentResult(intent, {
+      status: 'succeeded',
+      chargeObjectId: `ch_${intent.providerObjectId}`,
+    });
+  }
+
+  test('a subscription session in EUR on a USD price: the order, the payment and every renewal are EUR', async () => {
+    const buyer = await customer(null, { card: false });
+    const plan = await usdWithEur('599', '549', true);
+    const cs = await ok('POST', '/v1/checkout_sessions', {
+      mode: 'subscription',
+      customer: buyer.id,
+      currency: 'EUR',
+      success_url: 'https://shop.example/done',
+      line_items: [{ price: plan.id, quantity: 1 }],
+    });
+    expect(cs).toMatchObject({ currency: 'EUR', amount_total: '549' });
+    await pay(cs);
+    const [sub] = (await ok('GET', `/v1/subscriptions?customer=${buyer.id}`)).data as Json[];
+    expect(sub).toMatchObject({ status: 'active', currency: 'EUR' });
+    expect((await ok('GET', `/v1/customers/${buyer.id}`)).currency).toBe('EUR');
+  });
+
+  test("a paid one-time order fixes the customer's currency, which later sessions default to", async () => {
+    const buyer = await customer(null, { card: false });
+    const pack = await usdWithEur('500', '460', false);
+    const first = await ok('POST', '/v1/checkout_sessions', {
+      customer: buyer.id,
+      currency: 'EUR',
+      success_url: 'https://shop.example/done',
+      line_items: [{ price: pack.id, quantity: 1 }],
+    });
+    await pay(first);
+    expect((await ok('GET', `/v1/customers/${buyer.id}`)).currency).toBe('EUR');
+    const again = await ok('POST', '/v1/checkout_sessions', {
+      customer: buyer.id,
+      success_url: 'https://shop.example/done',
+      line_items: [{ price: pack.id, quantity: 2 }],
+    });
+    expect(again).toMatchObject({ currency: 'EUR', amount_total: '920' });
+    // A price without the customer's currency keeps its own: a preference, never a refusal.
+    const usdOnly = await ok('POST', '/v1/prices', {
+      product: (await ok('POST', '/v1/products', { name: 'USD only' })).id,
+      currency: 'USD',
+      unit_amount: '300',
+    });
+    const own = await ok('POST', '/v1/checkout_sessions', {
+      customer: buyer.id,
+      success_url: 'https://shop.example/done',
+      line_items: [{ price: usdOnly.id, quantity: 1 }],
+    });
+    expect(own).toMatchObject({ currency: 'USD', amount_total: '300' });
+    // Asking for another currency than the customer's is refused by name.
+    const mismatch = await call('POST', '/v1/checkout_sessions', {
+      customer: buyer.id,
+      currency: 'USD',
+      success_url: 'https://shop.example/done',
+      line_items: [{ price: pack.id, quantity: 1 }],
+    });
+    expect(mismatch.status).toBe(400);
+    expect(mismatch.json.error).toMatchObject({
+      code: 'customer_currency_mismatch',
+      param: 'currency',
+    });
+  });
+
+  test('an explicit currency a price cannot charge in is refused by the line', async () => {
+    const usdOnly = await ok('POST', '/v1/prices', {
+      product: (await ok('POST', '/v1/products', { name: 'USD only' })).id,
+      currency: 'USD',
+      unit_amount: '300',
+    });
+    const refused = await call('POST', '/v1/checkout_sessions', {
+      currency: 'EUR',
+      success_url: 'https://shop.example/done',
+      line_items: [{ price: usdOnly.id, quantity: 1 }],
+    });
+    expect(refused.status).toBe(400);
+    expect(refused.json.error.param).toBe('line_items[0][price]');
+  });
+});
+
 describe('FairCoin is always offered on fiat orders (ADR 0021)', () => {
   // The preloaded test sources: 0.5 USD per FAIR, 1.25 USD per EUR → 0.4 EUR per FAIR.
   const asPayer = (cs: Json, suffix: string, body?: unknown) =>

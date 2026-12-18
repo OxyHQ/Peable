@@ -15,6 +15,17 @@ A Checkout Session is an ORDER (`services/checkout/`): priced lines
 priced with), at most one discount, Peable Tax and the fields to collect. Its
 rules, each of which is easy to undo:
 
+- **An order charges in ONE currency, chosen at create (ADR 0027 D10).**
+  `currency` (strict: a catalog price without it is refused by its line), else
+  the customer's billing currency when EVERY catalog price carries it (a
+  preference, never a refusal: otherwise the lines' own currency), else the
+  lines' own. Each catalog line is priced through `pricesInCurrency` (its own
+  amount or its `currency_options` entry) and snapshots that amount. A
+  subscription session's subscription bills in the session's currency, and a
+  first PAID one-time order fixes the customer's currency
+  (`claimCustomerCurrency`); a customer who already bills in another currency
+  keeps it.
+
 - **FairCoin is always offered, and nothing turns it off (ADR 0021).** A fiat
   order's `payment_method_types` is `['card', 'faircoin']` (a FAIR one's
   `['faircoin']`) and the session carries the payee's `network`; a session

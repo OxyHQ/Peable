@@ -24,6 +24,7 @@
 import type { CheckoutLocale } from '@peable.to/shared-types';
 import { redeemCoupon } from '../../db/catalog/couponRepository';
 import { redeemPromotionCode } from '../../db/catalog/promotionCodeRepository';
+import { claimCustomerCurrency } from '../../db/billingEngine/balanceRepository';
 import { insertCustomer } from '../../db/customers/customerRepository';
 import type { SetupIntentRow } from '../../db/customers/setupIntentRepository';
 import {
@@ -148,6 +149,12 @@ async function finalizeCompletion(
   }
   if (row.mode === 'subscription') {
     await subscriptionCheckoutFulfiller()?.complete(tx, row);
+  }
+  // ADR 0027 D10: a customer's first paid order fixes the currency they bill
+  // in (a subscription's does it in the engine). A customer who already bills
+  // in another currency keeps it: the order was priced and paid either way.
+  if (row.mode === 'payment' && row.paymentStatus === 'paid' && row.customerId !== null) {
+    await claimCustomerCurrency(tx, row.customerId, row.currency);
   }
   if (row.paymentStatus === 'paid') await commitSessionTax(tx, row, rail);
   await recordSessionEvent(tx, row, 'checkout.session.completed', { status: 'open' });

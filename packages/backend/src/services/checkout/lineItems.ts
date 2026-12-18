@@ -12,6 +12,7 @@ import type { CheckoutLineItem, CurrencyCode, PriceTaxBehavior } from '@peable.t
 import {
   findPriceForMerchant,
   findPricesByIds,
+  pricesInCurrency,
   type PriceRow,
 } from '../../db/catalog/priceRepository';
 import {
@@ -121,11 +122,24 @@ function catalogLine(
   };
 }
 
+/**
+ * The currency a session charges in (ADR 0027 D10), `target` below: each
+ * catalog price is read as it charges in `code` (its own amount or its `currency_options` entry).
+ * `strict` (the caller asked for it) refuses a price without it by `param`;
+ * otherwise such a price keeps its own currency and the one-currency check
+ * below decides.
+ */
+export interface SessionCurrency {
+  readonly code: CurrencyCode;
+  readonly strict: boolean;
+}
+
 /** Resolve a session's requested lines against the merchant's catalog. */
 export async function resolveRequestedLines(
   db: DatabaseOrTransaction,
   merchantId: string,
   requested: readonly RequestedLine[],
+  target?: SessionCurrency,
 ): Promise<ResolvedLine[]> {
   const lines: ResolvedLine[] = [];
   for (const [index, line] of requested.entries()) {
@@ -146,9 +160,18 @@ export async function resolveRequestedLines(
     }
     const adjustable = adjustableBoundsOf(line.adjustable_quantity);
     if (line.price !== undefined) {
-      const price = await findPriceForMerchant(db, line.price, merchantId);
-      if (!price)
+      const found = await findPriceForMerchant(db, line.price, merchantId);
+      if (!found)
         throw invalid('resource_missing', `no such price: '${line.price}'`, `${param}[price]`);
+      const [price = found] =
+        target === undefined ? [found] : await pricesInCurrency(db, [found], target.code);
+      if (target?.strict && price.currency !== target.code) {
+        throw invalid(
+          'parameter_invalid',
+          `this price has no amount in ${target.code}: add it to the price's currency_options or use another price`,
+          `${param}[price]`,
+        );
+      }
       if (!price.active) {
         throw invalid(
           'parameter_invalid',
