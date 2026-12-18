@@ -1,6 +1,6 @@
 # ADR 0027 — Peable is the payments platform for every Oxy app, the way Stripe is for merchants
 
-- **Status:** proposed. Design only: nothing in this ADR is built. The owner settled the open decisions on 2026-12-18; they are written into the decisions below and listed in *Owner's decisions*.
+- **Status:** accepted (2026-12-18). The owner settled every open decision; they are written into the decisions below and listed in *Owner's decisions*. Implementation follows the migration phases; nothing is built yet.
 - **Date:** 2026-12-18.
 - **Builds on:** ADR 0009 (Peable holds the provider credentials), 0014 (one wire), 0015 (charge ownership), 0016 (Orbit owns its objects), 0017 (test and live), 0018 (native billing engine, entitlements).
 - **Would supersede, in OxyHQ/oxy:** the billing parts of ADR 0033 (subscription credits and product billing) and ADR 0046 (Oxy One catalogue and shared credits, "Oxy's product-access ledger stays the access answer"). Each needs its own superseding ADR in oxy. That is a contract change between Oxy products, so the owner approves it first.
