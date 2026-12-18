@@ -195,6 +195,11 @@ const SHIPPED_BEFORE: Record<string, string> = {
   // "Migrate (post)" step successfully before `0134` (customers.oxy_account).
   '0133_payment_intents_direct_charges_validate':
     'post phase completed by the e6fb8172 deploy (run 50030937598) before 0134',
+  // The credits' validate half merged with #379; its deploy of 9f64adca
+  // (Deploy to AWS run 50407089590, 2026-12-18) ran "Migrate (post)" to
+  // completion before checkout's submit_type `0138` merged.
+  '0137_billing_credits_validate':
+    'post phase completed by the 9f64adca deploy (run 50407089590) before 0138',
 };
 
 interface Migration {

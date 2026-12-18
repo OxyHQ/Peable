@@ -967,6 +967,20 @@
       "when": 1797633139820,
       "tag": "0137_billing_credits_validate",
       "breakpoints": true
+    },
+    {
+      "idx": 138,
+      "version": "7",
+      "when": 1797635769718,
+      "tag": "0138_checkout_submit_type_subscribe",
+      "breakpoints": true
+    },
+    {
+      "idx": 139,
+      "version": "7",
+      "when": 1797635769719,
+      "tag": "0139_checkout_submit_type_subscribe_validate",
+      "breakpoints": true
     }
   ]
 }
