@@ -41,6 +41,13 @@ export async function createCustomer(
     readonly metadata: Record<string, string>;
     /** INTERNAL id of a test clock of this (test-mode) merchant, or `null`. */
     readonly testClockId?: string | null;
+    /**
+     * The Oxy account this customer IS — only ever the account Oxy verified the
+     * caller acts for (ADR 0027 D4); the route checks that before calling.
+     *
+     * @throws {OxyAccountTakenError} when a live customer already is that account.
+     */
+    readonly oxyAccountId?: string | null;
   },
 ): Promise<CustomerRow> {
   const customer = await getDb().transaction(async (tx) => {

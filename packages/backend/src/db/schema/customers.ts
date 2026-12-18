@@ -82,6 +82,14 @@ export const customers = pgTable(
     currency: text(),
     /** Test mode only; set at creation and never changed. */
     testClockId: text(),
+    /**
+     * The Oxy account this customer IS (ADR 0027 D4), on the wire as
+     * `oxy_account`. Written only from verified identity — the account an Oxy
+     * service acts for (`req.serviceActingAs`, checked live by Oxy) — or by the
+     * reviewed backfill from `metadata.oxy_account_id`; never from a body field
+     * alone, and never changed once set. Oxy's key space: no foreign key.
+     */
+    oxyAccountId: text(),
     deletedAt: timestamptz(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -95,6 +103,14 @@ export const customers = pgTable(
     index('customers_merchant_id_email_idx').on(table.merchantId, table.email),
     /** `GET /v1/customers/search?query=email:"…"` — case-insensitive, Stripe's semantics. */
     index('customers_merchant_id_lower_email_idx').on(table.merchantId, sql`lower(${table.email})`),
+    /**
+     * One LIVE customer per Oxy account per merchant (and so per mode): the
+     * lookup `GET /v1/customers?oxy_account=` answers, and the identity a
+     * second create for the same account collides with. A tombstone frees it.
+     */
+    uniqueIndex('customers_merchant_id_oxy_account_id_key')
+      .on(table.merchantId, table.oxyAccountId)
+      .where(sql`${table.oxyAccountId} is not null and ${table.deletedAt} is null`),
     foreignKey({
       name: 'customers_merchant_id_fkey',
       columns: [table.merchantId],
@@ -140,6 +156,10 @@ export const customers = pgTable(
       sql.raw(
         `cardinality(preferred_locales) <= ${CHECKOUT_LOCALES.length} and array_position(preferred_locales, null) is null and preferred_locales <@ ARRAY[${inList(CHECKOUT_LOCALES)}]::text[]`,
       ),
+    ),
+    check(
+      'customers_oxy_account_id_check',
+      sql`${table.oxyAccountId} is null or length(${table.oxyAccountId}) between 1 and 128`,
     ),
     check(
       'customers_email_length_check',

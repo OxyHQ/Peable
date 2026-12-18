@@ -5,7 +5,7 @@ import { merchantLivemodeOf } from '../merchants/merchantLivemode';
 import type { DatabaseOrTransaction } from '../postgres';
 import type { ProviderId } from '../../services/providers/provider';
 import { sql } from 'drizzle-orm';
-import { uuidv7 } from '@oxy.so/db';
+import { isUniqueViolation, uuidv7 } from '@oxy.so/db';
 import { keyset, type KeysetPage } from '../keyset';
 import { mergedMetadata, metadataWithinLimit, type MetadataPatch } from '../metadata';
 
@@ -34,6 +34,8 @@ export interface CustomerRow {
   readonly currency: CurrencyCode | null;
   readonly testClockId: string | null;
   readonly testClockPublicId: string | null;
+  /** The Oxy account this customer is (ADR 0027 D4); `null` for a customer with no Oxy identity. */
+  readonly oxyAccountId: string | null;
   readonly deletedAt: Date | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
@@ -63,6 +65,7 @@ export const CUSTOMER_COLUMNS = {
   testClockPublicId: sql<string | null>`(${sql.raw(
     'select tc.public_id from test_clocks tc where tc.id = "customers"."test_clock_id"',
   )})`,
+  oxyAccountId: customers.oxyAccountId,
   deletedAt: customers.deletedAt,
   createdAt: customers.createdAt,
   updatedAt: customers.updatedAt,
@@ -204,6 +207,20 @@ function fieldValues(fields: CustomerFields) {
   };
 }
 
+/** A live customer of this merchant already is that Oxy account (ADR 0027 D4). */
+export class OxyAccountTakenError extends Error {
+  constructor(readonly oxyAccountId: string) {
+    super('a customer for this Oxy account already exists');
+    this.name = 'OxyAccountTakenError';
+  }
+}
+
+/**
+ * Insert a customer. `oxyAccountId` is the VERIFIED Oxy account (ADR 0027 D4);
+ * a live customer of this merchant already holding it throws
+ * {@link OxyAccountTakenError} (`customers_merchant_id_oxy_account_id_key`), so
+ * the caller can name the conflict instead of failing with a 500.
+ */
 export async function insertCustomer(
   db: DatabaseOrTransaction,
   params: CustomerFields & {
@@ -211,21 +228,52 @@ export async function insertCustomer(
     readonly merchantId: string;
     readonly metadata: Record<string, string>;
     readonly testClockId?: string | null;
+    readonly oxyAccountId?: string | null;
   },
 ): Promise<CustomerRow> {
+  try {
+    const [row] = await db
+      .insert(customers)
+      .values({
+        id: uuidv7(),
+        publicId: params.publicId,
+        merchantId: params.merchantId,
+        metadata: params.metadata,
+        testClockId: params.testClockId ?? null,
+        oxyAccountId: params.oxyAccountId ?? null,
+        ...fieldValues(params),
+      })
+      .returning(CUSTOMER_COLUMNS);
+    if (!row) throw new Error(`customer ${params.publicId} was not inserted`);
+    return row as CustomerRow;
+  } catch (error) {
+    if (
+      params.oxyAccountId &&
+      isUniqueViolation(error, 'customers_merchant_id_oxy_account_id_key')
+    ) {
+      throw new OxyAccountTakenError(params.oxyAccountId);
+    }
+    throw error;
+  }
+}
+
+/** The merchant's LIVE customer that is this Oxy account, or `null` (ADR 0027 D4). */
+export async function findLiveCustomerForOxyAccount(
+  db: DatabaseOrTransaction,
+  merchantId: string,
+  oxyAccountId: string,
+): Promise<CustomerRow | null> {
   const [row] = await db
-    .insert(customers)
-    .values({
-      id: uuidv7(),
-      publicId: params.publicId,
-      merchantId: params.merchantId,
-      metadata: params.metadata,
-      testClockId: params.testClockId ?? null,
-      ...fieldValues(params),
-    })
-    .returning(CUSTOMER_COLUMNS);
-  if (!row) throw new Error(`customer ${params.publicId} was not inserted`);
-  return row as CustomerRow;
+    .select(CUSTOMER_COLUMNS)
+    .from(customers)
+    .where(
+      and(
+        eq(customers.merchantId, merchantId),
+        eq(customers.oxyAccountId, oxyAccountId),
+        isNull(customers.deletedAt),
+      ),
+    );
+  return (row as CustomerRow | undefined) ?? null;
 }
 
 /**
@@ -312,6 +360,8 @@ export async function tombstoneCustomer(
 export interface CustomerListScope {
   readonly merchantId: string;
   readonly email?: string | undefined;
+  /** `GET /v1/customers?oxy_account=` — exact match (ADR 0027 D4). */
+  readonly oxyAccountId?: string | undefined;
   /** A predicate compiled by `lib/search` over this table's fields — never caller text. */
   readonly search?: SQL | undefined;
 }
@@ -322,11 +372,12 @@ function customerListWhere(params: CustomerListScope): SQL | undefined {
     eq(customers.merchantId, params.merchantId),
     isNull(customers.deletedAt),
     params.email === undefined ? undefined : eq(customers.email, params.email),
+    params.oxyAccountId === undefined ? undefined : eq(customers.oxyAccountId, params.oxyAccountId),
     params.search,
   );
 }
 
-/** One page of a merchant's LIVE customers, newest first, optionally by exact email. */
+/** One page of a merchant's LIVE customers, newest first, optionally by exact email or Oxy account. */
 export async function listCustomersForMerchant(
   db: DatabaseOrTransaction,
   params: CustomerListScope & { readonly page: KeysetPage },

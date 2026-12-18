@@ -37,6 +37,16 @@ reorg's `succeeded → processing` is the one exception, in `applyEvent`).
   (`cus_`/`pm_`/`seti_`, ADR 0016); the provider customer is a lazy per-mode
   binding (`customer_provider_bindings`), never serialized. Card numbers never
   reach Peable — the provider's Elements collect them.
+- **A customer IS an Oxy account only when Oxy says so** (`customers.oxy_account_id`,
+  `oxy_account` on the wire, ADR 0027 D4). It is written at create from the
+  account the service middleware verified the caller acts for
+  (`req.serviceActingAs.userId`) and nowhere else from a request — a body naming
+  another account, or one with no verified acting-for, is a 403 — and never
+  changed. One LIVE customer per account per merchant
+  (`customers_merchant_id_oxy_account_id_key`); `GET /v1/customers?oxy_account=`
+  finds it. The one other writer is the reviewed one-time backfill from oxy-api's
+  `metadata.oxy_account_id` on FIRST-PARTY merchants only
+  (`services/customers/oxyAccountBackfill.ts`, plan-only by default).
 - **Every id on the wire is public** — `merchant_id` is the `merch_…`; the chain
   side lives in `faircoin`; the card's confirmation credential is never on the
   intent (`next_action: use_peable_sdk` → `POST …/client_action`).

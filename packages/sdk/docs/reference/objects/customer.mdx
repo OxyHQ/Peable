@@ -29,6 +29,7 @@ Object type: `customer`.
 | `balance` | string | SIGNED base units in `currency`: negative is credit the customer holds, positive is owed. Applied to the next invoice when it finalizes. Matches `^(0\|-?[1-9][0-9]*)$`. |
 | `currency` | string \| null | The customer's billing currency, set by its first balance movement, subscription or invoice. One of `FAIR`, `EUR`, `USD`, `GBP`, `CHF`, `SEK`, `NOK`, `DKK`, `PLN`, `CZK`, `CAD`, `AUD`, `JPY`. |
 | `test_clock` | string \| null | The test clock (`clock_…`) it lives on; test mode only. |
+| `oxy_account` | string \| null | The Oxy account this customer is, when Oxy verified it: set at creation from the account the calling Oxy service acts for, and never changed. One live customer per Oxy account per merchant. `null` for a customer with no Oxy identity. |
 | `created` | integer | Unix seconds. |
 
 ## Expandable fields
@@ -63,6 +64,7 @@ Each is an id unless you ask for the object with `expand[]`; expansion resolves 
   "balance": "0",
   "currency": "EUR",
   "test_clock": null,
+  "oxy_account": null,
   "created": 1793750400
 }
 ```

@@ -10,6 +10,7 @@
 import { findLiveTestClockForMerchant } from '../db/billingEngine/testClockRepository';
 import { Router } from 'express';
 import type { Request, RequestHandler, Response } from 'express';
+import type { OxyAuthRequest } from '@oxy.so/core/server';
 import type { MerchantRow } from '../db/merchants/merchantRepository';
 import {
   METADATA_LIMIT_MESSAGE,
@@ -22,6 +23,7 @@ import {
 } from '@peable.to/contracts';
 import { getDb } from '../db/postgres';
 import {
+  OxyAccountTakenError,
   findCustomerForMerchant,
   listCustomersForMerchant,
   type CustomerFields,
@@ -187,11 +189,48 @@ export function createCustomersRouter(deps: { requireMerchant: RequestHandler })
         }
         testClockId = clock.id;
       }
-      const customer = await createCustomer(merchant, {
-        ...fields,
-        metadata: body.metadata ?? {},
-        testClockId,
-      });
+      // ADR 0027 D4: a customer IS an Oxy account only when Oxy says so. The
+      // service middleware verified `X-Oxy-User-Id` live with Oxy (oxy ADR
+      // 0066) and set `serviceActingAs`; a body naming any other account — or
+      // naming one with no verified acting-for — is refused, never trusted.
+      if (body.oxy_account !== undefined) {
+        const actingFor = (req as OxyAuthRequest).serviceActingAs?.userId;
+        if (actingFor !== body.oxy_account) {
+          sendError(
+            res,
+            403,
+            'permission_error',
+            actingFor === undefined
+              ? 'oxy_account needs the request to act for that Oxy account (X-Oxy-User-Id, verified by Oxy)'
+              : 'oxy_account must be the Oxy account this request acts for',
+            'parameter_invalid',
+            'oxy_account',
+          );
+          return;
+        }
+      }
+      let customer: Awaited<ReturnType<typeof createCustomer>>;
+      try {
+        customer = await createCustomer(merchant, {
+          ...fields,
+          metadata: body.metadata ?? {},
+          testClockId,
+          oxyAccountId: body.oxy_account ?? null,
+        });
+      } catch (error) {
+        if (error instanceof OxyAccountTakenError) {
+          sendError(
+            res,
+            400,
+            'invalid_request_error',
+            'a live customer for this Oxy account already exists; find it with GET /v1/customers?oxy_account=',
+            'resource_already_exists',
+            'oxy_account',
+          );
+          return;
+        }
+        throw error;
+      }
       const dto = toCustomerDTO(customer);
       await expandObjects([dto], 'customer', expand, merchant.id);
       res.status(201).json(dto);
@@ -218,7 +257,12 @@ export function createCustomersRouter(deps: { requireMerchant: RequestHandler })
           return row && row.deletedAt === null ? row.id : null;
         },
         fetch: (page) =>
-          listCustomersForMerchant(db, { merchantId: merchant.id, email: query.email, page }),
+          listCustomersForMerchant(db, {
+            merchantId: merchant.id,
+            email: query.email,
+            oxyAccountId: query.oxy_account,
+            page,
+          }),
         serialize: toCustomerDTO,
       });
     }),

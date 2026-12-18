@@ -1097,6 +1097,26 @@ otherwise undo:
   VALID`; `0108` `checkout_sessions`' hot-table DDL alone (nullable column, CHECK
   `NOT VALID`); `0109` (post) both `VALIDATE`s.
 
+## Customer Oxy account (ADR 0027 D4)
+
+`customers.oxy_account_id` (`oxy_account` on the wire). Decisions a reader would
+otherwise undo:
+
+- **Nullable, no foreign key, no default.** Oxy owns the account graph; a guest
+  or third-party customer has no Oxy identity, so NULL is the honest value and
+  `ADD COLUMN` stays catalog-only. `customers_oxy_account_id_check` bounds the
+  length (1–128); the column is not in the id-column scan's table list.
+- **Unique among LIVE rows only** (`customers_merchant_id_oxy_account_id_key`,
+  partial on `oxy_account_id is not null and deleted_at is null`): per merchant,
+  and so per mode. A tombstone keeps its value for history and frees the
+  account for a new customer.
+- **Written at one chokepoint, never updated.** The create route takes it only
+  when it equals the account Oxy verified the caller acts for; no update path
+  names the column. The reviewed backfill (`oxyAccountBackfill.ts`) writes it
+  with a CAS on `oxy_account_id is null` and the row's own metadata.
+- **Migration `0134`** (pre): column, partial unique index and CHECK together;
+  `customers` is not a hot table and every existing row is NULL.
+
 ## Identity verification (ADR 0023)
 
 `verification_sessions` (`vs_…`) and `verification_reports` (`vr_…`,

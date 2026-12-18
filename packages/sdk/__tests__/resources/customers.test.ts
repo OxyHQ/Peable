@@ -29,6 +29,7 @@ const CUSTOMER: Customer = {
   balance: '0',
   currency: null,
   test_clock: null,
+  oxy_account: null,
   created: 1789776000,
 };
 
