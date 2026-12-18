@@ -1,6 +1,7 @@
 import { and, count, eq, inArray, ne, type SQL, sql } from 'drizzle-orm';
 import type {
   CurrencyCode,
+  FiatCurrencyCode,
   PriceBillingScheme,
   PriceTaxBehavior,
   PriceTiersMode,
@@ -10,7 +11,7 @@ import type {
   TransformQuantityRound,
 } from '@peable.to/shared-types';
 import { isUniqueViolation, uuidv7 } from '@oxy.so/db';
-import { prices } from '../schema';
+import { priceCurrencyOptions, prices } from '../schema';
 import type { StoredPriceTier } from '../schema/catalog';
 import type { DatabaseOrTransaction, Transaction } from '../postgres';
 import { keyset, type KeysetPage } from '../keyset';
@@ -125,6 +126,18 @@ export interface PriceShape {
     meterPublicId?: string;
   } | null;
   readonly taxBehavior: PriceTaxBehavior;
+  /**
+   * `currency_options` (ADR 0027 D10): written with the price, never after.
+   * Only a stored price has them, never an inline `price_data`.
+   */
+  readonly currencyOptions?: readonly PriceCurrencyOptionRow[];
+}
+
+/** One stored `currency_options` entry: what a price charges in another currency. */
+export interface PriceCurrencyOptionRow {
+  readonly currency: FiatCurrencyCode;
+  readonly unitAmount: string;
+  readonly taxBehavior: PriceTaxBehavior;
 }
 
 export interface InsertPriceParams {
@@ -215,7 +228,50 @@ export async function insertPrice(
     .onConflictDoNothing()
     .returning(PRICE_COLUMNS);
   if (!row) return 'lookup_key_taken';
+  const options = shape.currencyOptions ?? [];
+  if (options.length > 0) {
+    await tx.insert(priceCurrencyOptions).values(
+      options.map((option) => ({
+        priceId: row.id,
+        currency: option.currency,
+        unitAmount: option.unitAmount,
+        taxBehavior: option.taxBehavior,
+      })),
+    );
+  }
   return { row: toPriceRow(row), displaced };
+}
+
+/**
+ * The `currency_options` of the merchant's prices among these public
+ * `price_…` ids, keyed by public id (a price with none is absent). What
+ * `expand[]=currency_options` renders.
+ */
+export async function findCurrencyOptionsByPricePublicIds(
+  db: DatabaseOrTransaction,
+  merchantId: string,
+  publicIds: readonly string[],
+): Promise<Map<string, PriceCurrencyOptionRow[]>> {
+  const byPrice = new Map<string, PriceCurrencyOptionRow[]>();
+  if (publicIds.length === 0) return byPrice;
+  const rows = await db
+    .select({
+      pricePublicId: prices.publicId,
+      currency: priceCurrencyOptions.currency,
+      unitAmount: priceCurrencyOptions.unitAmount,
+      taxBehavior: priceCurrencyOptions.taxBehavior,
+    })
+    .from(priceCurrencyOptions)
+    .innerJoin(prices, eq(prices.id, priceCurrencyOptions.priceId))
+    .where(and(eq(prices.merchantId, merchantId), inArray(prices.publicId, [...publicIds])))
+    .orderBy(priceCurrencyOptions.currency);
+  for (const { pricePublicId, ...option } of rows) {
+    const list = byPrice.get(pricePublicId) ?? [];
+    // CHECK-constrained to these sets; the cast only restates it.
+    list.push(option as PriceCurrencyOptionRow);
+    byPrice.set(pricePublicId, list);
+  }
+  return byPrice;
 }
 
 /** One price by its public `price_…`, scoped to the merchant. */

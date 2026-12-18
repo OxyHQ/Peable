@@ -2,6 +2,7 @@
  * `pricing.ts` — every amount rule the catalog promises, in exact integers.
  */
 import { describe, expect, test } from 'bun:test';
+import { must } from '../../../__tests__/helpers/must';
 import {
   amountForQuantity,
   applyDiscount,
@@ -11,8 +12,11 @@ import {
   type PricingPrice,
   type PricingPromotionCode,
   type PricingTier,
+  priceInCurrency,
   transformedQuantity,
 } from '../pricing';
+import { pricingPriceInCurrency } from '../pricingRows';
+import type { PriceRow } from '../../../db/catalog/priceRepository';
 
 const perUnit = (
   unitAmount: bigint,
@@ -302,5 +306,65 @@ describe('applyDiscount', () => {
     const minimum = promo({ minimumAmount: 1500n, minimumAmountCurrency: 'EUR' });
     expect(applyDiscount({ ...context, orderTotal: 1499n }, coupon(), minimum).ok).toBe(false);
     expect(applyDiscount({ ...context, orderTotal: 1500n }, coupon(), minimum).ok).toBe(true);
+  });
+});
+
+describe('priceInCurrency (ADR 0027 D10)', () => {
+  const usd: PricingPrice = {
+    currency: 'USD',
+    billingScheme: 'per_unit',
+    unitAmount: 499n,
+    transformQuantity: null,
+  };
+  const options = [
+    { currency: 'EUR' as const, unitAmount: 459n, taxBehavior: 'exclusive' as const },
+  ];
+
+  test("its own currency is the price itself, with the price's tax behaviour", () => {
+    expect(priceInCurrency(usd, 'inclusive', options, 'USD')).toEqual({
+      price: usd,
+      taxBehavior: 'inclusive',
+    });
+  });
+
+  test("an option charges the option's amount and tax behaviour, never a conversion", () => {
+    const inEur = must(priceInCurrency(usd, 'inclusive', options, 'EUR'));
+    expect(inEur.taxBehavior).toBe('exclusive');
+    expect(inEur.price).toEqual({ ...usd, currency: 'EUR', unitAmount: 459n });
+    expect(amountForQuantity(inEur.price, 3n)).toBe(1377n);
+  });
+
+  test('keeps transform_quantity', () => {
+    const packs: PricingPrice = { ...usd, transformQuantity: { divideBy: 10n, round: 'up' } };
+    const inEur = must(priceInCurrency(packs, 'unspecified', options, 'EUR'));
+    expect(amountForQuantity(inEur.price, 11n)).toBe(918n);
+  });
+
+  test('a currency the price does not carry is refused', () => {
+    expect(priceInCurrency(usd, 'inclusive', options, 'GBP')).toBeNull();
+    expect(priceInCurrency(usd, 'inclusive', [], 'EUR')).toBeNull();
+    expect(priceInCurrency(usd, 'inclusive', options, 'FAIR')).toBeNull();
+  });
+
+  test('a stored row prices through the same answer', () => {
+    const row = {
+      currency: 'USD',
+      unitAmount: '499',
+      billingScheme: 'per_unit',
+      tiers: null,
+      tiersMode: null,
+      transformQuantityDivideBy: null,
+      transformQuantityRound: null,
+      taxBehavior: 'inclusive',
+    } as unknown as PriceRow;
+    const stored = [
+      { currency: 'EUR' as const, unitAmount: '459', taxBehavior: 'inclusive' as const },
+    ];
+    expect(pricingPriceInCurrency(row, stored, 'EUR')).toEqual({
+      price: { ...usd, currency: 'EUR', unitAmount: 459n },
+      taxBehavior: 'inclusive',
+    });
+    expect(pricingPriceInCurrency(row, stored, 'USD')?.price).toEqual(usd);
+    expect(pricingPriceInCurrency(row, stored, 'JPY')).toBeNull();
   });
 });

@@ -10,9 +10,12 @@ import { findCustomersForMerchantByPublicIds } from '../db/customers/customerRep
 import { findPaymentMethodsForMerchantByPublicIds } from '../db/customers/paymentMethodRepository';
 import { findSetupIntentsForMerchantByPublicIds } from '../db/customers/setupIntentRepository';
 import { findCouponsByPublicIds } from '../db/catalog/couponRepository';
-import { findPricesByPublicIds } from '../db/catalog/priceRepository';
+import {
+  findCurrencyOptionsByPricePublicIds,
+  findPricesByPublicIds,
+} from '../db/catalog/priceRepository';
 import { findProductsByPublicIds } from '../db/catalog/productRepository';
-import { toCouponDTO, toPriceDTO, toProductDTO } from './serializeCatalog';
+import { toCouponDTO, toCurrencyOptionsDTO, toPriceDTO, toProductDTO } from './serializeCatalog';
 import { findInvoicesByPublicIds } from '../db/billingEngine/invoiceRepository';
 import { findSubscriptionsByPublicIds } from '../db/billingEngine/subscriptionRepository';
 import { renderInvoices, renderSubscriptions } from './serializeBilling';
@@ -28,6 +31,7 @@ import {
 import { toVerificationReportDTO, toVerificationSessionDTO } from './serializeIdentity';
 import { findTerminalLocationsForMerchantByPublicIds } from '../db/terminal/terminalRepository';
 import { toTerminalLocationDTO } from './serializeTerminal';
+import type { Price } from '@peable.to/shared-types';
 import { sendError } from './http';
 import {
   toChargeDTO,
@@ -252,6 +256,41 @@ const REGISTRY: Record<ExpandableType, Readonly<Record<string, TargetType>>> = {
   'terminal.reader': { location: 'terminal.location' },
 };
 
+/**
+ * Includable fields (Stripe's "includable": not returned by default, added by
+ * naming them in `expand[]`): a field ABSENT from the object until asked for,
+ * rather than an id replaced by an object. Always the last segment of a path —
+ * nothing expands inside one. `default_price.currency_options` on a product
+ * and `data.currency_options` on a list work like any path.
+ */
+type Includer = (
+  objects: readonly object[],
+  merchantId: string,
+  db: DatabaseOrTransaction,
+) => Promise<void>;
+
+const INCLUDES: Partial<Record<ExpandableType, Readonly<Record<string, Includer>>>> = {
+  // ADR 0027 D10: what a price charges in each currency it carries.
+  price: {
+    currency_options: async (objects, merchantId, db) => {
+      const prices = objects as Price[];
+      const options = await findCurrencyOptionsByPricePublicIds(
+        db,
+        merchantId,
+        prices.map((price) => price.id),
+      );
+      for (const price of prices) {
+        price.currency_options = toCurrencyOptionsDTO(price, options.get(price.id) ?? []);
+      }
+    },
+  },
+};
+
+function includerOf(type: ExpandableType, field: string): Includer | undefined {
+  const includes = INCLUDES[type];
+  return includes !== undefined && Object.hasOwn(includes, field) ? includes[field] : undefined;
+}
+
 type Loader = (
   merchantId: string,
   ids: readonly string[],
@@ -434,7 +473,14 @@ function validatePath(
     };
   }
   let type: ExpandableType = root;
-  for (const segment of segments) {
+  for (const [index, segment] of segments.entries()) {
+    if (includerOf(type, segment) !== undefined) {
+      if (index === segments.length - 1) break;
+      return {
+        ok: false,
+        message: `'${segment}' is included, not expanded: nothing expands inside it (in '${path}')`,
+      };
+    }
     const target: TargetType | undefined = Object.hasOwn(REGISTRY[type], segment)
       ? REGISTRY[type][segment]
       : undefined;
@@ -488,6 +534,11 @@ export async function expandObjects(
   db: DatabaseOrTransaction = getDb(),
 ): Promise<void> {
   for (const [field, subtree] of Object.entries(tree)) {
+    const include = includerOf(type, field);
+    if (include !== undefined) {
+      await include(objects, merchantId, db);
+      continue;
+    }
     const target = REGISTRY[type][field];
     if (target === undefined) throw new Error(`expand: ${type}.${field} is not registered`);
     const holders = objects as Record<string, unknown>[];

@@ -713,6 +713,13 @@ body it answered. Decisions a reader would otherwise undo:
   statement that sets a price's amount or shape and `updatePrice` names only
   `active`, `nickname`, `metadata`, `lookup_key`, `tax_behavior`; the service
   refuses a set `tax_behavior` moving.
+- **`price_currency_options` are rows, not a jsonb map** (`0135`, ADR 0027
+  D10): one per `(price_id, currency)` (the primary key), so each option's
+  money is a CHECKed base-unit string and its currency a CHECKed closed set —
+  the FIAT codes, so FairCoin can never be an option. `insertPrice` writes them
+  in the price's transaction and nothing updates or deletes them (`restrict`).
+  What a CHECK cannot see stays in the one validator (`priceShapeOf`): not the
+  price's own currency, and only on a per-unit, non-metered fiat price.
 - **The lookup key is decided by the unique index**
   (`prices_merchant_lookup_key_key`, partial): an insert is `ON CONFLICT DO
   NOTHING`, an update runs under a savepoint and maps the violation, so two

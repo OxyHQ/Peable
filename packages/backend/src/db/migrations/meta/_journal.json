@@ -946,6 +946,13 @@
       "when": 1797629518466,
       "tag": "0134_customers_oxy_account",
       "breakpoints": true
+    },
+    {
+      "idx": 135,
+      "version": "7",
+      "when": 1797631955584,
+      "tag": "0135_price_currency_options",
+      "breakpoints": true
     }
   ]
 }

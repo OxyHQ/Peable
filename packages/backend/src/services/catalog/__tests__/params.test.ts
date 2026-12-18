@@ -252,6 +252,88 @@ describe('price_data and default_price_data', () => {
   });
 });
 
+describe('currency_options (ADR 0027 D10)', () => {
+  const base = { product: 'prod_1', currency: 'USD' as const, unit_amount: '499' };
+
+  test('parse into options in currency order, defaulting to the price tax behaviour', () => {
+    const parsed = createPriceParams.parse({
+      ...base,
+      tax_behavior: 'inclusive',
+      currency_options: {
+        GBP: { unit_amount: '399', tax_behavior: 'exclusive' },
+        EUR: { unit_amount: '459' },
+      },
+    });
+    expect(parsed.shape.currencyOptions).toEqual([
+      { currency: 'EUR', unitAmount: '459', taxBehavior: 'inclusive' },
+      { currency: 'GBP', unitAmount: '399', taxBehavior: 'exclusive' },
+    ]);
+    expect(createPriceParams.parse(base).shape).not.toHaveProperty('currencyOptions');
+  });
+
+  test('are refused where a price cannot carry them, naming the field', () => {
+    const option = { unit_amount: '459' };
+    const cases: [object, string][] = [
+      [{ ...base, currency_options: { USD: option } }, 'currency_options[USD]'],
+      [{ ...base, currency_options: { FAIR: option } }, 'currency_options[FAIR]'],
+      [{ ...base, currency_options: { eur: option } }, 'currency_options[eur]'],
+      [{ ...base, currency_options: { EUR: {} } }, 'currency_options[EUR][unit_amount]'],
+      [
+        { ...base, currency_options: { EUR: { ...option, tiers: [] } } },
+        'currency_options[EUR][tiers]',
+      ],
+      [
+        { ...base, currency_options: { JPY: { unit_amount: '100000000000' } } },
+        'currency_options[JPY][unit_amount]',
+      ],
+      [{ ...base, currency: 'FAIR', currency_options: { EUR: option } }, 'currency_options'],
+      [
+        {
+          product: 'prod_1',
+          currency: 'EUR',
+          billing_scheme: 'tiered',
+          tiers_mode: 'volume',
+          tiers: [{ up_to: 'inf', unit_amount: '1' }],
+          currency_options: { USD: option },
+        },
+        'currency_options',
+      ],
+      [
+        {
+          ...base,
+          recurring: { interval: 'month', usage_type: 'metered', meter: 'mtr_1' },
+          currency_options: { EUR: option },
+        },
+        'currency_options',
+      ],
+    ];
+    for (const [body, param] of cases) {
+      expect([param, firstParam(createPriceParams.safeParse(body))]).toEqual([param, param]);
+    }
+  });
+
+  test('default_price_data takes them; an inline price_data never does', () => {
+    const shape = defaultPriceDataParams.parse({
+      currency: 'EUR',
+      unit_amount: '459',
+      currency_options: { USD: { unit_amount: '499' } },
+    });
+    expect(shape.currencyOptions).toEqual([
+      { currency: 'USD', unitAmount: '499', taxBehavior: 'unspecified' },
+    ]);
+    expect(
+      firstParam(
+        priceDataParams.safeParse({
+          product: 'prod_1',
+          currency: 'EUR',
+          unit_amount: '459',
+          currency_options: { USD: { unit_amount: '499' } },
+        }),
+      ),
+    ).toBe('currency_options');
+  });
+});
+
 describe('percent_off', () => {
   test('is basis points with at most two decimals', () => {
     expect(percentOffParam.parse(12.5)).toBe(1250);

@@ -1,8 +1,19 @@
 import type { CouponRow } from '../../db/catalog/couponRepository';
-import type { PriceRow, PriceShape } from '../../db/catalog/priceRepository';
+import type {
+  PriceCurrencyOptionRow,
+  PriceRow,
+  PriceShape,
+} from '../../db/catalog/priceRepository';
 import type { PromotionCodeRow } from '../../db/catalog/promotionCodeRepository';
 import { toBaseUnits } from '../../lib/money';
-import type { PricingCoupon, PricingPrice, PricingPromotionCode } from './pricing';
+import type { CurrencyCode } from '@peable.to/shared-types';
+import {
+  type PriceInCurrency,
+  type PricingCoupon,
+  type PricingPrice,
+  type PricingPromotionCode,
+  priceInCurrency,
+} from './pricing';
 
 /**
  * Stored catalog rows → the shapes `pricing.ts` computes over. The one place a
@@ -25,6 +36,28 @@ export function pricingPriceOf(row: PriceRow): PricingPrice {
     recurring: null,
     taxBehavior: row.taxBehavior,
   });
+}
+
+/**
+ * A stored price as it charges in `currency`: its own currency or one of its
+ * `currency_options` (`findCurrencyOptionsByPricePublicIds`), `null` when it
+ * carries neither (ADR 0027 D10).
+ */
+export function pricingPriceInCurrency(
+  row: PriceRow,
+  options: readonly PriceCurrencyOptionRow[],
+  currency: CurrencyCode,
+): PriceInCurrency | null {
+  return priceInCurrency(
+    pricingPriceOf(row),
+    row.taxBehavior,
+    options.map((option) => ({
+      currency: option.currency,
+      unitAmount: toBaseUnits(option.unitAmount),
+      taxBehavior: option.taxBehavior,
+    })),
+    currency,
+  );
 }
 
 /** A price shape — stored, or an inline `price_data` — priced. */

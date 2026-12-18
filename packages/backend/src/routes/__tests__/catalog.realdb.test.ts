@@ -652,6 +652,175 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('the catalog', () => {
       );
       await refused('GET', '/v1/prices?recurring[interval]=hour', undefined, 'recurring[interval]');
     });
+
+    describe('currency_options (ADR 0027 D10)', () => {
+      const filePack = () => ({
+        product: product.id,
+        currency: 'USD',
+        unit_amount: '499',
+        tax_behavior: 'inclusive',
+        currency_options: {
+          EUR: { unit_amount: '459' },
+          GBP: { unit_amount: '399', tax_behavior: 'exclusive' },
+        },
+      });
+
+      test('are stored with the price and included only when expanded', async () => {
+        const price = await ok('POST', '/v1/prices', filePack());
+        expect(price).not.toHaveProperty('currency_options');
+        const id = String(price.id);
+        expect((await ok('GET', `/v1/prices/${id}`)).currency_options).toBeUndefined();
+
+        const included = await ok('GET', `/v1/prices/${id}?expand[]=currency_options`);
+        expect(included.currency_options).toEqual({
+          EUR: { unit_amount: '459', tax_behavior: 'inclusive' },
+          GBP: { unit_amount: '399', tax_behavior: 'exclusive' },
+          USD: { unit_amount: '499', tax_behavior: 'inclusive' },
+        });
+        // Asked for on the create itself, and beside a real expansion.
+        const created = await ok('POST', '/v1/prices', {
+          ...filePack(),
+          expand: ['currency_options', 'product'],
+        });
+        expect(Object.keys(created.currency_options as Json)).toEqual(['EUR', 'GBP', 'USD']);
+        expect((created.product as Json).id).toBe(product.id);
+
+        // On a list, and through a product's expanded default price.
+        const list = await ok('GET', '/v1/prices?expand[]=data.currency_options');
+        expect(data(list).every((entry) => entry.currency_options !== undefined)).toBe(true);
+        await ok('POST', `/v1/products/${String(product.id)}`, { default_price: id });
+        const withDefault = await ok(
+          'GET',
+          `/v1/products/${String(product.id)}?expand[]=default_price.currency_options`,
+        );
+        expect(((withDefault.default_price as Json).currency_options as Json).EUR).toEqual({
+          unit_amount: '459',
+          tax_behavior: 'inclusive',
+        });
+
+        // The event carries the price as the API answers it by default (Stripe's too).
+        const [event] = await storedEvents({ merchantId: merchant.id, type: 'price.created' });
+        expect(must(event).event.data.object).not.toHaveProperty('currency_options');
+      });
+
+      test('a price without options includes its own currency; a tiered one null', async () => {
+        const plain = await ok('POST', '/v1/prices', {
+          product: product.id,
+          currency: 'EUR',
+          unit_amount: '999',
+          expand: ['currency_options'],
+        });
+        expect(plain.currency_options).toEqual({
+          EUR: { unit_amount: '999', tax_behavior: 'unspecified' },
+        });
+        const tiered = await ok('POST', '/v1/prices', {
+          product: product.id,
+          currency: 'EUR',
+          billing_scheme: 'tiered',
+          tiers_mode: 'volume',
+          tiers: [{ up_to: 'inf', unit_amount: '1' }],
+          expand: ['currency_options'],
+        });
+        expect(tiered.currency_options).toBeNull();
+      });
+
+      test("default_price_data carries them onto the product's default price", async () => {
+        const made = await ok('POST', '/v1/products', {
+          name: 'File pack',
+          default_price_data: {
+            currency: 'USD',
+            unit_amount: '499',
+            currency_options: { EUR: { unit_amount: '459' } },
+          },
+          expand: ['default_price.currency_options'],
+        });
+        expect((made.default_price as Json).currency_options).toEqual({
+          EUR: { unit_amount: '459', tax_behavior: 'unspecified' },
+          USD: { unit_amount: '499', tax_behavior: 'unspecified' },
+        });
+      });
+
+      test('refusals name the field, and nothing is written', async () => {
+        const base = { product: product.id, currency: 'USD', unit_amount: '499' };
+        const option = { unit_amount: '459' };
+        await refused(
+          'POST',
+          '/v1/prices',
+          { ...base, currency_options: { USD: option } },
+          'currency_options[USD]',
+        );
+        await refused(
+          'POST',
+          '/v1/prices',
+          { ...base, currency_options: { FAIR: option } },
+          'currency_options[FAIR]',
+        );
+        await refused(
+          'POST',
+          '/v1/prices',
+          { ...base, currency_options: { eur: option } },
+          'currency_options[eur]',
+        );
+        await refused(
+          'POST',
+          '/v1/prices',
+          { ...base, currency_options: { EUR: { unit_amount: '4.59' } } },
+          'currency_options[EUR][unit_amount]',
+        );
+        await refused(
+          'POST',
+          '/v1/prices',
+          { ...base, currency_options: { EUR: { ...option, custom_unit_amount: {} } } },
+          'currency_options[EUR][custom_unit_amount]',
+        );
+        await refused(
+          'POST',
+          '/v1/prices',
+          { ...base, currency: 'FAIR', currency_options: { EUR: option } },
+          'currency_options',
+        );
+        await refused(
+          'POST',
+          '/v1/prices',
+          {
+            product: product.id,
+            currency: 'EUR',
+            billing_scheme: 'tiered',
+            tiers_mode: 'volume',
+            tiers: [{ up_to: 'inf', unit_amount: '1' }],
+            currency_options: { USD: option },
+          },
+          'currency_options',
+        );
+        await refused(
+          'POST',
+          '/v1/prices',
+          {
+            ...base,
+            recurring: { interval: 'month', usage_type: 'metered', meter: 'mtr_x' },
+            currency_options: { EUR: option },
+          },
+          'currency_options',
+        );
+        await refused('GET', '/v1/prices?expand[]=data.currency_options.x', undefined, 'expand');
+        expect(data(await ok('GET', '/v1/prices'))).toEqual([]);
+      });
+
+      test('never change: an update naming them is refused', async () => {
+        const price = await ok('POST', '/v1/prices', filePack());
+        await refused(
+          'POST',
+          `/v1/prices/${String(price.id)}`,
+          { currency_options: { EUR: { unit_amount: '1' } } },
+          'currency_options',
+        );
+        const after = await ok('GET', `/v1/prices/${String(price.id)}?expand[]=currency_options`);
+        expect((after.currency_options as Json).EUR).toEqual({
+          unit_amount: '459',
+          tax_behavior: 'inclusive',
+        });
+      });
+    });
   });
 
   describe('coupons', () => {
