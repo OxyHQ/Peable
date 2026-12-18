@@ -123,4 +123,24 @@ export type MeterAggregation = (typeof METER_AGGREGATIONS)[number];
 export const METER_STATUSES = ['active', 'inactive'] as const;
 export type MeterStatus = (typeof METER_STATUSES)[number];
 
+// ---- Billing credits (ADR 0027 D6) ---------------------------------------------
+
+/**
+ * A credit grant's category, Stripe's: `paid` credits were bought, `promotional`
+ * ones given. Neither is money: credits are app units, never redeemable.
+ */
+export const CREDIT_GRANT_CATEGORIES = ['paid', 'promotional'] as const;
+export type CreditGrantCategory = (typeof CREDIT_GRANT_CATEGORIES)[number];
+
+/**
+ * What created a credit grant. `api`: a merchant's (or an app's) request. The
+ * invoice-line and subscription-period sources arrive with a price's
+ * `credit_grant` configuration (ADR 0027 D6), each with its reference.
+ */
+export const CREDIT_GRANT_SOURCE_TYPES = ['api'] as const;
+export type CreditGrantSourceType = (typeof CREDIT_GRANT_SOURCE_TYPES)[number];
+
+/** A credit grant's `priority`, Stripe's range: the lower is spent first. */
+export const CREDIT_GRANT_PRIORITY = Object.freeze({ min: 0, max: 100, default: 50 });
+
 // Product tax codes are Peable Tax's vocabulary: `vocabulary/tax.ts` (`TAX_CODES`).

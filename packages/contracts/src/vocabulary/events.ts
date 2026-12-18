@@ -117,6 +117,8 @@ export const WEBHOOK_EVENT_OBJECTS = {
   'billing.meter.updated': 'billing.meter',
   'billing.meter.deactivated': 'billing.meter',
   'billing.meter.reactivated': 'billing.meter',
+  'billing.credit_grant.created': 'billing.credit_grant',
+  'billing.credit_grant.updated': 'billing.credit_grant',
   'entitlements.active_entitlement_summary.updated': 'entitlements.active_entitlement_summary',
   'billing_portal.configuration.created': 'billing_portal.configuration',
   'billing_portal.configuration.updated': 'billing_portal.configuration',

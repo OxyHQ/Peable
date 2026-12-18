@@ -368,6 +368,9 @@ export const WEBHOOK_EVENT_SCOPES = {
   'billing.meter.updated': 'merchant',
   'billing.meter.deactivated': 'merchant',
   'billing.meter.reactivated': 'merchant',
+  // Billing credits (ADR 0027 D6): about a customer's credit grant, never a payment.
+  'billing.credit_grant.created': 'merchant',
+  'billing.credit_grant.updated': 'merchant',
   'entitlements.active_entitlement_summary.updated': 'merchant',
   'billing_portal.configuration.created': 'merchant',
   'billing_portal.configuration.updated': 'merchant',
@@ -509,6 +512,9 @@ export {
  */
 export {
   COLLECTION_METHODS,
+  CREDIT_GRANT_CATEGORIES,
+  CREDIT_GRANT_PRIORITY,
+  CREDIT_GRANT_SOURCE_TYPES,
   CREDIT_NOTE_REASONS,
   CREDIT_NOTE_STATUSES,
   CREDIT_NOTE_TYPES,

@@ -48,6 +48,9 @@ export function newId(
     | 'mtr'
     | 'feat'
     | 'prodft'
+    // Billing credits (ADR 0027 D6): credit types and credit grants.
+    | 'crtyp'
+    | 'credgr'
     | 'bpc'
     | 'bps'
     | 'evt'

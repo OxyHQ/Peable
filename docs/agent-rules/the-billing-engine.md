@@ -65,3 +65,31 @@ The opt-in revision retrieve includes `accepted_finalization_revision`, written
 atomically only by conditional finalization. Use it to reconcile a lost response;
 never infer an accepted fiscal revision from an equal invoice total. Legacy
 finalizations retain null, and ordinary wire surfaces omit the proof.
+
+## Billing credits (ADR 0027 D6)
+
+Stripe's Billing Credits with the unit made the merchant's own
+(`services/billingEngine/credits.ts`, routes in `routes/billingEngine/credits.ts`).
+A credit type (`crtyp_…`) is an app unit such as `gemies_credit`, its
+`lookup_key` unique per merchant and never reused; a credit grant (`credgr_…`)
+gives a customer `amount` units of one type.
+
+- **Credits are never money.** They cannot be redeemed, refunded as cash or
+  spent outside the merchant's apps. No credit code creates a payment, charge,
+  transfer, money-ledger entry or FairCoin address, and no money code reads a
+  credit. Keep it that way: a refund that must take credits back voids the
+  grant in the refund's transaction (later slice), it never pays credits out.
+- **An amount is a whole number of the type's units**, a base-unit string
+  handled as `bigint` or `numeric`, never a float. A grant's `amount` never
+  changes; only `expires_at`, `voided_at` and `metadata` do.
+- **The balance is one formula**: Σ `amount` over the LIVE grants — effective
+  (`effective_at <= now`), not lapsed (`expires_at` null or after now), not
+  voided — less what was spent from them, where `now` is `engineNow` on the
+  customer's clock. Priorities order spending and never change a sum. Spending
+  (reservations, the next slice) is recorded against specific grants, so a
+  grant that lapses takes only its unspent remainder with it.
+- **Every grant write records its event in its own transaction**
+  (`billing.credit_grant.created|updated`, the latter with
+  `previous_attributes`, none when nothing moved), under the grant's row lock.
+  A voided or lapsed grant's expiry never moves again (it would bring credits
+  back); its metadata still may. Credit types record no event (Stripe has none).

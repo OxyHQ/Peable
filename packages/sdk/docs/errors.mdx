@@ -41,7 +41,7 @@ Too many requests (429). Back off and retry.
 
 ## All codes
 
-124 codes, alphabetically. A `card_error` can also carry the card network's own decline code, which is not listed here.
+126 codes, alphabetically. A `card_error` can also carry the card network's own decline code, which is not listed here.
 
 ### `account_invalid`
 
@@ -111,9 +111,17 @@ The coupon does not exist or is no longer valid.
 
 The coupon does not apply to these products.
 
+### `credit_grant_unexpected_state`
+
+The credit grant is voided or has lapsed, so this change does not apply to it.
+
 ### `credit_note_exceeds_invoice`
 
 The credit note's amount exceeds what the invoice can still credit.
+
+### `credit_type_lookup_key_taken`
+
+Another credit type already uses this `lookup_key`.
 
 ### `customer_currency_mismatch`
 

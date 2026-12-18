@@ -1592,11 +1592,151 @@ export interface BillingMeterEventsResource {
 }
 
 /**
+ * Billing credits: `peable.billing.creditTypes`.
+ */
+export interface BillingCreditTypesResource {
+  /**
+   * Create a credit type.
+   *
+   * The unit an app counts its credits in. Its `lookup_key` is never reused.
+   *
+   * `POST /v1/billing/credit_types`
+   */
+  create(
+    params: BodyOf<Op<'createCreditType'>>,
+    options?: RequestOptions & IdempotencyOptions,
+  ): Promise<ResponseOf<Op<'createCreditType'>>>;
+  /**
+   * List credit types.
+   *
+   * `GET /v1/billing/credit_types`
+   */
+  list(
+    params?: QueryOf<Op<'listCreditTypes'>>,
+    options?: RequestOptions,
+  ): ListPromiseOf<Op<'listCreditTypes'>>;
+  /**
+   * Retrieve a credit type.
+   *
+   * `GET /v1/billing/credit_types/{id}`
+   */
+  retrieve(
+    id: string,
+    params?: QueryOf<Op<'retrieveCreditType'>>,
+    options?: RequestOptions,
+  ): Promise<ResponseOf<Op<'retrieveCreditType'>>>;
+  /**
+   * Update a credit type.
+   *
+   * Only `name` and `metadata` change.
+   *
+   * `POST /v1/billing/credit_types/{id}`
+   */
+  update(
+    id: string,
+    params?: BodyOf<Op<'updateCreditType'>>,
+    options?: RequestOptions & IdempotencyOptions,
+  ): Promise<ResponseOf<Op<'updateCreditType'>>>;
+}
+
+/**
+ * Billing credits: `peable.billing.creditGrants`.
+ */
+export interface BillingCreditGrantsResource {
+  /**
+   * Create a credit grant.
+   *
+   * Gives the customer `amount` units of `credit_type`. Records `billing.credit_grant.created`.
+   *
+   * `POST /v1/billing/credit_grants`
+   */
+  create(
+    params: BodyOf<Op<'createCreditGrant'>>,
+    options?: RequestOptions & IdempotencyOptions,
+  ): Promise<ResponseOf<Op<'createCreditGrant'>>>;
+  /**
+   * List credit grants.
+   *
+   * `GET /v1/billing/credit_grants`
+   */
+  list(
+    params?: QueryOf<Op<'listCreditGrants'>>,
+    options?: RequestOptions,
+  ): ListPromiseOf<Op<'listCreditGrants'>>;
+  /**
+   * Retrieve a credit grant.
+   *
+   * `GET /v1/billing/credit_grants/{id}`
+   */
+  retrieve(
+    id: string,
+    params?: QueryOf<Op<'retrieveCreditGrant'>>,
+    options?: RequestOptions,
+  ): Promise<ResponseOf<Op<'retrieveCreditGrant'>>>;
+  /**
+   * Update a credit grant.
+   *
+   * Only `expires_at` and `metadata` change. Records `billing.credit_grant.updated`.
+   *
+   * `POST /v1/billing/credit_grants/{id}`
+   */
+  update(
+    id: string,
+    params?: BodyOf<Op<'updateCreditGrant'>>,
+    options?: RequestOptions & IdempotencyOptions,
+  ): Promise<ResponseOf<Op<'updateCreditGrant'>>>;
+  /**
+   * Expire a credit grant.
+   *
+   * Sets `expires_at` to now (the customer's clock): its unspent credits lapse. Records `billing.credit_grant.updated`.
+   *
+   * `POST /v1/billing/credit_grants/{id}/expire`
+   */
+  expire(
+    id: string,
+    params?: BodyOf<Op<'expireCreditGrant'>>,
+    options?: RequestOptions & IdempotencyOptions,
+  ): Promise<ResponseOf<Op<'expireCreditGrant'>>>;
+  /**
+   * Void a credit grant.
+   *
+   * The grant no longer counts, ever. Records `billing.credit_grant.updated`.
+   *
+   * `POST /v1/billing/credit_grants/{id}/void`
+   */
+  voidGrant(
+    id: string,
+    params?: BodyOf<Op<'voidCreditGrant'>>,
+    options?: RequestOptions & IdempotencyOptions,
+  ): Promise<ResponseOf<Op<'voidCreditGrant'>>>;
+}
+
+/**
+ * Billing credits: `peable.billing.creditBalanceSummary`.
+ */
+export interface BillingCreditBalanceSummaryResource {
+  /**
+   * A customer's credit balance.
+   *
+   * Per credit type: the live grants (effective, not expired, not voided, on the customer's clock) less what was spent from them.
+   *
+   * `GET /v1/billing/credit_balance_summary`
+   */
+  retrieve(
+    params: QueryOf<Op<'retrieveCreditBalanceSummary'>>,
+    options?: RequestOptions,
+  ): Promise<ResponseOf<Op<'retrieveCreditBalanceSummary'>>>;
+}
+
+/**
  * `peable.billing`.
  */
 export interface BillingResource {
   readonly meters: BillingMetersResource;
   readonly meterEvents: BillingMeterEventsResource;
+  readonly creditTypes: BillingCreditTypesResource;
+  readonly creditGrants: BillingCreditGrantsResource;
+  readonly creditBalanceSummary: BillingCreditBalanceSummaryResource;
 }
 
 /**
@@ -5544,6 +5684,127 @@ export const ROUTE_SPECS: readonly RouteSpec[] = [
     method: 'GET',
     path: '/v1/customers/{id}/balance_transactions/{transaction}',
     pathParams: ['id', 'transaction'],
+    input: 'query',
+    encoding: 'json',
+    kind: 'json',
+    account: false,
+  },
+  {
+    sdk: 'billing.creditTypes.create',
+    operationId: 'createCreditType',
+    method: 'POST',
+    path: '/v1/billing/credit_types',
+    pathParams: [],
+    input: 'body',
+    encoding: 'json',
+    kind: 'json',
+    account: false,
+  },
+  {
+    sdk: 'billing.creditTypes.list',
+    operationId: 'listCreditTypes',
+    method: 'GET',
+    path: '/v1/billing/credit_types',
+    pathParams: [],
+    input: 'query',
+    encoding: 'json',
+    kind: 'list',
+    account: false,
+  },
+  {
+    sdk: 'billing.creditTypes.retrieve',
+    operationId: 'retrieveCreditType',
+    method: 'GET',
+    path: '/v1/billing/credit_types/{id}',
+    pathParams: ['id'],
+    input: 'query',
+    encoding: 'json',
+    kind: 'json',
+    account: false,
+  },
+  {
+    sdk: 'billing.creditTypes.update',
+    operationId: 'updateCreditType',
+    method: 'POST',
+    path: '/v1/billing/credit_types/{id}',
+    pathParams: ['id'],
+    input: 'body',
+    encoding: 'json',
+    kind: 'json',
+    account: false,
+  },
+  {
+    sdk: 'billing.creditGrants.create',
+    operationId: 'createCreditGrant',
+    method: 'POST',
+    path: '/v1/billing/credit_grants',
+    pathParams: [],
+    input: 'body',
+    encoding: 'json',
+    kind: 'json',
+    account: false,
+  },
+  {
+    sdk: 'billing.creditGrants.list',
+    operationId: 'listCreditGrants',
+    method: 'GET',
+    path: '/v1/billing/credit_grants',
+    pathParams: [],
+    input: 'query',
+    encoding: 'json',
+    kind: 'list',
+    account: false,
+  },
+  {
+    sdk: 'billing.creditGrants.retrieve',
+    operationId: 'retrieveCreditGrant',
+    method: 'GET',
+    path: '/v1/billing/credit_grants/{id}',
+    pathParams: ['id'],
+    input: 'query',
+    encoding: 'json',
+    kind: 'json',
+    account: false,
+  },
+  {
+    sdk: 'billing.creditGrants.update',
+    operationId: 'updateCreditGrant',
+    method: 'POST',
+    path: '/v1/billing/credit_grants/{id}',
+    pathParams: ['id'],
+    input: 'body',
+    encoding: 'json',
+    kind: 'json',
+    account: false,
+  },
+  {
+    sdk: 'billing.creditGrants.expire',
+    operationId: 'expireCreditGrant',
+    method: 'POST',
+    path: '/v1/billing/credit_grants/{id}/expire',
+    pathParams: ['id'],
+    input: 'body',
+    encoding: 'json',
+    kind: 'json',
+    account: false,
+  },
+  {
+    sdk: 'billing.creditGrants.voidGrant',
+    operationId: 'voidCreditGrant',
+    method: 'POST',
+    path: '/v1/billing/credit_grants/{id}/void',
+    pathParams: ['id'],
+    input: 'body',
+    encoding: 'json',
+    kind: 'json',
+    account: false,
+  },
+  {
+    sdk: 'billing.creditBalanceSummary.retrieve',
+    operationId: 'retrieveCreditBalanceSummary',
+    method: 'GET',
+    path: '/v1/billing/credit_balance_summary',
+    pathParams: [],
     input: 'query',
     encoding: 'json',
     kind: 'json',

@@ -1,5 +1,6 @@
 import type { RequestHandler, Router } from 'express';
 import { type CatalogRoute, createCatalogApiRouter } from '../catalogRoutes';
+import { CREDIT_ROUTES } from './credits';
 import { INVOICE_ROUTES } from './invoices';
 import { PLATFORM_ROUTES } from './platform';
 import { PORTAL_ROUTES } from './portal';
@@ -19,6 +20,7 @@ export const BILLING_ENGINE_ROUTES: readonly CatalogRoute[] = [
   ...INVOICE_ROUTES,
   ...QUOTE_ROUTES,
   ...PLATFORM_ROUTES,
+  ...CREDIT_ROUTES,
   ...PORTAL_ROUTES,
 ];
 

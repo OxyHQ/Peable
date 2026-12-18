@@ -35,6 +35,8 @@ export type BillingEngineErrorCode =
   | 'tax_settings_not_active'
   | 'meter_event_customer_missing'
   | 'feature_lookup_key_taken'
+  | 'credit_type_lookup_key_taken'
+  | 'credit_grant_unexpected_state'
   | 'portal_feature_disabled'
   | 'portal_session_expired'
   | 'card_declined'

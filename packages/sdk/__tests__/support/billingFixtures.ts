@@ -5,6 +5,7 @@ import type {
   BillingMeter,
   BillingPortalConfiguration,
   BillingPortalSession,
+  CreditGrant,
   CreditNote,
   Invoice,
   InvoiceItem,
@@ -216,6 +217,25 @@ export const METER: BillingMeter = {
   updated: CREATED,
 };
 
+export const CREDIT_GRANT: CreditGrant = {
+  id: 'credgr_1',
+  object: 'billing.credit_grant',
+  livemode: false,
+  customer: 'cus_1',
+  credit_type: 'crtyp_1',
+  amount: '1000',
+  category: 'promotional',
+  effective_at: CREATED,
+  expires_at: null,
+  priority: 50,
+  name: 'Daily free credits',
+  source: { type: 'api' },
+  metadata: {},
+  voided_at: null,
+  created: CREATED,
+  updated: CREATED,
+};
+
 export const ENTITLEMENT_SUMMARY: ActiveEntitlementSummary = {
   object: 'entitlements.active_entitlement_summary',
   livemode: false,
@@ -334,6 +354,8 @@ type BillingEventType =
   | 'billing.meter.updated'
   | 'billing.meter.deactivated'
   | 'billing.meter.reactivated'
+  | 'billing.credit_grant.created'
+  | 'billing.credit_grant.updated'
   | 'entitlements.active_entitlement_summary.updated'
   | 'billing_portal.configuration.created'
   | 'billing_portal.configuration.updated'
@@ -379,6 +401,8 @@ export const BILLING_EVENT_PAYLOADS: Pick<WebhookEventPayload, BillingEventType>
   'billing.meter.updated': METER,
   'billing.meter.deactivated': { ...METER, status: 'inactive' as const },
   'billing.meter.reactivated': METER,
+  'billing.credit_grant.created': CREDIT_GRANT,
+  'billing.credit_grant.updated': { ...CREDIT_GRANT, voided_at: CREATED },
   'entitlements.active_entitlement_summary.updated': ENTITLEMENT_SUMMARY,
   'billing_portal.configuration.created': PORTAL_CONFIGURATION,
   'billing_portal.configuration.updated': PORTAL_CONFIGURATION,

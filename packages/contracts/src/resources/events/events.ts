@@ -383,6 +383,9 @@ export const WEBHOOK_EVENT_DESCRIPTIONS: Readonly<Record<WebhookEventType, strin
   'billing.meter.updated': 'A billing Meter was updated.',
   'billing.meter.deactivated': 'A billing Meter was deactivated.',
   'billing.meter.reactivated': 'A billing Meter was reactivated.',
+  'billing.credit_grant.created': 'A credit grant was created: credits given to a customer.',
+  'billing.credit_grant.updated':
+    'A credit grant was updated: its expiry or metadata changed, or it was expired or voided.',
   'entitlements.active_entitlement_summary.updated':
     "A customer's active entitlements changed — re-read them, then grant or withdraw access.",
   'billing_portal.configuration.created': 'A customer portal configuration was created.',

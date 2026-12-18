@@ -2,6 +2,7 @@
 // their routes concatenated into `billingEngineRoutes`.
 import { billingPortalRoutes } from './billingPortal';
 import { creditNoteRoutes } from './creditNotes';
+import { creditRoutes } from './credits';
 import { customerBalanceTransactionRoutes } from './customerBalanceTransactions';
 import { invoiceItemRoutes } from './invoiceItems';
 import { invoiceRoutes } from './invoices';
@@ -11,6 +12,7 @@ import { subscriptionRoutes } from './subscriptions';
 
 export * from './billingPortal';
 export * from './creditNotes';
+export * from './credits';
 export * from './customerBalanceTransactions';
 export * from './invoiceItems';
 export * from './invoices';
@@ -18,7 +20,7 @@ export * from './public';
 export * from './quotes';
 export * from './subscriptions';
 
-/** Orbit's native billing engine (ADR 0018): subscriptions, invoices, credit notes, quotes, the balance ledger and the customer portal. */
+/** Orbit's native billing engine (ADR 0018): subscriptions, invoices, credit notes, quotes, the balance ledger, billing credits (ADR 0027 D6) and the customer portal. */
 export const billingEngineRoutes = [
   ...subscriptionRoutes,
   ...invoiceRoutes,
@@ -26,6 +28,7 @@ export const billingEngineRoutes = [
   ...creditNoteRoutes,
   ...quoteRoutes,
   ...customerBalanceTransactionRoutes,
+  ...creditRoutes,
   ...billingPortalRoutes,
   ...publicBillingRoutes,
 ] as const;

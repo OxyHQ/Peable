@@ -1,7 +1,7 @@
 ---
 title: "Webhook events"
 description: "Every webhook event type and its payload."
-order: 955
+order: 956
 generated: "by bun run generate:api-docs from docs/openapi.json; do not edit"
 ---
 
@@ -18,6 +18,8 @@ Every event Peable sends to a [webhook endpoint](/webhooks), and records as an e
 | [`billing_portal.configuration.created`](#billing_portalconfigurationcreated) | A customer portal configuration was created. |
 | [`billing_portal.configuration.updated`](#billing_portalconfigurationupdated) | A customer portal configuration was updated. |
 | [`billing_portal.session.created`](#billing_portalsessioncreated) | A customer portal session was created. |
+| [`billing.credit_grant.created`](#billingcredit_grantcreated) | A credit grant was created: credits given to a customer. |
+| [`billing.credit_grant.updated`](#billingcredit_grantupdated) | A credit grant was updated: its expiry or metadata changed, or it was expired or voided. |
 | [`billing.meter.created`](#billingmetercreated) | A billing Meter was created. |
 | [`billing.meter.deactivated`](#billingmeterdeactivated) | A billing Meter was deactivated. |
 | [`billing.meter.reactivated`](#billingmeterreactivated) | A billing Meter was reactivated. |
@@ -298,6 +300,58 @@ A customer portal session was created.
 | `account` | string | The connected account (`ca_…`) this event is about (ADR 0012 D7). Present on every event for an on-behalf payment and on `connected_account.updated`; absent otherwise. |
 | `data` | object |  |
 | `data.object` | [BillingPortalSession](/reference/objects/billing-portal-session) |  |
+| `data.previous_attributes` | map of any | The fields of `object` that this change moved, with their values BEFORE it. Absent when the event is not a change of an existing object. |
+| `request` | [EventRequest](/reference/objects/event-request) |  |
+
+## `billing.credit_grant.created`
+
+A credit grant was created: credits given to a customer.
+
+**Parameters**
+
+| Name | In | Type | Description |
+| --- | --- | --- | --- |
+| `Peable-Signature` **required** | header | string | `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">`, one `v1=` per active secret while a secret is rolling. Verify with `peable.webhooks.constructEvent`. |
+
+**Payload** (`application/json`)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | string | `evt_…`. |
+| `object` | `"event"` |  |
+| `type` | `"billing.credit_grant.created"` |  |
+| `created` | integer | Unix seconds. |
+| `livemode` | boolean | The mode of the merchant it was sent to, and of the object it carries (ADR 0017). |
+| `api_version` | string | The wire version the event was rendered with — the `Peable-Version` of the deployment that stored it. An event is a stored snapshot; it is not re-rendered when the wire moves on. |
+| `account` | string | The connected account (`ca_…`) this event is about (ADR 0012 D7). Present on every event for an on-behalf payment and on `connected_account.updated`; absent otherwise. |
+| `data` | object |  |
+| `data.object` | [CreditGrant](/reference/objects/credit-grant) |  |
+| `data.previous_attributes` | map of any | The fields of `object` that this change moved, with their values BEFORE it. Absent when the event is not a change of an existing object. |
+| `request` | [EventRequest](/reference/objects/event-request) |  |
+
+## `billing.credit_grant.updated`
+
+A credit grant was updated: its expiry or metadata changed, or it was expired or voided.
+
+**Parameters**
+
+| Name | In | Type | Description |
+| --- | --- | --- | --- |
+| `Peable-Signature` **required** | header | string | `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">`, one `v1=` per active secret while a secret is rolling. Verify with `peable.webhooks.constructEvent`. |
+
+**Payload** (`application/json`)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | string | `evt_…`. |
+| `object` | `"event"` |  |
+| `type` | `"billing.credit_grant.updated"` |  |
+| `created` | integer | Unix seconds. |
+| `livemode` | boolean | The mode of the merchant it was sent to, and of the object it carries (ADR 0017). |
+| `api_version` | string | The wire version the event was rendered with — the `Peable-Version` of the deployment that stored it. An event is a stored snapshot; it is not re-rendered when the wire moves on. |
+| `account` | string | The connected account (`ca_…`) this event is about (ADR 0012 D7). Present on every event for an on-behalf payment and on `connected_account.updated`; absent otherwise. |
+| `data` | object |  |
+| `data.object` | [CreditGrant](/reference/objects/credit-grant) |  |
 | `data.previous_attributes` | map of any | The fields of `object` that this change moved, with their values BEFORE it. Absent when the event is not a change of an existing object. |
 | `request` | [EventRequest](/reference/objects/event-request) |  |
 
