@@ -160,6 +160,12 @@ export interface GatewayDeps {
    * `lib/checkoutSessionPayerLimit.ts`.
    */
   publicRateLimit?: RequestHandler;
+  /**
+   * The global per-client limiter (default `createOxyRateLimit(oxy, …)`, mounted
+   * after the provider and Oxy event routers). Only a test that drives one
+   * merchant through hundreds of calls from one address replaces it.
+   */
+  rateLimit?: RequestHandler;
   /** End-user Oxy auth for every user-authenticated router (default `requireOxyUser` from `lib/http.ts`). */
   requireOxyUser?: RequestHandler;
   /** What Oxy lets a signed-in person do (default the real `oxyAccess`). */
@@ -315,7 +321,7 @@ export function createGateway(deps: GatewayDeps = {}): Gateway {
   // The session payer routes answer to their own limiter
   // (`lib/checkoutSessionPayerLimit.ts`). Counted in this one-bucket-per-client
   // limiter as well, a single open sheet would spend half of it.
-  app.use(createOxyRateLimit(oxy, { exempt: isCheckoutSessionPayerRoute }));
+  app.use(deps.rateLimit ?? createOxyRateLimit(oxy, { exempt: isCheckoutSessionPayerRoute }));
   app.use(express.json());
   // Before every router: it records each answered merchant `/v1` request on
   // the response's `finish` (`lib/requestLog.ts`).

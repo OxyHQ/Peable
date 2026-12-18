@@ -250,6 +250,9 @@ beforeAll(() => {
     requireMerchant: stubRequireMerchant,
     optionalServiceAuth: (_req, _res, next) => next(),
     publicRateLimit: (_req, _res, next) => next(),
+    // Every lifecycle here runs from one address: the per-client budget is
+    // not what this file tests, and its cases together exceed it.
+    rateLimit: (_req, _res, next) => next(),
     taxService: tax,
   });
   gateway.httpServer.listen(0);
