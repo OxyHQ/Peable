@@ -297,6 +297,9 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('catalog review (ADR 0027 D11)', () => 
       ['POST', `/v1/products/${product}/features`, { entitlement_feature: String(feature.id) }],
       ['POST', `/v1/entitlements/features/${String(feature.id)}`, { active: false }],
       ['POST', '/v1/billing_settings', { catalog_review: { required: false } }],
+      // What people can buy, and at what price (owner, 2026-12-19).
+      ['POST', `/v1/products/${product}`, { active: false }],
+      ['POST', `/v1/products/${product}`, { default_price: priceId }],
     ];
     for (const [method, path, body] of refusals) {
       const answer = await api(method, path, body);
@@ -478,6 +481,45 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('catalog review (ADR 0027 D11)', () => 
       'catalog_change_proposal.expired',
       'catalog_change_proposal.expired',
     ]);
+  });
+
+  test("a product's active and default_price are approved by a second person too", async () => {
+    const price = expectStatus(await api('POST', '/v1/prices', newPrice()), 200);
+    const priceId = String(price.id);
+    await requireReview();
+    const archive = expectStatus(
+      await orbit(ALICE, 'POST', `/products/${product}`, { active: false, name: 'Plus 3' }),
+      202,
+    );
+    expect(archive).toMatchObject({ kind: 'update_product', target: product, status: 'pending' });
+    const makeDefault = expectStatus(
+      await orbit(ALICE, 'POST', `/products/${product}`, { default_price: priceId }),
+      202,
+    );
+    // Nothing moved yet: the product is sold as before and keeps its name.
+    expect(expectStatus(await api('GET', `/v1/products/${product}`), 200)).toMatchObject({
+      active: true,
+      name: 'Plus',
+      default_price: null,
+    });
+    // A change review does not cover applies at once.
+    expect(
+      expectStatus(await orbit(ALICE, 'POST', `/products/${product}`, { description: 'Monthly' }), 200),
+    ).toMatchObject({ description: 'Monthly' });
+
+    expectStatus(
+      await orbit(BOB, 'POST', `/catalog_change_proposals/${String(makeDefault.id)}/approve`),
+      200,
+    );
+    expect(expectStatus(await api('GET', `/v1/products/${product}`), 200).default_price).toBe(
+      priceId,
+    );
+    // The archive was proposed before the default moved: it is stale now, and never applies.
+    expectStatus(
+      await orbit(BOB, 'POST', `/catalog_change_proposals/${String(archive.id)}/approve`),
+      409,
+    );
+    expect(expectStatus(await api('GET', `/v1/products/${product}`), 200).active).toBe(true);
   });
 
   test('what a product grants, and turning review off, are approved by a second person too', async () => {

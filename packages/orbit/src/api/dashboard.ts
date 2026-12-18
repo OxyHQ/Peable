@@ -616,10 +616,13 @@ export function createDashboardApi(transport: OrbitTransport) {
         get<Product>(dashboardPath(scope, `/products/${id(productId)}`)),
       create: (scope: DashboardScope, body: CreateProductParams) =>
         transport.request<Product>('POST', dashboardPath(scope, '/products'), { body }),
+      /** A change of `active` or `default_price` on a reviewed merchant answers a proposal (ADR 0027 D11). */
       update: (scope: DashboardScope, productId: string, body: UpdateProductParams) =>
-        transport.request<Product>('POST', dashboardPath(scope, `/products/${id(productId)}`), {
-          body,
-        }),
+        transport.request<Reviewed<Product>>(
+          'POST',
+          dashboardPath(scope, `/products/${id(productId)}`),
+          { body },
+        ),
       delete: (scope: DashboardScope, productId: string) =>
         transport.request<DeletedProduct>(
           'DELETE',

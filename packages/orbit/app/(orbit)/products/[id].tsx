@@ -68,9 +68,14 @@ function EditProduct({ scope, product }: { scope: DashboardScope; product: Produ
   const save = useMutation({
     mutationFn: (body: UpdateProductParams) =>
       dashboardApi.products.update(scope, product.id, body),
-    onSuccess: (updated) => {
-      toast.success(t('product.saved'));
-      setForm(productFormOf(updated));
+    onSuccess: (answer) => {
+      if (isProposal(answer)) {
+        toast.success(t('catalogReview.sentForApproval'));
+        setForm(productFormOf(product));
+      } else {
+        toast.success(t('product.saved'));
+        setForm(productFormOf(answer));
+      }
       refresh();
     },
     onError: fail,
@@ -148,8 +153,14 @@ function ProductActions({ scope, product }: { scope: DashboardScope; product: Pr
   const locked = !can('configure');
   const archive = useMutation({
     mutationFn: () => dashboardApi.products.update(scope, product.id, { active: !product.active }),
-    onSuccess: (updated) => {
-      toast.success(updated.active ? t('product.unarchivedToast') : t('product.archivedToast'));
+    onSuccess: (answer) => {
+      toast.success(
+        isProposal(answer)
+          ? t('catalogReview.sentForApproval')
+          : answer.active
+            ? t('product.unarchivedToast')
+            : t('product.archivedToast'),
+      );
       refresh();
     },
     onError: fail,
@@ -219,8 +230,8 @@ function PriceRow({
   });
   const makeDefault = useMutation({
     mutationFn: () => dashboardApi.products.update(scope, product.id, { default_price: price.id }),
-    onSuccess: () => {
-      toast.success(t('product.saved'));
+    onSuccess: (answer) => {
+      toast.success(isProposal(answer) ? t('catalogReview.sentForApproval') : t('product.saved'));
       refresh();
     },
     onError: fail,

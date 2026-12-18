@@ -93,6 +93,20 @@ export function describeProposal(
       if (tax) parts.push(t(`price.tax.${tax}`).toLowerCase());
       return t('catalogReview.change.price', { price: target, changes: parts.join(', ') });
     }
+    case 'update_product': {
+      const parts: string[] = [];
+      if (request.active === false) parts.push(t('catalogReview.change.archive'));
+      if (request.active === true) parts.push(t('catalogReview.change.unarchive'));
+      if ('default_price' in request) {
+        const price = text(request.default_price);
+        parts.push(
+          price
+            ? t('catalogReview.change.defaultPrice', { price })
+            : t('catalogReview.change.defaultPriceCleared'),
+        );
+      }
+      return t('catalogReview.change.product', { product: target, changes: parts.join(', ') });
+    }
     case 'attach_feature':
       return t('catalogReview.change.attach', {
         feature: text(request.entitlement_feature) ?? '',

@@ -16,12 +16,13 @@ import {
   listProductsForMerchant,
   type ProductRow,
 } from '../db/catalog/productRepository';
+import { createProduct, deleteProduct, notFound } from '../services/catalog/catalogService';
 import {
-  createProduct,
-  deleteProduct,
-  notFound,
-  updateProduct,
-} from '../services/catalog/catalogService';
+  type CatalogActor,
+  changeRequestOf,
+  submitCatalogChange,
+  toCatalogChangeProposalDTO,
+} from '../services/catalog/catalogReview';
 import { expandObjects, parseExpand } from '../lib/expand';
 import { sendError, sendValidationError } from '../lib/http';
 import { answerList, parseQuery, type QuerySurface, surfaceQuery } from '../lib/list';
@@ -95,7 +96,18 @@ async function retrieve(
   await answerProduct(res, merchant, product, query.expand);
 }
 
-async function update(req: Request, res: Response, merchant: MerchantRow): Promise<void> {
+/**
+ * A product's `active` and `default_price` are reviewed on a merchant that
+ * requires review (ADR 0027 D11): such a change answers 202 with the
+ * proposal; everything else applies at once.
+ */
+async function update(
+  req: Request,
+  res: Response,
+  merchant: MerchantRow,
+  _surface: QuerySurface,
+  actor: CatalogActor,
+): Promise<void> {
   const id = idParam(req, res);
   if (!id) return;
   const parsed = updateProductParams.safeParse(req.body ?? {});
@@ -105,20 +117,16 @@ async function update(req: Request, res: Response, merchant: MerchantRow): Promi
   }
   const body = parsed.data;
   if (!parseExpand(res, 'product', body.expand, { list: false })) return;
-  const product = await updateProduct(merchant, id, {
-    name: body.name,
-    active: body.active,
-    description: body.description,
-    images: body.images,
-    metadata: body.metadata,
-    taxCode: body.tax_code,
-    defaultPrice: body.default_price,
-    unitLabel: body.unit_label,
-    url: body.url,
-    statementDescriptor: body.statement_descriptor,
-    marketingFeatures: body.marketing_features,
+  const submitted = await submitCatalogChange(merchant, actor, {
+    kind: 'update_product',
+    target: id,
+    request: changeRequestOf(req.body),
   });
-  await answerProduct(res, merchant, product, body.expand);
+  if ('proposed' in submitted) {
+    res.status(202).json(toCatalogChangeProposalDTO(submitted.proposed));
+    return;
+  }
+  await answerProduct(res, merchant, submitted.applied, body.expand);
 }
 
 async function list(

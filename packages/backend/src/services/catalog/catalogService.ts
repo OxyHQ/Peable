@@ -241,8 +241,21 @@ export async function updateProduct(
   publicId: string,
   input: ProductUpdate,
 ): Promise<ProductRow> {
+  return committed((tx) => updateProductIn(tx, merchant, publicId, input));
+}
+
+/**
+ * {@link updateProduct} in the caller's transaction — what an approved
+ * catalog change applies (`catalogReview.ts`, ADR 0027 D11).
+ */
+export async function updateProductIn(
+  tx: Transaction,
+  merchant: MerchantRow,
+  publicId: string,
+  input: ProductUpdate,
+): Promise<ProductRow> {
   const { defaultPrice, ...patch } = input;
-  return committed(async (tx) => {
+  {
     const found = await findProductForMerchant(tx, publicId, merchant.id);
     const locked = found ? await lockProduct(tx, found.id) : null;
     if (!locked) throw notFound('product');
@@ -279,7 +292,7 @@ export async function updateProduct(
       toProductDTO(updated),
     );
     return updated;
-  });
+  }
 }
 
 /** `product.deleted` — only a product nothing names (no prices, no coupon). */

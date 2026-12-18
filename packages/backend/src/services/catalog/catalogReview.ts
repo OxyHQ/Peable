@@ -37,6 +37,7 @@ import {
   updateBillingSettingsParams,
   updateEntitlementFeatureParams,
   updatePriceParams,
+  updateProductParams,
 } from '@peable.to/contracts';
 import {
   CATALOG_CHANGE_TTL_SECONDS,
@@ -84,7 +85,13 @@ import {
 import { changeBillingSettingsIn, toBillingSettingsDTO } from '../billingEngine/settingsAndMeters';
 import { recordEvent } from '../events';
 import { kickWebhookOutbox } from '../webhookOutbox';
-import { CatalogError, createPriceIn, notFound, updatePriceIn } from './catalogService';
+import {
+  CatalogError,
+  createPriceIn,
+  notFound,
+  updatePriceIn,
+  updateProductIn,
+} from './catalogService';
 
 /** Who asks for a catalog change. */
 export type CatalogActor =
@@ -236,6 +243,43 @@ const KINDS = {
         taxBehavior: body.tax_behavior,
       }),
     result: (price) => price.publicId,
+  }),
+  /**
+   * A product's `active` and `default_price` change what people can buy and at
+   * what price (owner, 2026-12-19): reviewed like a price. Its name,
+   * description, images, metadata and the rest apply at once.
+   */
+  update_product: kind({
+    schema: updateProductParams,
+    reviewed: async (tx, merchant, target, body) => {
+      const product = await findProductForMerchant(tx, required(target), merchant.id);
+      // A product that is not there: the apply answers its 404.
+      if (!product) return false;
+      const current = toProductDTO(product);
+      return (
+        (body.active !== undefined && body.active !== current.active) ||
+        (body.default_price !== undefined && body.default_price !== current.default_price)
+      );
+    },
+    basis: async (tx, merchant, target) => {
+      const product = await lockedProductOf(tx, merchant, required(target));
+      return { product: productBasis(product) };
+    },
+    apply: (tx, merchant, target, body) =>
+      updateProductIn(tx, merchant, required(target), {
+        name: body.name,
+        active: body.active,
+        description: body.description,
+        images: body.images,
+        metadata: body.metadata,
+        taxCode: body.tax_code,
+        defaultPrice: body.default_price,
+        unitLabel: body.unit_label,
+        url: body.url,
+        statementDescriptor: body.statement_descriptor,
+        marketingFeatures: body.marketing_features,
+      }),
+    result: (product) => product.publicId,
   }),
   attach_feature: kind({
     schema: attachProductFeatureParams,

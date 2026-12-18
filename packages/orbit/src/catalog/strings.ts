@@ -8,7 +8,7 @@
 export const CATALOG_REVIEW_EN: Readonly<Record<string, string>> = {
   'catalogReview.pending': 'Pending changes',
   'catalogReview.pendingIntro':
-    'Changes to prices and to what products grant wait here until a second owner or admin approves them. Nothing is sold differently until then.',
+    'Changes to prices, to which products are on sale and to what products grant wait here until a second owner or admin approves them. Nothing is sold differently until then.',
   'catalogReview.proposedByYou': 'Proposed by you',
   'catalogReview.proposedBy': 'Proposed by {user}',
   'catalogReview.expires': 'Expires {date}',
@@ -34,6 +34,9 @@ export const CATALOG_REVIEW_EN: Readonly<Record<string, string>> = {
   'catalogReview.change.archive': 'archive',
   'catalogReview.change.unarchive': 'unarchive',
   'catalogReview.change.price': 'Price {price}: {changes}',
+  'catalogReview.change.product': 'Product {product}: {changes}',
+  'catalogReview.change.defaultPrice': 'default price {price}',
+  'catalogReview.change.defaultPriceCleared': 'no default price',
   'catalogReview.change.attach': 'Grant feature {feature} with {product}',
   'catalogReview.change.detach': 'Stop granting {attachment} with {product}',
   'catalogReview.change.archiveFeature':
@@ -45,7 +48,7 @@ export const CATALOG_REVIEW_EN: Readonly<Record<string, string>> = {
 export const CATALOG_REVIEW_ES: Readonly<Record<string, string>> = {
   'catalogReview.pending': 'Cambios pendientes',
   'catalogReview.pendingIntro':
-    'Los cambios de precios y de lo que otorgan los productos esperan aquí hasta que otra persona propietaria o administradora los apruebe. Hasta entonces no se vende nada de otra forma.',
+    'Los cambios de precios, de qué productos están a la venta y de lo que otorgan los productos esperan aquí hasta que otra persona propietaria o administradora los apruebe. Hasta entonces no se vende nada de otra forma.',
   'catalogReview.proposedByYou': 'Propuesto por ti',
   'catalogReview.proposedBy': 'Propuesto por {user}',
   'catalogReview.expires': 'Caduca el {date}',
@@ -72,6 +75,9 @@ export const CATALOG_REVIEW_ES: Readonly<Record<string, string>> = {
   'catalogReview.change.archive': 'archivar',
   'catalogReview.change.unarchive': 'desarchivar',
   'catalogReview.change.price': 'Precio {price}: {changes}',
+  'catalogReview.change.product': 'Producto {product}: {changes}',
+  'catalogReview.change.defaultPrice': 'precio por defecto {price}',
+  'catalogReview.change.defaultPriceCleared': 'sin precio por defecto',
   'catalogReview.change.attach': 'Otorgar la función {feature} con {product}',
   'catalogReview.change.detach': 'Dejar de otorgar {attachment} con {product}',
   'catalogReview.change.archiveFeature':

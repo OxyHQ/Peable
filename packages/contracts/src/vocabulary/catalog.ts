@@ -133,6 +133,7 @@ export const BILLING_SETTINGS_LIMITS = Object.freeze({
 export const CATALOG_CHANGE_KINDS = [
   'create_price',
   'update_price',
+  'update_product',
   'attach_feature',
   'detach_feature',
   'update_feature',
