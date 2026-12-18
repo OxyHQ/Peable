@@ -33,7 +33,7 @@ gateway, and on a permission string spelled out in the gateway.
 | `read` | `app:read` | every GET, search, a report run (membership itself) |
 | `configure` | `app:update` | branding and customer emails, catalog, checkout sessions, payment links, contribution links, payment methods and wallet domains, report schedules, a `business_logo` upload |
 | `webhooks` | `webhooks:update` | webhook endpoints, secrets, test events, redelivery |
-| `money` | `billing:manage` | the merchant (its confirmations), the provider account and onboarding, payouts, Connect sellers and transfers, disputes, the billing engine, every Peable Tax change and decision, identity verification sessions, Terminal locations, readers and collections, evidence/identity/tax uploads |
+| `money` | `billing:manage` | the merchant (its confirmations), the provider account and onboarding, payouts, Connect sellers and transfers, disputes, the billing engine, approving or rejecting a catalog change (ADR 0027 D11; never the proposer's own approval), every Peable Tax change and decision, identity verification sessions, Terminal locations, readers and collections, evidence/identity/tax uploads |
 | `taxRead` | `billing:read` | Peable Tax reads and previews (`billing:manage` contains it) |
 
 A new route names its action; `routes/__tests__/dashboardPermissions.realdb.test.ts`

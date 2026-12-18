@@ -20,6 +20,8 @@ export interface BillingSettingsRow {
   readonly invoiceAction: DunningInvoiceAction;
   readonly emailInvoiceFinalized: boolean;
   readonly emailPaymentFailed: boolean;
+  /** ADR 0027 D11: catalog changes need a second person's approval. */
+  readonly catalogReviewRequired: boolean;
   readonly updatedAt: Date;
 }
 
@@ -33,6 +35,7 @@ const COLUMNS = {
   invoiceAction: billingSettings.invoiceAction,
   emailInvoiceFinalized: billingSettings.emailInvoiceFinalized,
   emailPaymentFailed: billingSettings.emailPaymentFailed,
+  catalogReviewRequired: billingSettings.catalogReviewRequired,
   updatedAt: billingSettings.updatedAt,
 } as const;
 
@@ -76,6 +79,21 @@ export async function ensureBillingSettings(
   return toRow(row);
 }
 
+/** The settings (created with every default if need be), LOCKED for the rest of the transaction. */
+export async function lockBillingSettings(
+  tx: Transaction,
+  merchantId: string,
+): Promise<BillingSettingsRow> {
+  await ensureBillingSettings(tx, merchantId);
+  const [row] = await tx
+    .select(COLUMNS)
+    .from(billingSettings)
+    .where(eq(billingSettings.merchantId, merchantId))
+    .for('update');
+  if (!row) throw new Error('billing settings vanished');
+  return toRow(row);
+}
+
 export interface BillingSettingsPatch {
   readonly invoicePrefix?: string | undefined;
   readonly defaultDaysUntilDue?: number | undefined;
@@ -84,6 +102,8 @@ export interface BillingSettingsPatch {
   readonly invoiceAction?: DunningInvoiceAction | undefined;
   readonly emailInvoiceFinalized?: boolean | undefined;
   readonly emailPaymentFailed?: boolean | undefined;
+  /** Only `services/catalog/catalogReview.ts` may turn it off (a reviewed change). */
+  readonly catalogReviewRequired?: boolean | undefined;
 }
 
 export async function updateBillingSettings(
@@ -109,6 +129,9 @@ export async function updateBillingSettings(
         : {}),
       ...(patch.emailPaymentFailed !== undefined
         ? { emailPaymentFailed: patch.emailPaymentFailed }
+        : {}),
+      ...(patch.catalogReviewRequired !== undefined
+        ? { catalogReviewRequired: patch.catalogReviewRequired }
         : {}),
       updatedAt: nowMs,
     })
@@ -149,6 +172,27 @@ export async function takeInvoiceNumber(
 /** `PREFIX-0001`: at least four digits, more when the sequence needs them. */
 export function formatInvoiceNumber(prefix: string, number: number): string {
   return `${prefix}-${String(number).padStart(4, '0')}`;
+}
+
+/**
+ * Whether the merchant's catalog changes need a second person's approval
+ * (ADR 0027 D11). A merchant with no settings row has the default: no.
+ *
+ * Not locked: the row is the invoice counter too, and a finalize holds it.
+ * The race it leaves is harmless both ways — a change committed just before
+ * review is turned on was allowed when it was made, and review is turned OFF
+ * only by an approved proposal, so a change judged reviewed meanwhile is at
+ * worst one proposal too many.
+ */
+export async function catalogReviewRequired(
+  db: DatabaseOrTransaction,
+  merchantId: string,
+): Promise<boolean> {
+  const [row] = await db
+    .select({ required: billingSettings.catalogReviewRequired })
+    .from(billingSettings)
+    .where(eq(billingSettings.merchantId, merchantId));
+  return row?.required ?? false;
 }
 
 /** Effective inputs only: a read does not create defaults or bind a revision to

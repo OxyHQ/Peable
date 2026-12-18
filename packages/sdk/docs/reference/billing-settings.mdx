@@ -52,6 +52,9 @@ Returns [BillingSettings](/reference/objects/billing-settings).
     "invoice_finalized": true,
     "payment_failed": true
   },
+  "catalog_review": {
+    "required": false
+  },
   "updated": 1793750400
 }
 ```
@@ -62,7 +65,7 @@ Errors answer the error envelope with the HTTP status and `error.type` of the fa
 
 `POST /v1/billing_settings`
 
-Invoice numbering, the default payment term, dunning and the payer emails.
+Invoice numbering, the default payment term, dunning, the payer emails and whether catalog changes need a second person's approval (`catalog_review`).
 
 - **Authentication:** [Oxy service token (EdDSA JWT)](/reference#oxy-service-token-eddsa-jwt)
 - **Scope:** `payments:write`
@@ -88,6 +91,8 @@ Invoice numbering, the default payment term, dunning and the payer emails.
 | `emails` | object |  |
 | `emails[invoice_finalized]` | boolean |  |
 | `emails[payment_failed]` | boolean |  |
+| `catalog_review` | object | `true` applies at once. `false` on a merchant that requires review is refused to an API credential (`catalog_review_required`): a second person approves it in Orbit. |
+| `catalog_review[required]` **required** | boolean |  |
 
 **Response `200`**
 
@@ -113,6 +118,9 @@ Returns [BillingSettings](/reference/objects/billing-settings).
   "emails": {
     "invoice_finalized": true,
     "payment_failed": true
+  },
+  "catalog_review": {
+    "required": false
   },
   "updated": 1793750400
 }

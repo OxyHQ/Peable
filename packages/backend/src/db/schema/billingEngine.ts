@@ -87,6 +87,11 @@ export const billingSettings = pgTable(
     emailInvoiceFinalized: boolean().notNull().default(true),
     emailPaymentFailed: boolean().notNull().default(true),
     /**
+     * ADR 0027 D11: a catalog change is a proposal a second person approves
+     * (`services/catalog/catalogReview.ts`). Turning it off is itself one.
+     */
+    catalogReviewRequired: boolean().notNull().default(false),
+    /**
      * The merchant's next QUOTE number (`QT-<prefix>-0001`), claimed by one
      * upsert (`claimQuoteNumber`, the receipt counter's pattern) in the
      * finalize transaction.

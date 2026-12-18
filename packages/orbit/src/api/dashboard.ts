@@ -12,6 +12,8 @@ import type {
   UpdatePaymentLinkParams,
   ActiveEntitlement,
   BillingSettings,
+  CatalogChangeProposal,
+  CatalogChangeStatus,
   CreateEntitlementFeatureParams,
   Customer,
   CustomerBalanceTransaction,
@@ -215,6 +217,19 @@ export interface PriceListParams extends PageParams {
   product?: string;
   active?: boolean;
 }
+
+export interface CatalogChangeProposalListParams extends PageParams {
+  status?: CatalogChangeStatus;
+  /** Only changes to this object (`prod_…`, `price_…`, `feat_…`). */
+  target?: string;
+}
+
+/**
+ * What a reviewed catalog write answers (ADR 0027 D11): the object it wrote,
+ * or — on a merchant whose catalog changes need a second person's approval —
+ * the proposal waiting for one (`isProposal`, `src/catalog/proposals.ts`).
+ */
+export type Reviewed<T> = T | CatalogChangeProposal;
 
 export interface PaymentLinkListParams extends PageParams {
   /** `true` active, `false` deactivated; absent for both. */
@@ -617,9 +632,9 @@ export function createDashboardApi(transport: OrbitTransport) {
       list: (scope: DashboardScope, params: PriceListParams = {}) =>
         list<Price>(dashboardPath(scope, '/prices', { ...params })),
       create: (scope: DashboardScope, body: CreatePriceParams) =>
-        transport.request<Price>('POST', dashboardPath(scope, '/prices'), { body }),
+        transport.request<Reviewed<Price>>('POST', dashboardPath(scope, '/prices'), { body }),
       update: (scope: DashboardScope, priceId: string, body: UpdatePriceParams) =>
-        transport.request<Price>('POST', dashboardPath(scope, `/prices/${id(priceId)}`), {
+        transport.request<Reviewed<Price>>('POST', dashboardPath(scope, `/prices/${id(priceId)}`), {
           body,
         }),
     },
@@ -887,9 +902,32 @@ export function createDashboardApi(transport: OrbitTransport) {
       retrieve: (scope: DashboardScope) =>
         get<BillingSettings>(dashboardPath(scope, '/billing_settings')),
       update: (scope: DashboardScope, body: UpdateBillingSettingsParams) =>
-        transport.request<BillingSettings>('POST', dashboardPath(scope, '/billing_settings'), {
-          body,
-        }),
+        transport.request<Reviewed<BillingSettings>>(
+          'POST',
+          dashboardPath(scope, '/billing_settings'),
+          { body },
+        ),
+    },
+
+    /**
+     * Catalog changes waiting for a second person's approval (ADR 0027 D11).
+     * A decision needs `money`; the gateway refuses the proposer's own approval.
+     */
+    catalogChangeProposals: {
+      list: (scope: DashboardScope, params: CatalogChangeProposalListParams = {}) =>
+        list<CatalogChangeProposal>(
+          dashboardPath(scope, '/catalog_change_proposals', { ...params }),
+        ),
+      approve: (scope: DashboardScope, proposalId: string) =>
+        transport.request<CatalogChangeProposal>(
+          'POST',
+          dashboardPath(scope, `/catalog_change_proposals/${id(proposalId)}/approve`),
+        ),
+      reject: (scope: DashboardScope, proposalId: string) =>
+        transport.request<CatalogChangeProposal>(
+          'POST',
+          dashboardPath(scope, `/catalog_change_proposals/${id(proposalId)}/reject`),
+        ),
     },
 
     /** Entitlement features (`feat_…`) and the products that grant them. */
@@ -903,7 +941,7 @@ export function createDashboardApi(transport: OrbitTransport) {
           { body },
         ),
       update: (scope: DashboardScope, featureId: string, body: UpdateEntitlementFeatureParams) =>
-        transport.request<EntitlementFeature>(
+        transport.request<Reviewed<EntitlementFeature>>(
           'POST',
           dashboardPath(scope, `/entitlements/features/${id(featureId)}`),
           { body },
@@ -913,13 +951,13 @@ export function createDashboardApi(transport: OrbitTransport) {
           dashboardPath(scope, `/products/${id(productId)}/features`, { limit: 100 }),
         ),
       attach: (scope: DashboardScope, productId: string, featureId: string) =>
-        transport.request<ProductFeature>(
+        transport.request<Reviewed<ProductFeature>>(
           'POST',
           dashboardPath(scope, `/products/${id(productId)}/features`),
           { body: { entitlement_feature: featureId } },
         ),
       detach: (scope: DashboardScope, productId: string, attachmentId: string) =>
-        transport.request<Deleted>(
+        transport.request<Reviewed<Deleted>>(
           'DELETE',
           dashboardPath(scope, `/products/${id(productId)}/features/${id(attachmentId)}`),
         ),

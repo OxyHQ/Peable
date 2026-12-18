@@ -40,6 +40,7 @@ export {
 } from './paymentMethodConfigurations';
 export { idempotencyKeys } from './idempotency';
 export {
+  catalogChangeProposals,
   couponProducts,
   coupons,
   priceCurrencyOptions,

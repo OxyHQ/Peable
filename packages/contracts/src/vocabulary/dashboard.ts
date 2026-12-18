@@ -34,7 +34,8 @@ export const DASHBOARD_PERMISSIONS = {
    * Money and who receives it: the merchant registration (its watch-only key
    * and confirmations), the provider account and its onboarding and identity
    * documents, payouts, sellers and transfers, disputes and their evidence, the
-   * billing engine, and every Peable Tax change or decision.
+   * billing engine, deciding a catalog change a second person approves (ADR
+   * 0027 D11), and every Peable Tax change or decision.
    */
   money: 'billing:manage',
   /** Peable Tax reads and previews (ADR 0011, ADR 0020). */

@@ -131,6 +131,7 @@ export type ExpandableType =
   | 'entitlements.feature'
   | 'entitlements.active_entitlement'
   | 'product_feature'
+  | 'catalog_change_proposal'
   | 'billing_portal.configuration'
   | 'billing_portal.session'
   | 'identity.verification_session'
@@ -251,6 +252,7 @@ const REGISTRY: Record<ExpandableType, Readonly<Record<string, TargetType>>> = {
   'entitlements.feature': {},
   'entitlements.active_entitlement': {},
   product_feature: {},
+  catalog_change_proposal: {},
   'billing_portal.configuration': {},
   'billing_portal.session': {},
   // Identity verification (ADR 0023): a session names its newest report, a report its session.

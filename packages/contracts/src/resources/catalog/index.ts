@@ -10,6 +10,7 @@ import { promotionCodeRoutes } from './promotionCodes';
 import { testClockRoutes } from './testClocks';
 
 export * from './billingSettings';
+export * from './catalogChangeProposals';
 export * from './coupons';
 export * from './entitlements';
 export * from './meters';

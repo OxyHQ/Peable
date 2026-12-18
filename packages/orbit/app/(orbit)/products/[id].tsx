@@ -17,6 +17,7 @@ import { dashboardApi } from '@/api/client';
 import type { DashboardScope } from '@/api/dashboard';
 import { describeError } from '@/api/transport';
 import { PriceFields } from '@/catalog/PriceFields';
+import { isProposal } from '@/catalog/proposals';
 import {
   buildCreatePriceBody,
   buildUpdateProductBody,
@@ -208,8 +209,10 @@ function PriceRow({
   const isDefault = idOf(product.default_price) === price.id;
   const update = useMutation({
     mutationFn: (body: UpdatePriceParams) => dashboardApi.prices.update(scope, price.id, body),
-    onSuccess: () => {
-      toast.success(t('product.price.updated'));
+    onSuccess: (answer) => {
+      toast.success(
+        isProposal(answer) ? t('catalogReview.sentForApproval') : t('product.price.updated'),
+      );
       refresh();
     },
     onError: fail,
@@ -292,8 +295,11 @@ function AddPrice({ scope, product }: { scope: DashboardScope; product: Product 
   const create = useMutation({
     mutationFn: (body: Parameters<typeof dashboardApi.prices.create>[1]) =>
       dashboardApi.prices.create(scope, body),
-    onSuccess: () => {
-      toast.success(t('product.price.added'));
+    onSuccess: (answer) => {
+      // On a merchant whose catalog changes are reviewed, it waits under Pending changes.
+      toast.success(
+        isProposal(answer) ? t('catalogReview.sentForApproval') : t('product.price.added'),
+      );
       setForm(EMPTY_PRICE_FORM);
       refresh();
     },
@@ -359,14 +365,18 @@ function ProductFeatures({ scope, product }: { scope: DashboardScope; product: P
   const attached = useProductFeatures(scope, product.id);
   const features = useFeatures(scope);
   const [choice, setChoice] = useState<string | null>(null);
-  const refresh = () =>
+  const refresh = () => {
     void queryClient.invalidateQueries({
       queryKey: billingKeys.productFeatures(scope, product.id),
     });
+    void queryClient.invalidateQueries({ queryKey: catalogKeys.pending(scope) });
+  };
   const attach = useMutation({
     mutationFn: (featureId: string) => dashboardApi.features.attach(scope, product.id, featureId),
-    onSuccess: () => {
-      toast.success(t('product.features.attached'));
+    onSuccess: (answer) => {
+      toast.success(
+        isProposal(answer) ? t('catalogReview.sentForApproval') : t('product.features.attached'),
+      );
       setChoice(null);
       refresh();
     },
@@ -375,8 +385,10 @@ function ProductFeatures({ scope, product }: { scope: DashboardScope; product: P
   const detach = useMutation({
     mutationFn: (attachmentId: string) =>
       dashboardApi.features.detach(scope, product.id, attachmentId),
-    onSuccess: () => {
-      toast.success(t('product.features.detached'));
+    onSuccess: (answer) => {
+      toast.success(
+        isProposal(answer) ? t('catalogReview.sentForApproval') : t('product.features.detached'),
+      );
       refresh();
     },
     onError: fail,

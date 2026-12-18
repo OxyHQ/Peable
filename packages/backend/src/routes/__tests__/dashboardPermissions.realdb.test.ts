@@ -38,6 +38,8 @@ const WRITE_RULES: readonly (readonly [RegExp, DashboardAction])[] = [
     /^\/(merchant|account|account_links|account_sessions|payouts|connected_accounts|transfers|disputes)(\/|$)/,
     'money',
   ],
+  // Deciding a catalog change a second person approves (ADR 0027 D11): an owner's or admin's.
+  [/^\/catalog_change_proposals\//, 'money'],
   // The billing engine, including the features a product grants.
   [/^\/products\/[^/]+\/features/, 'money'],
   [

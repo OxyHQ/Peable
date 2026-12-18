@@ -926,6 +926,19 @@ describe('the billing engine (ADR 0018)', () => {
     ]);
   });
 
+  it('lists pending catalog changes and decides one (ADR 0027 D11)', async () => {
+    answer = () => ({ object: 'list', data: [], has_more: false });
+    await api.catalogChangeProposals.list(scope, { status: 'pending', limit: 50 });
+    await api.catalogChangeProposals.approve(scope, 'ccp_1');
+    await api.catalogChangeProposals.reject(scope, 'ccp 2');
+    const base = '/v1/dashboard/applications/app%201/catalog_change_proposals';
+    expect(calls.map((call) => [call.method, call.path, call.options?.body])).toEqual([
+      ['GET', `${base}?environment=development&status=pending&limit=50`, undefined],
+      ['POST', `${base}/ccp_1/approve?environment=development`, undefined],
+      ['POST', `${base}/ccp%202/reject?environment=development`, undefined],
+    ]);
+  });
+
   it('creates, archives, attaches and detaches features', async () => {
     answer = () => ({ object: 'list', data: [], has_more: false, id: 'x' });
     await api.features.list(scope, { limit: 100 });

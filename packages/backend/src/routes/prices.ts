@@ -18,7 +18,14 @@ import {
   type PriceRow,
 } from '../db/catalog/priceRepository';
 import { findProductForMerchant } from '../db/catalog/productRepository';
-import { createPrice, notFound, updatePrice } from '../services/catalog/catalogService';
+import { notFound } from '../services/catalog/catalogService';
+import {
+  type CatalogActor,
+  changeRequestOf,
+  type SubmittedCatalogChange,
+  submitCatalogChange,
+  toCatalogChangeProposalDTO,
+} from '../services/catalog/catalogReview';
 import { expandObjects, parseExpand } from '../lib/expand';
 import { sendError, sendValidationError } from '../lib/http';
 import {
@@ -57,7 +64,31 @@ async function answerPrice(
   res.status(200).json(dto);
 }
 
-async function create(req: Request, res: Response, merchant: MerchantRow): Promise<void> {
+/**
+ * Answer a price write: the price, or — on a merchant whose catalog changes
+ * are reviewed (ADR 0027 D11), asked by a person in Orbit — 202 with the
+ * proposal a second person approves.
+ */
+async function answerSubmitted(
+  res: Response,
+  merchant: MerchantRow,
+  submitted: SubmittedCatalogChange<'create_price' | 'update_price'>,
+  expand: readonly string[] | undefined,
+): Promise<void> {
+  if ('proposed' in submitted) {
+    res.status(202).json(toCatalogChangeProposalDTO(submitted.proposed));
+    return;
+  }
+  await answerPrice(res, merchant, submitted.applied, expand);
+}
+
+async function create(
+  req: Request,
+  res: Response,
+  merchant: MerchantRow,
+  _surface: QuerySurface,
+  actor: CatalogActor,
+): Promise<void> {
   const parsed = createPriceParams.safeParse(req.body ?? {});
   if (!parsed.success) {
     sendValidationError(res, parsed.error);
@@ -65,16 +96,12 @@ async function create(req: Request, res: Response, merchant: MerchantRow): Promi
   }
   const body = parsed.data;
   if (!parseExpand(res, 'price', body.expand, { list: false })) return;
-  const price = await createPrice(merchant, {
-    product: body.product,
-    shape: body.shape,
-    active: body.active ?? true,
-    lookupKey: body.lookup_key ?? null,
-    transferLookupKey: body.transfer_lookup_key ?? false,
-    nickname: body.nickname ?? null,
-    metadata: body.metadata ?? {},
+  const submitted = await submitCatalogChange(merchant, actor, {
+    kind: 'create_price',
+    target: body.product,
+    request: changeRequestOf(req.body),
   });
-  await answerPrice(res, merchant, price, body.expand);
+  await answerSubmitted(res, merchant, submitted, body.expand);
 }
 
 async function retrieve(
@@ -93,7 +120,13 @@ async function retrieve(
   await answerPrice(res, merchant, price, query.expand);
 }
 
-async function update(req: Request, res: Response, merchant: MerchantRow): Promise<void> {
+async function update(
+  req: Request,
+  res: Response,
+  merchant: MerchantRow,
+  _surface: QuerySurface,
+  actor: CatalogActor,
+): Promise<void> {
   const id = idParam(req, res);
   if (!id) return;
   const parsed = updatePriceParams.safeParse(req.body ?? {});
@@ -103,15 +136,12 @@ async function update(req: Request, res: Response, merchant: MerchantRow): Promi
   }
   const body = parsed.data;
   if (!parseExpand(res, 'price', body.expand, { list: false })) return;
-  const price = await updatePrice(merchant, id, {
-    active: body.active,
-    nickname: body.nickname,
-    metadata: body.metadata,
-    lookupKey: body.lookup_key,
-    transferLookupKey: body.transfer_lookup_key,
-    taxBehavior: body.tax_behavior,
+  const submitted = await submitCatalogChange(merchant, actor, {
+    kind: 'update_price',
+    target: id,
+    request: changeRequestOf(req.body),
   });
-  await answerPrice(res, merchant, price, body.expand);
+  await answerSubmitted(res, merchant, submitted, body.expand);
 }
 
 async function list(

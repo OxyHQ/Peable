@@ -140,6 +140,10 @@ export const WEBHOOK_EVENT_OBJECTS = {
   'identity.verification_session.redacted': 'identity.verification_session',
   'terminal.reader.action_succeeded': 'terminal.reader',
   'terminal.reader.action_failed': 'terminal.reader',
+  'catalog_change_proposal.created': 'catalog_change_proposal',
+  'catalog_change_proposal.approved': 'catalog_change_proposal',
+  'catalog_change_proposal.rejected': 'catalog_change_proposal',
+  'catalog_change_proposal.expired': 'catalog_change_proposal',
   'webhook_endpoint.test': 'webhook_endpoint',
 } as const;
 

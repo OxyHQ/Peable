@@ -2,6 +2,7 @@ import { Router } from 'express';
 import type { Request, RequestHandler, Response } from 'express';
 import type { MerchantRow } from '../db/merchants/merchantRepository';
 import { CatalogError } from '../services/catalog/catalogService';
+import type { CatalogActor } from '../services/catalog/catalogReview';
 import { CheckoutError, sendCheckoutError } from '../services/checkout/errors';
 import { requireAuthenticated, sendError, wrap, requireScope } from '../lib/http';
 import { requestIdOf } from '../lib/requestId';
@@ -23,11 +24,17 @@ import type { DashboardGate } from './dashboardAccess';
  * never validate, write or answer differently.
  */
 
+/**
+ * A route's core. `actor` is who asks: the service credential on `/v1/*`, the
+ * signed-in person on the dashboard — what the catalog review decides by
+ * (`services/catalog/catalogReview.ts`, ADR 0027 D11).
+ */
 export type CatalogCore = (
   req: Request,
   res: Response,
   merchant: MerchantRow,
   surface: QuerySurface,
+  actor: CatalogActor,
 ) => Promise<void>;
 
 export interface CatalogRoute {
@@ -76,7 +83,14 @@ export function sendCatalogError(res: Response, error: unknown): void {
     return;
   }
   if (!(error instanceof CatalogError)) throw error;
-  sendError(res, error.status, 'invalid_request_error', error.message, error.code, error.param);
+  sendError(
+    res,
+    error.status,
+    error.status === 403 ? 'permission_error' : 'invalid_request_error',
+    error.message,
+    error.code,
+    error.param,
+  );
 }
 
 /** Run a core, answering a {@link CatalogError} as its envelope. */
@@ -86,13 +100,16 @@ async function run(
   res: Response,
   merchant: MerchantRow,
   surface: QuerySurface,
+  actor: CatalogActor,
 ): Promise<void> {
   try {
-    await core(req, res, merchant, surface);
+    await core(req, res, merchant, surface, actor);
   } catch (error) {
     sendCatalogError(res, error);
   }
 }
+
+const API_ACTOR: CatalogActor = { kind: 'api' };
 
 /**
  * Mount on the merchant API. Reads need `payments:read`; writes
@@ -114,7 +131,7 @@ export function createCatalogApiRouter(
     const handler = wrap(async (req, res) => {
       const merchant = await resolveMerchant(req, res);
       if (!merchant) return;
-      await run(route.core, req, res, merchant, 'api');
+      await run(route.core, req, res, merchant, 'api', API_ACTOR);
     });
     const path = `/v1${route.path}`;
     if (route.method === 'get') router.get(path, ...auth('payments:read'), handler);
@@ -142,8 +159,13 @@ export function mountCatalogDashboardRoutes(
 ): void {
   for (const route of routes) {
     const path = `${deps.base}${route.path}`;
-    const handler = deps.gate(route.method === 'get' ? 'read' : deps.write, (req, res, merchant) =>
-      run(route.core, req, res, merchant, 'dashboard'),
+    const handler = deps.gate(
+      route.method === 'get' ? 'read' : deps.write,
+      (req, res, merchant, granted) =>
+        run(route.core, req, res, merchant, 'dashboard', {
+          kind: 'person',
+          userId: granted.userId,
+        }),
     );
     if (route.method === 'get') router.get(path, deps.requireOxyUser, handler);
     else if (route.method === 'post') {

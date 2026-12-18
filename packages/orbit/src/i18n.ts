@@ -18,6 +18,7 @@
  * English only renders, in English, rather than as its name.
  */
 import { useSyncExternalStore } from 'react';
+import { CATALOG_REVIEW_EN, CATALOG_REVIEW_ES } from './catalog/strings';
 import { IDENTITY_EN, IDENTITY_ES } from './identity/strings';
 import { MONEY_EN, MONEY_ES } from './money/strings';
 import { QUOTES_EN, QUOTES_ES } from './quotes/strings';
@@ -36,6 +37,7 @@ export const SUPPORTED_LOCALES = ['en', 'es'];
 export const FALLBACK_LOCALE = 'en';
 
 const en: Record<string, string> = {
+  ...CATALOG_REVIEW_EN,
   ...IDENTITY_EN,
   ...TERMINAL_EN,
   ...MONEY_EN,
@@ -1061,6 +1063,7 @@ const en: Record<string, string> = {
 };
 
 const es: Record<string, string> = {
+  ...CATALOG_REVIEW_ES,
   ...IDENTITY_ES,
   ...TERMINAL_ES,
   ...MONEY_ES,

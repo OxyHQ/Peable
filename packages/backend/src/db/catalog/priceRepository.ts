@@ -338,6 +338,19 @@ export async function findPriceForMerchant(
   return row ? toPriceRow(row) : null;
 }
 
+/** The merchant's price holding `lookupKey`, if any (the unique index allows one). */
+export async function findPriceByLookupKey(
+  db: DatabaseOrTransaction,
+  merchantId: string,
+  lookupKey: string,
+): Promise<PriceRow | null> {
+  const [row] = await db
+    .select(PRICE_COLUMNS)
+    .from(prices)
+    .where(and(eq(prices.merchantId, merchantId), eq(prices.lookupKey, lookupKey)));
+  return row ? toPriceRow(row) : null;
+}
+
 /**
  * Prices by INTERNAL id, whatever merchant — what a subscription item or an
  * invoice line already names (its own composite reference proved the merchant).

@@ -1162,6 +1162,49 @@ otherwise undo:
 - **Migration `0134`** (pre): column, partial unique index and CHECK together;
   `customers` is not a hot table and every existing row is NULL.
 
+## Catalog change proposals (ADR 0027 D11)
+
+`catalog_change_proposals` (`schema/catalog.ts`, `ccp_…`) and
+`billing_settings.catalog_review_required`. Decisions a reader would otherwise
+undo:
+
+- **One writer decides.** `services/catalog/catalogReview.ts` is the only code
+  that inserts or decides a proposal, and the only caller of the catalog writers
+  review covers (`catalogReviewIsTheOnlyPath.test.ts`). Whether a change is
+  reviewed needs the merchant's flag AND the row it moves (a price's `active`
+  moving, not a `nickname`), so it cannot be a CHECK.
+- **`request` is the wire body, frozen; `basis_digest` the state it assumed.**
+  The approval re-parses `request` with the contract and recomputes the digest
+  (sha256 of canonical JSON) under the same locks the apply takes — product
+  before price, the catalog's order — and applies only when it is unchanged. A
+  mismatch, an unreadable request or a passed `expires_at` moves the row to
+  `expired` instead: a proposal never applies to a catalog it was not proposed
+  against. The basis carries the product's `active` and `default_price`, not
+  its name, so renaming a product does not stale its pending prices.
+- **The status moves once, by compare-and-swap** (`status = 'pending'` in the
+  `UPDATE`), on a row locked `FOR UPDATE`. `(status = 'pending') = (decided_at
+  is null)`, an approval or rejection names `decided_by` and an expiry does not,
+  and only an approval has a `result`.
+- **Two people is a CHECK too**: `catalog_change_proposals_two_people_check`
+  (`status <> 'approved' or decided_by <> proposed_by`), so no code path can
+  record a proposer approving their own change.
+- **`proposed_by` / `decided_by` are Oxy user ids** (Oxy's key space, no
+  foreign key, 1–128 characters). **`target` is a PUBLIC id, not a reference**:
+  a proposal outlives the object it names (a deleted product makes it stale, not
+  unreadable); `null` exactly for billing settings.
+- **`catalog_review_required` is `boolean not null default false`**: a constant
+  default is catalog-only, and every merchant starts unreviewed (the Oxy
+  merchant turns it on in Orbit; no data migration). Its read is not locked: the
+  row is also the invoice counter a finalize holds, and the race left is
+  harmless (turning review off is itself a reviewed change).
+- **Expiry is lazy, not swept**: a decision checks `expires_at` against the
+  database clock, and Orbit's list expires due rows (`skip locked`, with their
+  events) before reading, so nothing shown as pending is past its time.
+- **Migrations `0138`/`0139`.** The table, the column and the four
+  `catalog_change_proposal.*` event types, with `events_type_check` and
+  `webhook_endpoints_enabled_events_check` re-added `NOT VALID` by hand in
+  `0138` (pre) and validated in `0139` (post).
+
 ## Identity verification (ADR 0023)
 
 `verification_sessions` (`vs_…`) and `verification_reports` (`vr_…`,

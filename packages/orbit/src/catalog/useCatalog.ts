@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import type { Price, Product } from '@peable.to/shared-types';
-import { dashboardApi } from '../api/client';
+import type { CatalogChangeProposal, Price, Product } from '@peable.to/shared-types';
+import { dashboardApi, oxyServices } from '../api/client';
 import type { DashboardScope, ListPage } from '../api/dashboard';
 
 export const PRODUCTS_PAGE_SIZE = 25;
@@ -24,7 +24,42 @@ export const catalogKeys = {
     'prices',
     productId,
   ],
+  pending: (scope: DashboardScope) => [...catalogKeys.all(scope), 'pending'],
 };
+
+/** A pending change, with the name of whoever proposed it (else their user id). */
+export interface PendingChange {
+  readonly proposal: CatalogChangeProposal;
+  readonly proposer: string;
+}
+
+/** A page of pending changes: what a second person decides now (ADR 0027 D11). */
+export const PENDING_PAGE_SIZE = 50;
+
+/**
+ * The catalog changes waiting for a second person's approval. A name that
+ * cannot be read is shown as the id: names are a courtesy, the id is the fact.
+ */
+export function usePendingChanges(scope: DashboardScope) {
+  return useQuery({
+    queryKey: catalogKeys.pending(scope),
+    queryFn: async (): Promise<PendingChange[]> => {
+      const page = await dashboardApi.catalogChangeProposals.list(scope, {
+        status: 'pending',
+        limit: PENDING_PAGE_SIZE,
+      });
+      const ids = [...new Set(page.data.map((proposal) => proposal.proposed_by))];
+      const users = ids.length ? await oxyServices.users.getMany(ids).catch(() => []) : [];
+      const names = new Map(
+        users.map((user) => [user.id, user.name?.displayName?.trim() || user.username || user.id]),
+      );
+      return page.data.map((proposal) => ({
+        proposal,
+        proposer: names.get(proposal.proposed_by) ?? proposal.proposed_by,
+      }));
+    },
+  });
+}
 
 export function useProductPages(scope: DashboardScope, active: ProductFilter) {
   return useInfiniteQuery({

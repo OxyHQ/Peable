@@ -27,6 +27,9 @@ import {
   type SettingsFormError,
 } from '@/billing/settingsForm';
 import { billingKeys, useBillingSettings, useFeatures } from '@/billing/useBilling';
+import { PendingChanges } from '@/catalog/PendingChanges';
+import { isProposal } from '@/catalog/proposals';
+import { catalogKeys } from '@/catalog/useCatalog';
 import { t } from '@/i18n';
 import { useDashboardPermissions } from '@/scope/useDashboardPermissions';
 import { Choice } from '@/ui/Choice';
@@ -76,9 +79,13 @@ function SettingsEditor({ scope, settings }: { scope: DashboardScope; settings: 
     mutationFn: (body: Parameters<typeof dashboardApi.billingSettings.update>[1]) =>
       dashboardApi.billingSettings.update(scope, body),
     onSuccess: (updated) => {
+      void queryClient.invalidateQueries({ queryKey: billingKeys.settings(scope) });
+      if (isProposal(updated)) {
+        toast.success(t('catalogReview.sentForApproval'));
+        return;
+      }
       toast.success(t('billing.saved'));
       setForm(settingsFormOf(updated));
-      void queryClient.invalidateQueries({ queryKey: billingKeys.settings(scope) });
     },
     onError: fail,
   });
@@ -194,7 +201,11 @@ function FeatureRow({ scope, feature }: { scope: DashboardScope; feature: Entitl
   const { can } = useDashboardPermissions();
   const archive = useMutation({
     mutationFn: () => dashboardApi.features.update(scope, feature.id, { active: !feature.active }),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: billingKeys.features(scope) }),
+    onSuccess: (answer) => {
+      if (isProposal(answer)) toast.success(t('catalogReview.sentForApproval'));
+      void queryClient.invalidateQueries({ queryKey: billingKeys.features(scope) });
+      void queryClient.invalidateQueries({ queryKey: catalogKeys.pending(scope) });
+    },
     onError: fail,
   });
   return (
@@ -299,6 +310,45 @@ function Features({ scope }: { scope: DashboardScope }) {
   );
 }
 
+/**
+ * Second-person approval of catalog changes (ADR 0027 D11). Turning it on
+ * applies at once; turning it off is itself a change a second owner or admin
+ * approves, so it is sent for approval and waits under Pending changes.
+ */
+function CatalogReviewSetting({
+  scope,
+  settings,
+}: {
+  scope: DashboardScope;
+  settings: BillingSettings;
+}) {
+  const queryClient = useQueryClient();
+  const { can } = useDashboardPermissions();
+  const required = settings.catalog_review.required;
+  const change = useMutation({
+    mutationFn: (next: boolean) =>
+      dashboardApi.billingSettings.update(scope, { catalog_review: { required: next } }),
+    onSuccess: (answer) => {
+      toast.success(
+        isProposal(answer) ? t('catalogReview.sentForApproval') : t('catalogReview.turnedOn'),
+      );
+      void queryClient.invalidateQueries({ queryKey: billingKeys.settings(scope) });
+      void queryClient.invalidateQueries({ queryKey: catalogKeys.pending(scope) });
+    },
+    onError: fail,
+  });
+  return (
+    <Section title={t('catalogReview.setting')} description={t('catalogReview.settingIntro')}>
+      <Toggle
+        label={t('catalogReview.settingLabel')}
+        value={required}
+        onChange={(next) => change.mutate(next)}
+        disabled={change.isPending || !can('money')}
+      />
+    </Section>
+  );
+}
+
 function BillingBody({ scope }: { scope: DashboardScope }) {
   const settings = useBillingSettings(scope);
   if (settings.isPending)
@@ -311,7 +361,9 @@ function BillingBody({ scope }: { scope: DashboardScope }) {
     <View className="gap-6">
       <PermissionNotice action="money" />
       {/* Keyed by `updated`, so a save re-seeds the form from what was stored. */}
+      <PendingChanges scope={scope} />
       <SettingsEditor key={settings.data.updated} scope={scope} settings={settings.data} />
+      <CatalogReviewSetting scope={scope} settings={settings.data} />
       <Features scope={scope} />
     </View>
   );

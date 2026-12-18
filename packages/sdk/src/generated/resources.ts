@@ -1484,7 +1484,7 @@ export interface BillingSettingsResource {
   /**
    * Update the billing settings.
    *
-   * Invoice numbering, the default payment term, dunning and the payer emails.
+   * Invoice numbering, the default payment term, dunning, the payer emails and whether catalog changes need a second person's approval (`catalog_review`).
    *
    * `POST /v1/billing_settings`
    */

@@ -3582,7 +3582,7 @@
           "Billing settings"
         ],
         "summary": "Update the billing settings",
-        "description": "Invoice numbering, the default payment term, dunning and the payer emails.",
+        "description": "Invoice numbering, the default payment term, dunning, the payer emails and whether catalog changes need a second person's approval (`catalog_review`).",
         "security": [
           {
             "oxyServiceToken": []
@@ -3670,6 +3670,19 @@
                       }
                     },
                     "additionalProperties": false
+                  },
+                  "catalog_review": {
+                    "type": "object",
+                    "properties": {
+                      "required": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "required"
+                    ],
+                    "additionalProperties": false,
+                    "description": "`true` applies at once. `false` on a merchant that requires review is refused to an API credential (`catalog_review_required`): a second person approves it in Orbit."
                   }
                 },
                 "additionalProperties": false
@@ -49599,7 +49612,7 @@
                   },
                   "enabled_events": {
                     "minItems": 1,
-                    "maxItems": 109,
+                    "maxItems": 113,
                     "type": "array",
                     "items": {
                       "type": "string",
@@ -49712,7 +49725,11 @@
                         "identity.verification_session.canceled",
                         "identity.verification_session.redacted",
                         "terminal.reader.action_succeeded",
-                        "terminal.reader.action_failed"
+                        "terminal.reader.action_failed",
+                        "catalog_change_proposal.created",
+                        "catalog_change_proposal.approved",
+                        "catalog_change_proposal.rejected",
+                        "catalog_change_proposal.expired"
                       ]
                     }
                   },
@@ -50149,7 +50166,7 @@
                   },
                   "enabled_events": {
                     "minItems": 1,
-                    "maxItems": 109,
+                    "maxItems": 113,
                     "type": "array",
                     "items": {
                       "type": "string",
@@ -50262,7 +50279,11 @@
                         "identity.verification_session.canceled",
                         "identity.verification_session.redacted",
                         "terminal.reader.action_succeeded",
-                        "terminal.reader.action_failed"
+                        "terminal.reader.action_failed",
+                        "catalog_change_proposal.created",
+                        "catalog_change_proposal.approved",
+                        "catalog_change_proposal.rejected",
+                        "catalog_change_proposal.expired"
                       ]
                     }
                   },
@@ -51943,6 +51964,414 @@
                     "properties": {
                       "object": {
                         "$ref": "#/components/schemas/BillingMeter"
+                      },
+                      "previous_attributes": {
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "additionalProperties": {},
+                        "description": "The fields of `object` that this change moved, with their values BEFORE it. Absent when the event is not a change of an existing object."
+                      }
+                    },
+                    "required": [
+                      "object"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "request": {
+                    "$ref": "#/components/schemas/EventRequest"
+                  }
+                },
+                "required": [
+                  "id",
+                  "object",
+                  "type",
+                  "created",
+                  "livemode",
+                  "api_version",
+                  "data",
+                  "request"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Acknowledged. Anything else is retried."
+          }
+        }
+      }
+    },
+    "catalog_change_proposal.approved": {
+      "post": {
+        "operationId": "webhook_catalog_change_proposal_approved",
+        "summary": "catalog_change_proposal.approved",
+        "description": "A second owner or admin approved a catalog change, and it applied: its own events (`price.created`, …) are in the same transaction.",
+        "tags": [
+          "Webhook events"
+        ],
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Peable-Signature",
+            "required": true,
+            "description": "`t=<unix seconds>,v1=<hex HMAC-SHA256 of \"<t>.<raw body>\">`, one `v1=` per active secret while a secret is rolling. Verify with `peable.webhooks.constructEvent`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "`evt_…`."
+                  },
+                  "object": {
+                    "type": "string",
+                    "const": "event"
+                  },
+                  "type": {
+                    "type": "string",
+                    "const": "catalog_change_proposal.approved"
+                  },
+                  "created": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "Unix seconds."
+                  },
+                  "livemode": {
+                    "type": "boolean",
+                    "description": "The mode of the merchant it was sent to, and of the object it carries (ADR 0017)."
+                  },
+                  "api_version": {
+                    "type": "string",
+                    "description": "The wire version the event was rendered with — the `Peable-Version` of the deployment that stored it. An event is a stored snapshot; it is not re-rendered when the wire moves on."
+                  },
+                  "account": {
+                    "type": "string",
+                    "description": "The connected account (`ca_…`) this event is about (ADR 0012 D7). Present on every event for an on-behalf payment and on `connected_account.updated`; absent otherwise."
+                  },
+                  "data": {
+                    "type": "object",
+                    "properties": {
+                      "object": {
+                        "$ref": "#/components/schemas/CatalogChangeProposal"
+                      },
+                      "previous_attributes": {
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "additionalProperties": {},
+                        "description": "The fields of `object` that this change moved, with their values BEFORE it. Absent when the event is not a change of an existing object."
+                      }
+                    },
+                    "required": [
+                      "object"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "request": {
+                    "$ref": "#/components/schemas/EventRequest"
+                  }
+                },
+                "required": [
+                  "id",
+                  "object",
+                  "type",
+                  "created",
+                  "livemode",
+                  "api_version",
+                  "data",
+                  "request"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Acknowledged. Anything else is retried."
+          }
+        }
+      }
+    },
+    "catalog_change_proposal.created": {
+      "post": {
+        "operationId": "webhook_catalog_change_proposal_created",
+        "summary": "catalog_change_proposal.created",
+        "description": "A catalog change was proposed in Orbit on a merchant that requires catalog review; it waits for a second person's approval.",
+        "tags": [
+          "Webhook events"
+        ],
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Peable-Signature",
+            "required": true,
+            "description": "`t=<unix seconds>,v1=<hex HMAC-SHA256 of \"<t>.<raw body>\">`, one `v1=` per active secret while a secret is rolling. Verify with `peable.webhooks.constructEvent`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "`evt_…`."
+                  },
+                  "object": {
+                    "type": "string",
+                    "const": "event"
+                  },
+                  "type": {
+                    "type": "string",
+                    "const": "catalog_change_proposal.created"
+                  },
+                  "created": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "Unix seconds."
+                  },
+                  "livemode": {
+                    "type": "boolean",
+                    "description": "The mode of the merchant it was sent to, and of the object it carries (ADR 0017)."
+                  },
+                  "api_version": {
+                    "type": "string",
+                    "description": "The wire version the event was rendered with — the `Peable-Version` of the deployment that stored it. An event is a stored snapshot; it is not re-rendered when the wire moves on."
+                  },
+                  "account": {
+                    "type": "string",
+                    "description": "The connected account (`ca_…`) this event is about (ADR 0012 D7). Present on every event for an on-behalf payment and on `connected_account.updated`; absent otherwise."
+                  },
+                  "data": {
+                    "type": "object",
+                    "properties": {
+                      "object": {
+                        "$ref": "#/components/schemas/CatalogChangeProposal"
+                      },
+                      "previous_attributes": {
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "additionalProperties": {},
+                        "description": "The fields of `object` that this change moved, with their values BEFORE it. Absent when the event is not a change of an existing object."
+                      }
+                    },
+                    "required": [
+                      "object"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "request": {
+                    "$ref": "#/components/schemas/EventRequest"
+                  }
+                },
+                "required": [
+                  "id",
+                  "object",
+                  "type",
+                  "created",
+                  "livemode",
+                  "api_version",
+                  "data",
+                  "request"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Acknowledged. Anything else is retried."
+          }
+        }
+      }
+    },
+    "catalog_change_proposal.expired": {
+      "post": {
+        "operationId": "webhook_catalog_change_proposal_expired",
+        "summary": "catalog_change_proposal.expired",
+        "description": "A proposed catalog change expired without applying: its time ran out, or the catalog moved since it was proposed.",
+        "tags": [
+          "Webhook events"
+        ],
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Peable-Signature",
+            "required": true,
+            "description": "`t=<unix seconds>,v1=<hex HMAC-SHA256 of \"<t>.<raw body>\">`, one `v1=` per active secret while a secret is rolling. Verify with `peable.webhooks.constructEvent`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "`evt_…`."
+                  },
+                  "object": {
+                    "type": "string",
+                    "const": "event"
+                  },
+                  "type": {
+                    "type": "string",
+                    "const": "catalog_change_proposal.expired"
+                  },
+                  "created": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "Unix seconds."
+                  },
+                  "livemode": {
+                    "type": "boolean",
+                    "description": "The mode of the merchant it was sent to, and of the object it carries (ADR 0017)."
+                  },
+                  "api_version": {
+                    "type": "string",
+                    "description": "The wire version the event was rendered with — the `Peable-Version` of the deployment that stored it. An event is a stored snapshot; it is not re-rendered when the wire moves on."
+                  },
+                  "account": {
+                    "type": "string",
+                    "description": "The connected account (`ca_…`) this event is about (ADR 0012 D7). Present on every event for an on-behalf payment and on `connected_account.updated`; absent otherwise."
+                  },
+                  "data": {
+                    "type": "object",
+                    "properties": {
+                      "object": {
+                        "$ref": "#/components/schemas/CatalogChangeProposal"
+                      },
+                      "previous_attributes": {
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "additionalProperties": {},
+                        "description": "The fields of `object` that this change moved, with their values BEFORE it. Absent when the event is not a change of an existing object."
+                      }
+                    },
+                    "required": [
+                      "object"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "request": {
+                    "$ref": "#/components/schemas/EventRequest"
+                  }
+                },
+                "required": [
+                  "id",
+                  "object",
+                  "type",
+                  "created",
+                  "livemode",
+                  "api_version",
+                  "data",
+                  "request"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Acknowledged. Anything else is retried."
+          }
+        }
+      }
+    },
+    "catalog_change_proposal.rejected": {
+      "post": {
+        "operationId": "webhook_catalog_change_proposal_rejected",
+        "summary": "catalog_change_proposal.rejected",
+        "description": "A proposed catalog change was rejected; nothing applied.",
+        "tags": [
+          "Webhook events"
+        ],
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Peable-Signature",
+            "required": true,
+            "description": "`t=<unix seconds>,v1=<hex HMAC-SHA256 of \"<t>.<raw body>\">`, one `v1=` per active secret while a secret is rolling. Verify with `peable.webhooks.constructEvent`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "`evt_…`."
+                  },
+                  "object": {
+                    "type": "string",
+                    "const": "event"
+                  },
+                  "type": {
+                    "type": "string",
+                    "const": "catalog_change_proposal.rejected"
+                  },
+                  "created": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "Unix seconds."
+                  },
+                  "livemode": {
+                    "type": "boolean",
+                    "description": "The mode of the merchant it was sent to, and of the object it carries (ADR 0017)."
+                  },
+                  "api_version": {
+                    "type": "string",
+                    "description": "The wire version the event was rendered with — the `Peable-Version` of the deployment that stored it. An event is a stored snapshot; it is not re-rendered when the wire moves on."
+                  },
+                  "account": {
+                    "type": "string",
+                    "description": "The connected account (`ca_…`) this event is about (ADR 0012 D7). Present on every event for an on-behalf payment and on `connected_account.updated`; absent otherwise."
+                  },
+                  "data": {
+                    "type": "object",
+                    "properties": {
+                      "object": {
+                        "$ref": "#/components/schemas/CatalogChangeProposal"
                       },
                       "previous_attributes": {
                         "type": "object",
@@ -63624,6 +64053,19 @@
             ],
             "additionalProperties": false
           },
+          "catalog_review": {
+            "type": "object",
+            "properties": {
+              "required": {
+                "type": "boolean",
+                "description": "Whether a catalog change needs a second person's approval in Orbit (ADR 0027 D11)."
+              }
+            },
+            "required": [
+              "required"
+            ],
+            "additionalProperties": false
+          },
           "updated": {
             "type": "integer",
             "minimum": 0,
@@ -63639,6 +64081,7 @@
           "default_days_until_due",
           "dunning",
           "emails",
+          "catalog_review",
           "updated"
         ],
         "additionalProperties": false,
@@ -63662,6 +64105,9 @@
             "emails": {
               "invoice_finalized": true,
               "payment_failed": true
+            },
+            "catalog_review": {
+              "required": false
             },
             "updated": 1793750400
           }
@@ -63836,6 +64282,144 @@
           "funding"
         ],
         "additionalProperties": false
+      },
+      "CatalogChangeProposal": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "object": {
+            "type": "string",
+            "const": "catalog_change_proposal"
+          },
+          "livemode": {
+            "type": "boolean",
+            "description": "`true` in live mode, `false` in test mode."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "create_price",
+              "update_price",
+              "attach_feature",
+              "detach_feature",
+              "update_feature",
+              "update_billing_settings"
+            ],
+            "description": "What the change does."
+          },
+          "target": {
+            "description": "The object it changes: the product (`prod_…`) of a new price or a feature attachment, the price (`price_…`), the feature (`feat_…`); `null` for billing settings.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "request": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {},
+            "description": "The request body, frozen as it was proposed; the approval applies exactly it."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "approved",
+              "rejected",
+              "expired"
+            ]
+          },
+          "proposed_by": {
+            "type": "string",
+            "description": "The Oxy user who proposed it."
+          },
+          "decided_by": {
+            "description": "The Oxy user who approved or rejected it — never the proposer for an approval; `null` while pending or once expired.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "result": {
+            "description": "Once approved: the object the change created or changed (`price_…`, `prodft_…`, `feat_…`); `null` otherwise.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Unix seconds."
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "description": "Unix seconds."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When it left `pending`."
+          },
+          "expires_at": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Still pending then, it expires."
+          }
+        },
+        "required": [
+          "id",
+          "object",
+          "livemode",
+          "kind",
+          "target",
+          "request",
+          "status",
+          "proposed_by",
+          "decided_by",
+          "result",
+          "created",
+          "decided_at",
+          "expires_at"
+        ],
+        "additionalProperties": false,
+        "examples": [
+          {
+            "id": "ccp_0193b8f2c1a87d3e9f51",
+            "object": "catalog_change_proposal",
+            "livemode": true,
+            "kind": "create_price",
+            "target": "prod_0193b8f2c1a87d3e9f4a",
+            "request": {
+              "product": "prod_0193b8f2c1a87d3e9f4a",
+              "currency": "EUR",
+              "unit_amount": "499",
+              "recurring": {
+                "interval": "month"
+              },
+              "lookup_key": "plus_monthly",
+              "transfer_lookup_key": true
+            },
+            "status": "pending",
+            "proposed_by": "user_0193b8f2c1a8",
+            "decided_by": null,
+            "result": null,
+            "created": 1793750400,
+            "decided_at": null,
+            "expires_at": 1794960000
+          }
+        ]
       },
       "Charge": {
         "type": "object",
@@ -68575,7 +69159,7 @@
               },
               "code": {
                 "type": "string",
-                "description": "The machine-readable reason (one of 126 documented at https://oxy.so/developers/docs/peable/errors/, or a card network's decline code on a `card_error`)."
+                "description": "The machine-readable reason (one of 129 documented at https://oxy.so/developers/docs/peable/errors/, or a card network's decline code on a `card_error`)."
               },
               "decline_code": {
                 "type": "string",
@@ -68751,6 +69335,10 @@
               "identity.verification_session.redacted",
               "terminal.reader.action_succeeded",
               "terminal.reader.action_failed",
+              "catalog_change_proposal.created",
+              "catalog_change_proposal.approved",
+              "catalog_change_proposal.rejected",
+              "catalog_change_proposal.expired",
               "webhook_endpoint.test"
             ]
           },
@@ -68881,6 +69469,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/TerminalReader"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CatalogChangeProposal"
                   },
                   {
                     "$ref": "#/components/schemas/WebhookEndpoint"
@@ -81222,6 +81813,10 @@
               "identity.verification_session.redacted",
               "terminal.reader.action_succeeded",
               "terminal.reader.action_failed",
+              "catalog_change_proposal.created",
+              "catalog_change_proposal.approved",
+              "catalog_change_proposal.rejected",
+              "catalog_change_proposal.expired",
               "webhook_endpoint.test"
             ]
           },
@@ -81442,7 +82037,11 @@
                 "identity.verification_session.canceled",
                 "identity.verification_session.redacted",
                 "terminal.reader.action_succeeded",
-                "terminal.reader.action_failed"
+                "terminal.reader.action_failed",
+                "catalog_change_proposal.created",
+                "catalog_change_proposal.approved",
+                "catalog_change_proposal.rejected",
+                "catalog_change_proposal.expired"
               ]
             },
             "description": "The event types sent to it; `*` is every type, including ones added later."
@@ -81668,7 +82267,11 @@
                 "identity.verification_session.canceled",
                 "identity.verification_session.redacted",
                 "terminal.reader.action_succeeded",
-                "terminal.reader.action_failed"
+                "terminal.reader.action_failed",
+                "catalog_change_proposal.created",
+                "catalog_change_proposal.approved",
+                "catalog_change_proposal.rejected",
+                "catalog_change_proposal.expired"
               ]
             },
             "description": "The event types sent to it; `*` is every type, including ones added later."

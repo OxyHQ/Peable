@@ -69,6 +69,25 @@ export async function findFeatureForMerchant(
   return row ?? null;
 }
 
+/** Lock one of the merchant's features for the rest of the transaction. */
+export async function lockFeatureForMerchant(
+  tx: Transaction,
+  publicId: string,
+  merchantId: string,
+): Promise<FeatureRow | null> {
+  const [row] = await tx
+    .select(FEATURE_COLUMNS)
+    .from(entitlementFeatures)
+    .where(
+      and(
+        eq(entitlementFeatures.publicId, publicId),
+        eq(entitlementFeatures.merchantId, merchantId),
+      ),
+    )
+    .for('update', { of: entitlementFeatures });
+  return row ?? null;
+}
+
 export async function updateFeature(
   tx: DatabaseOrTransaction,
   id: string,
@@ -195,6 +214,26 @@ export async function listProductFeatures(
     .orderBy(walk.orderBy)
     .limit(walk.limit);
   return walk.finish(rows);
+}
+
+/**
+ * Everything a product grants, as `[attachment, feature]` public ids in a
+ * stable order — what a catalog change proposal digests (ADR 0027 D11).
+ */
+export async function productGrants(
+  db: DatabaseOrTransaction,
+  productId: string,
+): Promise<[string, string][]> {
+  const rows = await db
+    .select({
+      attachment: productFeatures.publicId,
+      feature: entitlementFeatures.publicId,
+    })
+    .from(productFeatures)
+    .innerJoin(entitlementFeatures, eq(entitlementFeatures.id, productFeatures.featureId))
+    .where(eq(productFeatures.productId, productId))
+    .orderBy(asc(productFeatures.publicId));
+  return rows.map((row) => [row.attachment, row.feature]);
 }
 
 export async function findFeaturesByIds(

@@ -397,6 +397,11 @@ export const WEBHOOK_EVENT_SCOPES = {
   // Terminal (ADR 0024): the merchant's reader finished, or failed, its action.
   'terminal.reader.action_succeeded': 'merchant',
   'terminal.reader.action_failed': 'merchant',
+  // Catalog review (ADR 0027 D11): about the merchant's own catalog.
+  'catalog_change_proposal.created': 'merchant',
+  'catalog_change_proposal.approved': 'merchant',
+  'catalog_change_proposal.rejected': 'merchant',
+  'catalog_change_proposal.expired': 'merchant',
   // Sent to ONE endpoint on request; about the endpoint, never about a payment.
   'webhook_endpoint.test': 'merchant',
 } as const satisfies Record<WebhookEventType, 'intent' | 'merchant'>;
