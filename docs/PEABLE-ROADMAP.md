@@ -128,10 +128,14 @@ billing binding and entitlement lifecycle are accepted. See the dated
    confirmation and recovery after interrupted responses. Verify entitlement
    updates and renewals/cancellation against authoritative backend state. Use the
    same payment implementation for subsequent integrations.
-4. **Build Orbit by Peable as a separate merchant application.** This unfinished
-   phase is paused and excluded from the payment release. Bring onboarding, payments, links, checkout,
-   sellers, refunds/disputes, billing, tax and webhook diagnostics into a coherent
-   administrative interface over existing authority and services.
+4. **Orbit by Peable is the payments dashboard (reactivated 2026-12-18, ADR 0027
+   D11).** The owner unpaused this phase: Orbit is where the Oxy merchant's
+   catalog (products, prices with `currency_options`, features, credit types),
+   customers, subscriptions, refunds, withdrawals and webhooks are managed, with
+   a second person approving catalog changes, and then every merchant's. Bring
+   onboarding, payments, links, checkout, sellers, refunds/disputes, billing, tax
+   and webhook diagnostics into a coherent administrative interface over
+   existing authority and services.
 5. **Complete financial operations and later products.** Define accounting and
    fees per entity before adding balances, bank payouts, reserves and reconciliation.
    Terminal/contactless, commerce adapters, coordinated shared pockets, broader
