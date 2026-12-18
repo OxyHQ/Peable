@@ -7405,8 +7405,10 @@
                       "auto",
                       "pay",
                       "book",
-                      "donate"
-                    ]
+                      "donate",
+                      "subscribe"
+                    ],
+                    "description": "What the pay button says, in payment and subscription mode: `pay`, `book`, `donate` or `subscribe`. `auto` (the default) is `pay` in payment mode and `subscribe` in subscription mode."
                   },
                   "connected_account": {
                     "type": "string",
@@ -64898,7 +64900,8 @@
               "auto",
               "pay",
               "book",
-              "donate"
+              "donate",
+              "subscribe"
             ]
           },
           "currency": {
@@ -65455,7 +65458,8 @@
               "auto",
               "pay",
               "book",
-              "donate"
+              "donate",
+              "subscribe"
             ]
           },
           "currency": {

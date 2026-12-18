@@ -3,7 +3,7 @@ import {
   CHECKOUT_CUSTOM_FIELD_TYPES,
   CHECKOUT_LIMITS,
   CHECKOUT_LOCALES,
-  CHECKOUT_SUBMIT_TYPES,
+  PAYMENT_LINK_SUBMIT_TYPES,
   PAYMENT_LINK_LIMITS,
   type PaymentLink,
 } from '@peable.to/shared-types';
@@ -43,7 +43,7 @@ const usd: LinkPriceChoice = { ...eur, id: 'price_usd', currency: 'USD' };
 describe('restated value sets', () => {
   it('are the shared-types originals', () => {
     expect([...ORBIT_CHECKOUT_LOCALES]).toEqual([...CHECKOUT_LOCALES]);
-    expect([...ORBIT_SUBMIT_TYPES]).toEqual([...CHECKOUT_SUBMIT_TYPES]);
+    expect([...ORBIT_SUBMIT_TYPES]).toEqual([...PAYMENT_LINK_SUBMIT_TYPES]);
     expect([...ORBIT_CUSTOM_FIELD_TYPES]).toEqual([...CHECKOUT_CUSTOM_FIELD_TYPES]);
     expect(ORBIT_LINK_LIMITS.lineItemsMax).toBe(PAYMENT_LINK_LIMITS.lineItemsMax);
     expect(ORBIT_LINK_LIMITS.customMessageMax).toBe(PAYMENT_LINK_LIMITS.customMessageMax);

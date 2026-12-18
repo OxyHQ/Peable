@@ -58,6 +58,7 @@ export default {
   submitPay: '{amount} を支払う',
   submitBook: '予約する',
   submitDonate: '{amount} を寄付する',
+  submitSubscribe: '申し込む',
   submitSetup: '支払い情報を保存',
   submitting: '処理しています…',
   paymentHeading: 'お支払い',

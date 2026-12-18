@@ -794,6 +794,7 @@ export {
   CHECKOUT_SESSION_STATUSES,
   CHECKOUT_SUBMIT_TYPES,
   CHECKOUT_UI_MODES,
+  PAYMENT_LINK_SUBMIT_TYPES,
 } from '@peable.to/shared-types';
 
 /**

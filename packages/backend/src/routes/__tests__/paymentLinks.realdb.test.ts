@@ -156,6 +156,13 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('merchant', () => {
       expect(res.status).toBe(400);
       expect(res.body.error.param).toBe(param);
     }
+    // A link sells one-time prices only, so it never subscribes (ADR 0027 D7).
+    const subscribe = await call('POST', '/v1/payment_links', {
+      line_items: [{ price: fair.publicId, quantity: 1 }],
+      submit_type: 'subscribe',
+    });
+    expect(subscribe.status).toBe(400);
+    expect(subscribe.body.error.param).toBe('submit_type');
   });
 
   test('updates options (never lines), records the moved fields, and clears with ""', async () => {

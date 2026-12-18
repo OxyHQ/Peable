@@ -58,6 +58,7 @@ export default {
   submitPay: 'ادفع {amount}',
   submitBook: 'احجز',
   submitDonate: 'تبرّع بمبلغ {amount}',
+  submitSubscribe: 'اشترك',
   submitSetup: 'حفظ بيانات الدفع',
   submitting: 'جارٍ المعالجة…',
   paymentHeading: 'الدفع',

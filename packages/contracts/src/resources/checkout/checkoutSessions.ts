@@ -446,7 +446,12 @@ export const createCheckoutSessionParams = z
       .describe('Unix seconds, 30 minutes to 24 hours from now. Default 24 hours.'),
     client_reference_id: z.string().min(1).max(CHECKOUT_LIMITS.clientReferenceIdMax).optional(),
     metadata: metadataCreateParam.optional(),
-    submit_type: z.enum(CHECKOUT_SUBMIT_TYPES).optional(),
+    submit_type: z
+      .enum(CHECKOUT_SUBMIT_TYPES)
+      .optional()
+      .describe(
+        'What the pay button says, in payment and subscription mode: `pay`, `book`, `donate` or `subscribe`. `auto` (the default) is `pay` in payment mode and `subscribe` in subscription mode.',
+      ),
     connected_account: checkoutIdParam
       .optional()
       .describe(
@@ -495,8 +500,8 @@ export const createCheckoutSessionParams = z
     if (ui === 'embedded' && body.cancel_url !== undefined) {
       issue('cancel_url', 'an embedded session has no cancel_url; the page around it is yours');
     }
-    if (body.submit_type !== undefined && mode !== 'payment') {
-      issue('submit_type', 'submit_type is for payment mode');
+    if (body.submit_type !== undefined && mode === 'setup') {
+      issue('submit_type', 'submit_type is for payment and subscription mode');
     }
     if (body.line_items?.some((line) => line.connected_account !== undefined)) {
       if (body.connected_account !== undefined) {

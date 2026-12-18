@@ -59,6 +59,7 @@ export default {
   submitPay: 'Pagar {amount}',
   submitBook: 'Reservar',
   submitDonate: 'Doar {amount}',
+  submitSubscribe: 'Assinar',
   submitSetup: 'Salvar os dados de pagamento',
   submitting: 'Processando…',
   paymentHeading: 'Pagamento',

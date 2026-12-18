@@ -58,6 +58,7 @@ export default {
   submitPay: 'Bayar {amount}',
   submitBook: 'Pesan',
   submitDonate: 'Donasi {amount}',
+  submitSubscribe: 'Berlangganan',
   submitSetup: 'Simpan detail pembayaran',
   submitting: 'Memproses…',
   paymentHeading: 'Pembayaran',

@@ -60,6 +60,7 @@ const en = {
   submitPay: 'Pay {amount}',
   submitBook: 'Book',
   submitDonate: 'Donate {amount}',
+  submitSubscribe: 'Subscribe',
   submitSetup: 'Save payment details',
   submitting: 'Processing…',
   paymentHeading: 'Payment',

@@ -14,7 +14,7 @@ import { defineRoute } from '../../route';
 import {
   CHECKOUT_CUSTOMER_CREATIONS,
   CHECKOUT_LOCALES,
-  CHECKOUT_SUBMIT_TYPES,
+  PAYMENT_LINK_SUBMIT_TYPES,
   PAYMENT_LINK_LIMITS,
 } from '../../vocabulary/checkout';
 import { contributionAmountSchema, contributionDetailsSchema } from './contributions';
@@ -92,7 +92,7 @@ export const paymentLinkSchema = defineObject(
         })
         .strict()
         .nullable(),
-      submit_type: z.enum(CHECKOUT_SUBMIT_TYPES),
+      submit_type: z.enum(PAYMENT_LINK_SUBMIT_TYPES),
       metadata,
       url: z
         .string()
@@ -241,7 +241,7 @@ const optionParams = {
   automatic_tax: z.object({ enabled: z.boolean() }).strict().optional(),
   customer_creation: z.enum(CHECKOUT_CUSTOMER_CREATIONS).optional(),
   after_completion: afterCompletionParams.optional(),
-  submit_type: z.enum(CHECKOUT_SUBMIT_TYPES).optional(),
+  submit_type: z.enum(PAYMENT_LINK_SUBMIT_TYPES).optional(),
   locale: localeParam.optional(),
 };
 

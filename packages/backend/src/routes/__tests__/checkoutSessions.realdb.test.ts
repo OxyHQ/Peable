@@ -425,6 +425,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('create', () => {
         'discounts[0][coupon]',
       ],
       [{ mode: 'setup', currency: 'FAIR' }, 'currency'],
+      [{ mode: 'setup', currency: 'EUR', submit_type: 'subscribe' }, 'submit_type'],
     ];
     for (const [body, param] of cases) {
       const res = await createSession(body);
@@ -461,6 +462,25 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('create', () => {
     });
     expect(accepted.status).toBe(201);
     expect(accepted.body.mode).toBe('subscription');
+    // Stripe's submit_type, in subscription mode too (ADR 0027 D7).
+    expect(accepted.body.submit_type).toBe('auto');
+    const subscribe = await createSession({
+      mode: 'subscription',
+      submit_type: 'subscribe',
+      line_items: [{ price: recurring.publicId, quantity: 1 }],
+    });
+    expect(subscribe.status).toBe(201);
+    expect(subscribe.body.submit_type).toBe('subscribe');
+  });
+
+  test("submit_type 'subscribe' is accepted in payment mode, as on Stripe", async () => {
+    const price = await seedPrice(merchant, { currency: 'FAIR' });
+    const res = await createSession({
+      submit_type: 'subscribe',
+      line_items: [{ price: price.publicId, quantity: 1 }],
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.submit_type).toBe('subscribe');
   });
 
   test('a merchant coupon discounts the order at creation', async () => {

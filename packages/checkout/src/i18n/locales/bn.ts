@@ -58,6 +58,7 @@ export default {
   submitPay: '{amount} পেমেন্ট করুন',
   submitBook: 'বুক করুন',
   submitDonate: '{amount} দান করুন',
+  submitSubscribe: 'সাবস্ক্রাইব করুন',
   submitSetup: 'পেমেন্টের বিবরণ সংরক্ষণ করুন',
   submitting: 'প্রক্রিয়া করা হচ্ছে…',
   paymentHeading: 'পেমেন্ট',
