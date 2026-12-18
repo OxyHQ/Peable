@@ -37,6 +37,7 @@ const REVIEW = 'services/catalog/catalogReview.ts';
 const WRITERS: readonly (readonly [string, string])[] = [
   ['createPriceIn', 'services/catalog/catalogService.ts'],
   ['updatePriceIn', 'services/catalog/catalogService.ts'],
+  ['updateProductIn', 'services/catalog/catalogService.ts'],
   ['attachProductFeatureIn', 'services/billingEngine/entitlements.ts'],
   ['detachProductFeatureIn', 'services/billingEngine/entitlements.ts'],
   ['updateFeatureFieldsIn', 'services/billingEngine/entitlements.ts'],

@@ -236,17 +236,10 @@ export type ProductUpdate = Omit<ProductPatch, 'defaultPriceId'> & {
 };
 
 /** `product.updated`, when anything moved. */
-export async function updateProduct(
-  merchant: MerchantRow,
-  publicId: string,
-  input: ProductUpdate,
-): Promise<ProductRow> {
-  return committed((tx) => updateProductIn(tx, merchant, publicId, input));
-}
-
 /**
- * {@link updateProduct} in the caller's transaction — what an approved
- * catalog change applies (`catalogReview.ts`, ADR 0027 D11).
+ * Update a product, in the caller's transaction. Reached only through
+ * `catalogReview.ts` (ADR 0027 D11): its `active` and `default_price` are
+ * reviewed on a merchant that requires it, the rest applies at once.
  */
 export async function updateProductIn(
   tx: Transaction,
@@ -414,7 +407,7 @@ async function recordDisplaced(
  * `price.updated`, in the caller's transaction (only `catalogReview.ts` calls
  * it). Archiving the product's default price is refused — the
  * default must stay sellable — and a set `tax_behavior` never changes. The
- * product is locked before the price, the order `updateProduct` takes them in.
+ * product is locked before the price, the order `updateProductIn` takes them in.
  */
 export async function updatePriceIn(
   tx: Transaction,

@@ -1200,10 +1200,10 @@ undo:
 - **Expiry is lazy, not swept**: a decision checks `expires_at` against the
   database clock, and Orbit's list expires due rows (`skip locked`, with their
   events) before reading, so nothing shown as pending is past its time.
-- **Migrations `0138`/`0139`.** The table, the column and the four
+- **Migrations `0140`/`0141`.** The table, the column and the four
   `catalog_change_proposal.*` event types, with `events_type_check` and
   `webhook_endpoints_enabled_events_check` re-added `NOT VALID` by hand in
-  `0138` (pre) and validated in `0139` (post).
+  `0140` (pre) and validated in `0141` (post).
 
 ## Identity verification (ADR 0023)
 

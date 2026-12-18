@@ -416,7 +416,15 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('catalog review (ADR 0027 D11)', () => 
 
     // A product archived under a pending price makes it stale too (its basis moved).
     const later = expectStatus(await orbit(ALICE, 'POST', '/prices', newPrice()), 202);
-    expectStatus(await orbit(ALICE, 'POST', `/products/${product}`, { active: false }), 200);
+    // Archiving the product is itself reviewed: proposed, then approved by the other person.
+    const archived = expectStatus(
+      await orbit(ALICE, 'POST', `/products/${product}`, { active: false }),
+      202,
+    );
+    expectStatus(
+      await orbit(BOB, 'POST', `/catalog_change_proposals/${String(archived.id)}/approve`),
+      200,
+    );
     expectStatus(
       await orbit(BOB, 'POST', `/catalog_change_proposals/${String(later.id)}/approve`),
       409,
@@ -433,6 +441,9 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('catalog review (ADR 0027 D11)', () => 
       'catalog_change_proposal.expired',
       'catalog_change_proposal.expired',
       'catalog_change_proposal.created',
+      // The product's archive: proposed and approved.
+      'catalog_change_proposal.created',
+      'catalog_change_proposal.approved',
       'catalog_change_proposal.expired',
     ]);
   });
@@ -504,7 +515,10 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('catalog review (ADR 0027 D11)', () => 
     });
     // A change review does not cover applies at once.
     expect(
-      expectStatus(await orbit(ALICE, 'POST', `/products/${product}`, { description: 'Monthly' }), 200),
+      expectStatus(
+        await orbit(ALICE, 'POST', `/products/${product}`, { description: 'Monthly' }),
+        200,
+      ),
     ).toMatchObject({ description: 'Monthly' });
 
     expectStatus(
@@ -518,6 +532,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('catalog review (ADR 0027 D11)', () => 
     expectStatus(
       await orbit(BOB, 'POST', `/catalog_change_proposals/${String(archive.id)}/approve`),
       409,
+      'catalog_change_stale',
     );
     expect(expectStatus(await api('GET', `/v1/products/${product}`), 200).active).toBe(true);
   });

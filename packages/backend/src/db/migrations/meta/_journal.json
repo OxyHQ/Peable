@@ -981,6 +981,20 @@
       "when": 1797635769719,
       "tag": "0139_checkout_submit_type_subscribe_validate",
       "breakpoints": true
+    },
+    {
+      "idx": 140,
+      "version": "7",
+      "when": 1797637417168,
+      "tag": "0140_catalog_change_proposals",
+      "breakpoints": true
+    },
+    {
+      "idx": 141,
+      "version": "7",
+      "when": 1797637417169,
+      "tag": "0141_catalog_change_proposals_validate",
+      "breakpoints": true
     }
   ]
 }

@@ -16,7 +16,7 @@ Object type: `catalog_change_proposal`.
 | `id` | string |  |
 | `object` | `"catalog_change_proposal"` |  |
 | `livemode` | boolean | `true` in live mode, `false` in test mode. |
-| `kind` | string | What the change does. One of `create_price`, `update_price`, `attach_feature`, `detach_feature`, `update_feature`, `update_billing_settings`. |
+| `kind` | string | What the change does. One of `create_price`, `update_price`, `update_product`, `attach_feature`, `detach_feature`, `update_feature`, `update_billing_settings`. |
 | `target` | string \| null | The object it changes: the product (`prod_…`) of a new price or a feature attachment, the price (`price_…`), the feature (`feat_…`); `null` for billing settings. |
 | `request` | map of any | The request body, frozen as it was proposed; the approval applies exactly it. |
 | `status` | string | One of `pending`, `approved`, `rejected`, `expired`. |

@@ -66,6 +66,23 @@ describe('what a proposal says it does', () => {
     ).toBe('Price price_1: archive, lookup key removed, tax included');
   });
 
+  it("a product's sale and default price", () => {
+    expect(
+      describeProposal({
+        kind: 'update_product',
+        target: 'prod_1',
+        request: { active: false, default_price: 'price_9' },
+      }),
+    ).toBe('Product prod_1: archive, default price price_9');
+    expect(
+      describeProposal({
+        kind: 'update_product',
+        target: 'prod_1',
+        request: { default_price: '' },
+      }),
+    ).toBe('Product prod_1: no default price');
+  });
+
   it('what a product grants, a feature and the setting itself', () => {
     expect(
       describeProposal({
