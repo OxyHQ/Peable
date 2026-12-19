@@ -38,6 +38,8 @@ type Json = Record<string, any>;
 const APP = 'app_credit_reservations';
 const OTHER_APP = 'app_credit_reservations_other';
 let appId = APP;
+/** The Oxy account the request acts for (`X-Oxy-User-Id`, verified by Oxy), if any. */
+let actingFor: string | undefined;
 let gateway: Gateway | undefined;
 let baseUrl = '';
 let merchant: MerchantRow;
@@ -52,6 +54,13 @@ const stubRequireMerchant: RequestHandler = (req, _res, next) => {
     environment: 'development',
     tier: 'external',
   };
+  if (actingFor !== undefined) {
+    (req as OxyAuthRequest).serviceActingAs = {
+      userId: actingFor,
+      authority: 'external',
+      scopes: ['payments:read', 'payments:write'],
+    };
+  }
   next();
 };
 
@@ -184,6 +193,7 @@ afterAll(() => {
 describe.skipIf(!POSTGRES_TESTS_ENABLED)('credit reservations', () => {
   beforeEach(async () => {
     appId = APP;
+    actingFor = undefined;
     await resetGatewayTables();
     merchant = await seedMerchant({ oxyAppId: APP, environment: 'development' });
   });
@@ -751,6 +761,31 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('credit reservations', () => {
       customer: payer.id,
       balances: [{ credit_type: type.id, available_balance: '25', ledger_balance: '25' }],
     });
+    // Reserving by oxy_account needs the request to act for that person.
+    const reserveByAccount = {
+      oxy_account: 'oxy_acct_1',
+      credit_type: 'gemies_credit',
+      amount: '5',
+      idempotency_key: 'turn_oxy',
+    };
+    const notActing = await call('POST', '/v1/billing/credit_reservations', reserveByAccount);
+    expect([notActing.status, errorOf(notActing).type, errorOf(notActing).param]).toEqual([
+      403,
+      'permission_error',
+      'oxy_account',
+    ]);
+    actingFor = 'oxy_acct_2';
+    const actingForAnother = await call(
+      'POST',
+      '/v1/billing/credit_reservations',
+      reserveByAccount,
+    );
+    expect([actingForAnother.status, errorOf(actingForAnother).param]).toEqual([
+      403,
+      'oxy_account',
+    ]);
+    expect((await ok('GET', '/v1/billing/credit_reservations')).data).toEqual([]);
+    actingFor = 'oxy_acct_1';
     const held = await ok('POST', '/v1/billing/credit_reservations', {
       oxy_account: 'oxy_acct_1',
       credit_type: 'gemies_credit',
@@ -761,6 +796,12 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('credit reservations', () => {
     expect((await balanceOf('oxy_account=oxy_acct_1')).balances).toEqual([
       { credit_type: type.id, available_balance: '20', ledger_balance: '25' },
     ]);
+
+    // By customer, acting for nobody: unchanged.
+    actingFor = undefined;
+    const byCustomer = await reserve(payer.id, type.id, '1');
+    expect(byCustomer.customer).toBe(payer.id);
+    actingFor = 'oxy_nobody';
 
     // An account with no customer has zero credits, and cannot reserve any.
     expect(await balanceOf('oxy_account=oxy_nobody&credit_type=gemies_credit')).toEqual({

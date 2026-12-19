@@ -541,7 +541,7 @@ Errors answer the error envelope with the HTTP status and `error.type` of the fa
 
 `POST /v1/billing/credit_reservations`
 
-Holds `amount` units of the customer's available credits, taken from the live grants by `priority` (lower first), then earliest `expires_at` (none last), then oldest; a hold may span several grants. Fewer available than asked is `insufficient_credits` and holds nothing. Records `billing.credit_reservation.created`.
+Holds `amount` units of the customer's available credits, taken from the live grants by `priority` (lower first), then earliest `expires_at` (none last), then oldest; a hold may span several grants. Fewer available than asked is `insufficient_credits` and holds nothing. By `oxy_account`, the request must act for that account (`X-Oxy-User-Id`, verified by Oxy), as `POST /v1/customers` requires; otherwise 403. Records `billing.credit_reservation.created`.
 
 - **Authentication:** [Oxy service token (EdDSA JWT)](/reference#oxy-service-token-eddsa-jwt)
 - **Scope:** `payments:write`

@@ -20,6 +20,7 @@ import {
   updateCreditGrantParams,
   updateCreditTypeParams,
 } from '@peable.to/contracts';
+import type { OxyAuthRequest } from '@oxy.so/core/server';
 import {
   findCreditGrantForMerchant,
   findCreditTypeForMerchant,
@@ -34,6 +35,7 @@ import {
 } from '../../db/billingEngine/creditReservationRepository';
 import { findCustomerForMerchant } from '../../db/customers/customerRepository';
 import { getDb } from '../../db/postgres';
+import { sendError } from '../../lib/http';
 import { answerList, parseQuery, resolveListReference, surfaceQuery } from '../../lib/list';
 import {
   changeCreditGrant,
@@ -263,6 +265,25 @@ const creditReservationRoutes: CatalogRoute[] = [
     core: async (req, res, merchant) => {
       const body = parseBody(req, res, createCreditReservationParams);
       if (!body) return;
+      // Spending a person's credits by their Oxy account needs the request to
+      // act for that person: the rule and the 403 of `POST /v1/customers` with
+      // `oxy_account` (ADR 0027 D4). `customer` stays the merchant's own key.
+      if (body.oxy_account !== undefined) {
+        const actingFor = (req as OxyAuthRequest).serviceActingAs?.userId;
+        if (actingFor !== body.oxy_account) {
+          sendError(
+            res,
+            403,
+            'permission_error',
+            actingFor === undefined
+              ? 'oxy_account needs the request to act for that Oxy account (X-Oxy-User-Id, verified by Oxy)'
+              : 'oxy_account must be the Oxy account this request acts for',
+            'parameter_invalid',
+            'oxy_account',
+          );
+          return;
+        }
+      }
       const row = await createCreditReservation(merchant, {
         customer: body.customer,
         oxyAccount: body.oxy_account,

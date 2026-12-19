@@ -235,7 +235,7 @@ export const creditReservationRoutes = [
     tag: 'Billing credits',
     summary: 'Reserve credits',
     description:
-      "Holds `amount` units of the customer's available credits, taken from the live grants by `priority` (lower first), then earliest `expires_at` (none last), then oldest; a hold may span several grants. Fewer available than asked is `insufficient_credits` and holds nothing. Records `billing.credit_reservation.created`.",
+      "Holds `amount` units of the customer's available credits, taken from the live grants by `priority` (lower first), then earliest `expires_at` (none last), then oldest; a hold may span several grants. Fewer available than asked is `insufficient_credits` and holds nothing. By `oxy_account`, the request must act for that account (`X-Oxy-User-Id`, verified by Oxy), as `POST /v1/customers` requires; otherwise 403. Records `billing.credit_reservation.created`.",
     auth: 'service',
     scope: 'payments:write',
     idempotent: true,
