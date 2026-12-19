@@ -1049,7 +1049,8 @@ otherwise undo:
 
 ## Billing credits (ADR 0027 D6)
 
-`credit_types` and `credit_grants` (`schema/credits.ts`). Credits are app
+`credit_types`, `credit_grants`, `credit_reservations` and
+`credit_balance_transactions` (`schema/credits.ts`). Credits are app
 units, never money: no column here is an amount of a currency, and no money
 table references them. Decisions a reader would otherwise undo:
 
@@ -1075,15 +1076,39 @@ table references them. Decisions a reader would otherwise undo:
   invoice-line and subscription-period sources (a price's `credit_grant`
   configuration) add nullable reference columns beside it and widen the CHECK
   to tie each type to its reference, in their own migration.
-- **No ledger table yet.** Nothing spends credits in slice 1, so the balance is
-  the live grants' sum (`liveCreditBalances`, one statement per credit type on
-  `credit_grants_customer_credit_type_idx`). Reservations and
-  `credit_balance_transactions` arrive together in the next slice, each
-  debiting a specific grant, so a lapsed grant drops only its unspent rest.
+- **The ledger debits ONE grant per row** (`credit_balance_transactions`,
+  `crbt_…`, append-only, no `updated_at`): `reservation`, `settlement`,
+  `release`, `debit` (the settle of a lapsed hold, straight from the grant), a
+  positive `amount` whose direction is its type, one row per
+  `(credit_reservation_id, credit_grant_id, type)`
+  (`credit_balance_transactions_reservation_grant_type_key`). A grant's
+  remainder is `amount` − Σ settlement − Σ debit − Σ reservation of its HELD
+  reservations; a release row only records where a hold went. So a lapsed
+  grant drops only its unspent rest, and no grant column ever changes when
+  credits are spent. Sums are `numeric` over `credit_balance_transactions_grant_type_idx`.
+- **The grant reference is plain** (`credit_balance_transactions_credit_grant_fkey`
+  on `id`): `credit_grants` has no `(id, merchant_id)` key and adding one to a
+  live table is not worth its lock; the reservation, customer and credit type
+  references are composite with `merchant_id`, and the service only ever takes
+  grants of the reservation's own customer and type.
+- **A reservation's status and its proof agree by CHECK**:
+  `(status = 'settled') = (amount_settled is not null)`, `(status = 'held') =
+  (closed_at is null)`, `amount_settled <= amount` as `numeric`. Status moves
+  only from `held`, except `expired` → `settled` (a debit settle). Its
+  `amount_settled` is `'0'` or positive and deliberately NOT spelled with the
+  money pattern (`valueSets.test.ts` counts money columns; credits are not
+  money). `idempotency_key` is unique per merchant for ever
+  (`credit_reservations_merchant_idempotency_key_key`), the meter events'
+  rule. The sweep reads `credit_reservations_held_expires_at_idx`, partial on
+  `status = 'held'`.
 - **Migrations `0136`/`0137`.** `0136` is `pre`: the two new tables and the
   `events_type_check` / `webhook_endpoints_enabled_events_check` widened for
   `billing.credit_grant.created|updated`, re-added `NOT VALID` by hand; `0137`
   (`post`) validates them.
+- **Migrations `0142`/`0143`.** `0142` is `pre`: `credit_reservations` and
+  `credit_balance_transactions` (new tables) and the two event CHECKs widened
+  for `billing.credit_reservation.created|updated|settled|released|expired`, re-added
+  `NOT VALID` by hand; `0143` (`post`) validates them.
 
 ## Tax business compliance (ADR 0020)
 

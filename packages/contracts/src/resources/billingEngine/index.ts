@@ -2,6 +2,7 @@
 // their routes concatenated into `billingEngineRoutes`.
 import { billingPortalRoutes } from './billingPortal';
 import { creditNoteRoutes } from './creditNotes';
+import { creditReservationRoutes } from './creditReservations';
 import { creditRoutes } from './credits';
 import { customerBalanceTransactionRoutes } from './customerBalanceTransactions';
 import { invoiceItemRoutes } from './invoiceItems';
@@ -12,6 +13,7 @@ import { subscriptionRoutes } from './subscriptions';
 
 export * from './billingPortal';
 export * from './creditNotes';
+export * from './creditReservations';
 export * from './credits';
 export * from './customerBalanceTransactions';
 export * from './invoiceItems';
@@ -29,6 +31,7 @@ export const billingEngineRoutes = [
   ...quoteRoutes,
   ...customerBalanceTransactionRoutes,
   ...creditRoutes,
+  ...creditReservationRoutes,
   ...billingPortalRoutes,
   ...publicBillingRoutes,
 ] as const;

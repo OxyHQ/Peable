@@ -1,0 +1,77 @@
+---
+title: "CreditReservation"
+description: "The billing.credit_reservation object: its attributes, expandable fields and an example."
+order: 1400
+generated: "by bun run generate:api-docs from docs/openapi.json; do not edit"
+---
+
+# CreditReservation
+
+Object type: `billing.credit_reservation`.
+
+## Attributes
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | string |  |
+| `object` | `"billing.credit_reservation"` |  |
+| `livemode` | boolean | `true` in live mode, `false` in test mode. |
+| `customer` | string \| [Customer](/reference/objects/customer) | `cus_…`, or the Customer with `expand[]=customer`. Expandable. |
+| `credit_type` | string | The credit type (`crtyp_…`) the amount is counted in. |
+| `amount` | string | How many units are held. Matches `^(0\|[1-9][0-9]*)$`. |
+| `amount_settled` | string \| null | What the settle spent (≤ `amount`; the rest was returned, or, if the hold had lapsed, it was debited straight from the balance). `null` unless settled. Matches `^(0\|[1-9][0-9]*)$`. |
+| `status` | string | `held` until settled, released or expired. A hold past `expires_at` reads `expired` even before the sweep records it. An expired reservation can still be settled (a direct debit), and then reads `settled`. One of `held`, `settled`, `released`, `expired`. |
+| `idempotency_key` | string | The app's key for the unit of work, unique per merchant for ever: a reserve retried with it returns this reservation instead of holding twice. |
+| `expires_at` | integer | When an unsettled hold lapses back to the balance (the customer's clock); `extend` moves it later. |
+| `closed_at` | integer \| null | When it stopped being held: settled, released, or `expires_at` for an expired one. |
+| `metadata` | map of string | Your own key/value pairs: at most 50 keys, keys ≤ 40 characters, values ≤ 500. |
+| `created` | integer | Unix seconds. |
+| `updated` | integer | Unix seconds. |
+
+## Expandable fields
+
+Each is an id unless you ask for the object with `expand[]`; expansion resolves inside your own account.
+
+- `customer` → [Customer](/reference/objects/customer)
+
+## Example
+
+```json
+{
+  "id": "crres_0193b8f2c1a87d3e9f53",
+  "object": "billing.credit_reservation",
+  "livemode": false,
+  "customer": "cus_0193b8f2c1a87d3e9f4a",
+  "credit_type": "crtyp_0193b8f2c1a87d3e9f51",
+  "amount": "120",
+  "amount_settled": "87",
+  "status": "settled",
+  "idempotency_key": "turn_8f2c1a87",
+  "expires_at": 1793751300,
+  "closed_at": 1793750412,
+  "metadata": {},
+  "created": 1793750400,
+  "updated": 1793750412
+}
+```
+
+## Returned by
+
+- [`POST /v1/billing/credit_reservations`](/reference/billing-credits#reserve-credits) — Reserve credits
+- [`GET /v1/billing/credit_reservations`](/reference/billing-credits#list-credit-reservations) — List credit reservations
+- [`GET /v1/billing/credit_reservations/{id}`](/reference/billing-credits#retrieve-a-credit-reservation) — Retrieve a credit reservation
+- [`POST /v1/billing/credit_reservations/{id}/extend`](/reference/billing-credits#extend-a-credit-reservation) — Extend a credit reservation
+- [`POST /v1/billing/credit_reservations/{id}/release`](/reference/billing-credits#release-a-credit-reservation) — Release a credit reservation
+- [`POST /v1/billing/credit_reservations/{id}/settle`](/reference/billing-credits#settle-a-credit-reservation) — Settle a credit reservation
+
+## Events
+
+- [`billing.credit_reservation.created`](/reference/webhook-events#billingcredit_reservationcreated)
+- [`billing.credit_reservation.expired`](/reference/webhook-events#billingcredit_reservationexpired)
+- [`billing.credit_reservation.released`](/reference/webhook-events#billingcredit_reservationreleased)
+- [`billing.credit_reservation.settled`](/reference/webhook-events#billingcredit_reservationsettled)
+- [`billing.credit_reservation.updated`](/reference/webhook-events#billingcredit_reservationupdated)
+
+## Used in
+
+[Event](/reference/objects/event)

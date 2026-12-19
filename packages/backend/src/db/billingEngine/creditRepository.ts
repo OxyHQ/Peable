@@ -268,15 +268,24 @@ export async function listCreditGrants(
 
 export interface CreditTypeBalance {
   readonly creditTypePublicId: string;
-  /** The sum of the live grants' amounts: a canonical base-unit string. */
-  readonly live: string;
+  /** The live grants less what was settled from them and what is held on them. */
+  readonly available: string;
+  /** The live grants less what was settled from them: `available` plus what is held. */
+  readonly ledger: string;
 }
 
 /**
  * Per credit type the customer was ever granted (or the one asked for, even
- * with no grant), the sum of the grants LIVE at `now`: effective (`effective_at
- * <= now`), not lapsed (`expires_at` null or after now) and not voided.
- * Priorities do not enter a sum. `numeric` keeps the sum exact past 2^63.
+ * with no grant), over the grants LIVE at `now` — effective (`effective_at <=
+ * now`), not lapsed (`expires_at` null or after now) and not voided:
+ *
+ *   ledger    = Σ (amount − settled and debited from it)
+ *   available = Σ (amount − settled and debited from it − held on it)
+ *
+ * where a hold counts while its reservation is `held` AND its `expires_at` is
+ * after `now`, so a lapsed hold is back before the sweep records it. A grant
+ * that lapsed takes only its unspent remainder with it. Priorities do not
+ * enter a sum. `numeric` keeps the sums exact past 2^63.
  *
  * Ordered by the credit type's `lookup_key`.
  */
@@ -296,6 +305,9 @@ export async function liveCreditBalances(
     lte(creditGrants.effectiveAt, params.now),
     or(isNull(creditGrants.expiresAt), gt(creditGrants.expiresAt, params.now)),
   );
+  // Raw and table-qualified: the outer `credit_grants` row is the grant.
+  const settled = sql`coalesce((select sum(t.amount::numeric) from credit_balance_transactions t where t.credit_grant_id = "credit_grants"."id" and t.type in ('settlement', 'debit')), 0)`;
+  const held = sql`coalesce((select sum(t.amount::numeric) from credit_balance_transactions t join credit_reservations r on r.id = t.credit_reservation_id where t.credit_grant_id = "credit_grants"."id" and t.type = 'reservation' and r.status = 'held' and r.expires_at > ${params.now.toISOString()}::timestamptz), 0)`;
   const granted = sql`exists (select 1 from ${creditGrants} where ${and(
     eq(creditGrants.customerId, params.customerId),
     eq(creditGrants.creditTypeId, creditTypes.id),
@@ -303,7 +315,8 @@ export async function liveCreditBalances(
   const rows = await db
     .select({
       creditTypePublicId: creditTypes.publicId,
-      live: sql<string>`(select coalesce(sum(${creditGrants.amount}::numeric), 0)::text from ${creditGrants} where ${live})`,
+      ledger: sql<string>`(select coalesce(sum(${creditGrants.amount}::numeric - ${settled}), 0)::text from ${creditGrants} where ${live})`,
+      available: sql<string>`(select coalesce(sum(${creditGrants.amount}::numeric - ${settled} - ${held}), 0)::text from ${creditGrants} where ${live})`,
     })
     .from(creditTypes)
     .where(
@@ -314,4 +327,19 @@ export async function liveCreditBalances(
     )
     .orderBy(asc(creditTypes.lookupKey));
   return rows;
+}
+
+/** The merchant's credit type a request names: its id (`crtyp_…`) first, else its `lookup_key`. */
+export async function findCreditTypeByRefForMerchant(
+  db: DatabaseOrTransaction,
+  ref: string,
+  merchantId: string,
+): Promise<CreditTypeRow | null> {
+  const byId = await findCreditTypeForMerchant(db, ref, merchantId);
+  if (byId) return byId;
+  const [row] = await db
+    .select(CREDIT_TYPE_COLUMNS)
+    .from(creditTypes)
+    .where(and(eq(creditTypes.merchantId, merchantId), eq(creditTypes.lookupKey, ref)));
+  return row ?? null;
 }

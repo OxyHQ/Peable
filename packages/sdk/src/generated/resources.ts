@@ -1718,14 +1718,113 @@ export interface BillingCreditBalanceSummaryResource {
   /**
    * A customer's credit balance.
    *
-   * Per credit type: the live grants (effective, not expired, not voided, on the customer's clock) less what was spent from them.
+   * Per credit type: the live grants (effective, not expired, not voided, on the customer's clock) less what was settled from them (`ledger_balance`) and, for `available_balance`, less what is held. By `customer` or `oxy_account`; an account with no customer has zero balances.
    *
    * `GET /v1/billing/credit_balance_summary`
    */
   retrieve(
-    params: QueryOf<Op<'retrieveCreditBalanceSummary'>>,
+    params?: QueryOf<Op<'retrieveCreditBalanceSummary'>>,
     options?: RequestOptions,
   ): Promise<ResponseOf<Op<'retrieveCreditBalanceSummary'>>>;
+}
+
+/**
+ * Billing credits: `peable.billing.creditReservations`.
+ */
+export interface BillingCreditReservationsResource {
+  /**
+   * Reserve credits.
+   *
+   * Holds `amount` units of the customer's available credits, taken from the live grants by `priority` (lower first), then earliest `expires_at` (none last), then oldest; a hold may span several grants. Fewer available than asked is `insufficient_credits` and holds nothing. Records `billing.credit_reservation.created`.
+   *
+   * `POST /v1/billing/credit_reservations`
+   */
+  create(
+    params: BodyOf<Op<'createCreditReservation'>>,
+    options?: RequestOptions & IdempotencyOptions,
+  ): Promise<ResponseOf<Op<'createCreditReservation'>>>;
+  /**
+   * List credit reservations.
+   *
+   * `GET /v1/billing/credit_reservations`
+   */
+  list(
+    params?: QueryOf<Op<'listCreditReservations'>>,
+    options?: RequestOptions,
+  ): ListPromiseOf<Op<'listCreditReservations'>>;
+  /**
+   * Retrieve a credit reservation.
+   *
+   * `GET /v1/billing/credit_reservations/{id}`
+   */
+  retrieve(
+    id: string,
+    params?: QueryOf<Op<'retrieveCreditReservation'>>,
+    options?: RequestOptions,
+  ): Promise<ResponseOf<Op<'retrieveCreditReservation'>>>;
+  /**
+   * Settle a credit reservation.
+   *
+   * Spends `amount` (at most the reserved `amount`) from the hold and returns the rest. If the hold has lapsed (`expired`, swept or not), the credits went back, so `amount` is DEBITED from the customer's available balance now instead, by the same spending order (`debit` ledger rows); if the balance does not cover it, `insufficient_credits` and nothing is debited. Settling a settled reservation with the same `amount` returns it unchanged; a released one is `credit_reservation_unexpected_state`. Records `billing.credit_reservation.settled` (after `…expired` for a hold that lapsed unrecorded).
+   *
+   * `POST /v1/billing/credit_reservations/{id}/settle`
+   */
+  settle(
+    id: string,
+    params: BodyOf<Op<'settleCreditReservation'>>,
+    options?: RequestOptions & IdempotencyOptions,
+  ): Promise<ResponseOf<Op<'settleCreditReservation'>>>;
+  /**
+   * Extend a credit reservation.
+   *
+   * Moves a live hold's `expires_at` later, while a long unit of work runs: each extension at most 6 hours from now. An expired, settled or released reservation is `credit_reservation_unexpected_state`. The same `expires_at` again returns it unchanged. Records `billing.credit_reservation.updated`.
+   *
+   * `POST /v1/billing/credit_reservations/{id}/extend`
+   */
+  extend(
+    id: string,
+    params: BodyOf<Op<'extendCreditReservation'>>,
+    options?: RequestOptions & IdempotencyOptions,
+  ): Promise<ResponseOf<Op<'extendCreditReservation'>>>;
+  /**
+   * Release a credit reservation.
+   *
+   * Returns everything held. A released or expired reservation is returned unchanged; a settled one is `credit_reservation_unexpected_state`. Records `billing.credit_reservation.released`.
+   *
+   * `POST /v1/billing/credit_reservations/{id}/release`
+   */
+  release(
+    id: string,
+    params?: BodyOf<Op<'releaseCreditReservation'>>,
+    options?: RequestOptions & IdempotencyOptions,
+  ): Promise<ResponseOf<Op<'releaseCreditReservation'>>>;
+}
+
+/**
+ * Billing credits: `peable.billing.creditBalanceTransactions`.
+ */
+export interface BillingCreditBalanceTransactionsResource {
+  /**
+   * List credit balance transactions.
+   *
+   * The credit ledger: every hold, settlement, release and debit, each against one grant.
+   *
+   * `GET /v1/billing/credit_balance_transactions`
+   */
+  list(
+    params?: QueryOf<Op<'listCreditBalanceTransactions'>>,
+    options?: RequestOptions,
+  ): ListPromiseOf<Op<'listCreditBalanceTransactions'>>;
+  /**
+   * Retrieve a credit balance transaction.
+   *
+   * `GET /v1/billing/credit_balance_transactions/{id}`
+   */
+  retrieve(
+    id: string,
+    params?: QueryOf<Op<'retrieveCreditBalanceTransaction'>>,
+    options?: RequestOptions,
+  ): Promise<ResponseOf<Op<'retrieveCreditBalanceTransaction'>>>;
 }
 
 /**
@@ -1737,6 +1836,8 @@ export interface BillingResource {
   readonly creditTypes: BillingCreditTypesResource;
   readonly creditGrants: BillingCreditGrantsResource;
   readonly creditBalanceSummary: BillingCreditBalanceSummaryResource;
+  readonly creditReservations: BillingCreditReservationsResource;
+  readonly creditBalanceTransactions: BillingCreditBalanceTransactionsResource;
 }
 
 /**
@@ -5805,6 +5906,94 @@ export const ROUTE_SPECS: readonly RouteSpec[] = [
     method: 'GET',
     path: '/v1/billing/credit_balance_summary',
     pathParams: [],
+    input: 'query',
+    encoding: 'json',
+    kind: 'json',
+    account: false,
+  },
+  {
+    sdk: 'billing.creditReservations.create',
+    operationId: 'createCreditReservation',
+    method: 'POST',
+    path: '/v1/billing/credit_reservations',
+    pathParams: [],
+    input: 'body',
+    encoding: 'json',
+    kind: 'json',
+    account: false,
+  },
+  {
+    sdk: 'billing.creditReservations.list',
+    operationId: 'listCreditReservations',
+    method: 'GET',
+    path: '/v1/billing/credit_reservations',
+    pathParams: [],
+    input: 'query',
+    encoding: 'json',
+    kind: 'list',
+    account: false,
+  },
+  {
+    sdk: 'billing.creditReservations.retrieve',
+    operationId: 'retrieveCreditReservation',
+    method: 'GET',
+    path: '/v1/billing/credit_reservations/{id}',
+    pathParams: ['id'],
+    input: 'query',
+    encoding: 'json',
+    kind: 'json',
+    account: false,
+  },
+  {
+    sdk: 'billing.creditReservations.settle',
+    operationId: 'settleCreditReservation',
+    method: 'POST',
+    path: '/v1/billing/credit_reservations/{id}/settle',
+    pathParams: ['id'],
+    input: 'body',
+    encoding: 'json',
+    kind: 'json',
+    account: false,
+  },
+  {
+    sdk: 'billing.creditReservations.extend',
+    operationId: 'extendCreditReservation',
+    method: 'POST',
+    path: '/v1/billing/credit_reservations/{id}/extend',
+    pathParams: ['id'],
+    input: 'body',
+    encoding: 'json',
+    kind: 'json',
+    account: false,
+  },
+  {
+    sdk: 'billing.creditReservations.release',
+    operationId: 'releaseCreditReservation',
+    method: 'POST',
+    path: '/v1/billing/credit_reservations/{id}/release',
+    pathParams: ['id'],
+    input: 'body',
+    encoding: 'json',
+    kind: 'json',
+    account: false,
+  },
+  {
+    sdk: 'billing.creditBalanceTransactions.list',
+    operationId: 'listCreditBalanceTransactions',
+    method: 'GET',
+    path: '/v1/billing/credit_balance_transactions',
+    pathParams: [],
+    input: 'query',
+    encoding: 'json',
+    kind: 'list',
+    account: false,
+  },
+  {
+    sdk: 'billing.creditBalanceTransactions.retrieve',
+    operationId: 'retrieveCreditBalanceTransaction',
+    method: 'GET',
+    path: '/v1/billing/credit_balance_transactions/{id}',
+    pathParams: ['id'],
     input: 'query',
     encoding: 'json',
     kind: 'json',

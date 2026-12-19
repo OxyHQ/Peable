@@ -181,4 +181,38 @@ export type CreditGrantSourceType = (typeof CREDIT_GRANT_SOURCE_TYPES)[number];
 /** A credit grant's `priority`, Stripe's range: the lower is spent first. */
 export const CREDIT_GRANT_PRIORITY = Object.freeze({ min: 0, max: 100, default: 50 });
 
+/**
+ * A credit reservation's status (ADR 0027 D6): `held` until it is settled
+ * (the consumed part spent, the rest returned), released (all returned) or
+ * expired (its hold lapsed unsettled, all returned). Only `held` moves.
+ */
+export const CREDIT_RESERVATION_STATUSES = ['held', 'settled', 'released', 'expired'] as const;
+export type CreditReservationStatus = (typeof CREDIT_RESERVATION_STATUSES)[number];
+
+/**
+ * How long a hold lasts when the reservation names no `expires_at`, and the
+ * longest it may last, in seconds on the customer's clock: 15 minutes and 6
+ * hours. A hold is meant to cover one unit of work (a model turn), not to park
+ * credits; an unsettled hold lapses back to the balance.
+ */
+export const CREDIT_RESERVATION_EXPIRY = Object.freeze({
+  defaultSeconds: 15 * 60,
+  maxSeconds: 6 * 60 * 60,
+});
+
+/**
+ * What a credit balance transaction records against ONE grant: `reservation`
+ * holds credits, `settlement` spends the consumed part of a hold, `release`
+ * returns the rest (a release, a settle's remainder or an expiry), and `debit`
+ * spends straight from the balance when a reservation is settled after its
+ * hold lapsed.
+ */
+export const CREDIT_BALANCE_TRANSACTION_TYPES = [
+  'reservation',
+  'settlement',
+  'release',
+  'debit',
+] as const;
+export type CreditBalanceTransactionType = (typeof CREDIT_BALANCE_TRANSACTION_TYPES)[number];
+
 // Product tax codes are Peable Tax's vocabulary: `vocabulary/tax.ts` (`TAX_CODES`).

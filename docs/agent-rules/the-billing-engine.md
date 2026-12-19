@@ -90,14 +90,66 @@ gives a customer `amount` units of one type.
 - **An amount is a whole number of the type's units**, a base-unit string
   handled as `bigint` or `numeric`, never a float. A grant's `amount` never
   changes; only `expires_at`, `voided_at` and `metadata` do.
-- **The balance is one formula**: Σ `amount` over the LIVE grants — effective
+- **The balance is one formula** over the LIVE grants — effective
   (`effective_at <= now`), not lapsed (`expires_at` null or after now), not
-  voided — less what was spent from them, where `now` is `engineNow` on the
-  customer's clock. Priorities order spending and never change a sum. Spending
-  (reservations, the next slice) is recorded against specific grants, so a
-  grant that lapses takes only its unspent remainder with it.
+  voided — where `now` is `engineNow` on the customer's clock:
+  `ledger_balance` = Σ (`amount` − settled from it), `available_balance` =
+  that less what is held on it (`liveCreditBalances`). Priorities order
+  spending and never change a sum. Spending is recorded against specific
+  grants (`credit_balance_transactions`), so a grant that lapses takes only its
+  unspent remainder with it.
 - **Every grant write records its event in its own transaction**
   (`billing.credit_grant.created|updated`, the latter with
   `previous_attributes`, none when nothing moved), under the grant's row lock.
   A voided or lapsed grant's expiry never moves again (it would bring credits
   back); its metadata still may. Credit types record no event (Stripe has none).
+- **Reservations (`crres_…`, `services/billingEngine/creditReservations.ts`)
+  are reserve → settle | release, exact (oxy ADR 0009).** A reserve takes the
+  live grants by `priority`, then earliest `expires_at` (none last), then
+  oldest, writing one `reservation` ledger row (`crbt_…`) per grant; a settle
+  spends `amount` (≤ held) from those grants in the order they were taken
+  (`settlement` rows) and returns the rest (`release`); a release or an expiry
+  returns it all. Too few available is 400 `insufficient_credits` and holds
+  nothing. `extend` moves a live hold's `expires_at` later (each time at most
+  6 hours from now; `billing.credit_reservation.updated` with
+  `previous_attributes`; the same value again changes nothing; an expired,
+  settled or released hold is `credit_reservation_unexpected_state`).
+- **A settle of a lapsed hold is a DIRECT DEBIT, never free and never
+  silent** (`debitLapsed`). The hold's credits went back when it lapsed, but
+  the work consumed them: under the reserve's locks and spending order,
+  `amount` is debited from the live grants (`debit` ledger rows) and the
+  reservation moves `expired` → `settled` (after its `expired` event when the
+  sweep had not recorded it). If the available balance does not cover it, 400
+  `insufficient_credits` and nothing is debited; the app applies its policy
+  (Gemies stops the turn). Only `held` moves, by a CAS (`closeCreditReservation`) under the
+  reservation's row lock, with its `billing.credit_reservation.*` event in the
+  same transaction; repeating a settle (same amount) or a release answers the
+  reservation unchanged.
+- **Never overdrawn: a reserve or a debit LOCKS the customer's live grants of
+  the type and reads their remainders in a LATER statement** (`lockForSpending`,
+  then `spendableGrants`), whose READ COMMITTED snapshot sees every writer that
+  held the lock before it. Never fold the remainder into the locking statement
+  (its subqueries would read the snapshot from before the wait) and never
+  debit a grant outside that lock. The lock order is fixed: reservations
+  first (`SKIP LOCKED`, or the one being settled), then ONE id-ordered
+  `FOR UPDATE` over the live grants and every grant the holds being closed
+  took from; ledger writes take `KEY SHARE` on their grants in id order. A
+  settle of a live hold, a release and an expiry only shrink holds, so they
+  need only the reservation's lock.
+  `creditReservations.realdb.test.ts` proves it with 30 concurrent reserves.
+- **A write trusts `status`; a read also trusts the clock.** A hold past
+  `expires_at` reads `expired` (closed at `expires_at`) and is back in
+  `available_balance` before anything is written. The reserve closes the
+  customer's lapsed holds itself (`lockLapsedHeldReservations`, SKIP LOCKED)
+  before counting, a settle or release of a lapsed hold records the expiry
+  first, and the scheduler's pass (`expireLapsedCreditReservations`, on each
+  customer's clock, no job table) records the rest. A hold defaults to 15
+  minutes and lasts at most 6 hours (`CREDIT_RESERVATION_EXPIRY`).
+- **A reservation's `idempotency_key` is the app's unit of work, unique per
+  merchant for ever**, on top of the `Idempotency-Key` header: a reserve with
+  a used key answers that reservation (any status) when customer, type and
+  amount match, and `credit_reservation_key_reused` otherwise.
+- **`oxy_account` names the customer** on the balance and the reserve
+  (`customerNamedBy`): the merchant's live customer of that account, or none —
+  zero balances, `insufficient_credits`. A credit type is named by id or by
+  `lookup_key` (`findCreditTypeByRefForMerchant`).

@@ -10,13 +10,13 @@
  *
  * The balance of one credit type is
  *
- *   available = Σ amount over LIVE grants − what was spent from them
+ *   available = Σ amount over LIVE grants − what was settled from them − what is held on them
  *
  * where a grant is live at `now` (the customer's clock, `engineNow`) when
  * `effective_at <= now`, `expires_at` is null or after now, and it is not
- * voided. Priorities order spending, never the sum. Nothing spends credits yet:
- * the next slice's reservations record what they take against specific grants,
- * so a grant that lapses takes only its unspent remainder with it.
+ * voided. Priorities order spending, never the sum. Reservations
+ * (`creditReservations.ts`) record what they hold and settle against specific
+ * grants, so a grant that lapses takes only its unspent remainder with it.
  *
  * Every grant write records `billing.credit_grant.created|updated` in its own
  * transaction. Credit types record no event (Stripe has none for them, as for
@@ -32,6 +32,7 @@ import {
   type CreditGrantRow,
   type CreditTypeRow,
   findCreditGrantForMerchant,
+  findCreditTypeByRefForMerchant,
   findCreditTypeForMerchant,
   insertCreditGrant,
   insertCreditType,
@@ -52,6 +53,7 @@ import { fromUnix, toUnix, toUnixOrNull } from '../../lib/time';
 import { previousAttributes } from '../catalog/catalogService';
 import { recordEvent } from '../events';
 import { kickWebhookOutbox } from '../webhookOutbox';
+import { customerNamedBy } from './creditReservations';
 import { BillingEngineError, invalid, missing } from './errors';
 import { engineNow } from './runtime';
 
@@ -316,27 +318,42 @@ export async function voidCreditGrant(
 
 /**
  * `GET /v1/billing/credit_balance_summary`: the customer's balance per credit
- * type, on the customer's clock. Nothing is reserved or spent yet, so the
- * available and ledger balances are the live grants' sum.
+ * type, on the customer's clock. `available_balance` is what can be reserved
+ * now; `ledger_balance` does not subtract holds (Stripe's meaning). By
+ * `customer` or `oxy_account`; an account with no customer of this merchant
+ * has zero balances. `credit_type` is an id or a `lookup_key`.
  */
 export async function creditBalanceSummary(
   merchant: MerchantRow,
-  input: { customer: string; creditType?: string | undefined },
+  input: {
+    customer?: string | undefined;
+    oxyAccount?: string | undefined;
+    creditType?: string | undefined;
+  },
 ): Promise<CreditBalanceSummary> {
   const db = getDb();
-  const customer = await findLiveCustomerForMerchant(db, input.customer, merchant.id);
-  if (!customer) throw missing('customer', 'customer');
-  let creditTypeId: string | undefined;
+  const customer = await customerNamedBy(db, merchant, input);
+  let creditType: CreditTypeRow | undefined;
   if (input.creditType !== undefined) {
-    const creditType = await findCreditTypeForMerchant(db, input.creditType, merchant.id);
-    if (!creditType) throw missing('credit type', 'credit_type');
-    creditTypeId = creditType.id;
+    const found = await findCreditTypeByRefForMerchant(db, input.creditType, merchant.id);
+    if (!found) throw missing('credit type', 'credit_type');
+    creditType = found;
+  }
+  if (!customer) {
+    return {
+      object: 'billing.credit_balance_summary',
+      livemode: merchant.livemode,
+      customer: null,
+      balances: creditType
+        ? [{ credit_type: creditType.publicId, available_balance: '0', ledger_balance: '0' }]
+        : [],
+    };
   }
   const now = await engineNow(db, customer.testClockId);
   const balances = await liveCreditBalances(db, {
     merchantId: merchant.id,
     customerId: customer.id,
-    creditTypeId,
+    creditTypeId: creditType?.id,
     now,
   });
   return {
@@ -345,8 +362,8 @@ export async function creditBalanceSummary(
     customer: customer.publicId,
     balances: balances.map((balance) => ({
       credit_type: balance.creditTypePublicId,
-      available_balance: balance.live,
-      ledger_balance: balance.live,
+      available_balance: balance.available,
+      ledger_balance: balance.ledger,
     })),
   };
 }

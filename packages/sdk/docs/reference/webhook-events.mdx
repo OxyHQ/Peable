@@ -20,6 +20,11 @@ Every event Peable sends to a [webhook endpoint](/webhooks), and records as an e
 | [`billing_portal.session.created`](#billing_portalsessioncreated) | A customer portal session was created. |
 | [`billing.credit_grant.created`](#billingcredit_grantcreated) | A credit grant was created: credits given to a customer. |
 | [`billing.credit_grant.updated`](#billingcredit_grantupdated) | A credit grant was updated: its expiry or metadata changed, or it was expired or voided. |
+| [`billing.credit_reservation.created`](#billingcredit_reservationcreated) | Credits were reserved: held for a unit of work. |
+| [`billing.credit_reservation.expired`](#billingcredit_reservationexpired) | A credit reservation lapsed unsettled: all its credits returned. |
+| [`billing.credit_reservation.released`](#billingcredit_reservationreleased) | A credit reservation was released: all its credits returned. |
+| [`billing.credit_reservation.settled`](#billingcredit_reservationsettled) | A credit reservation was settled: its consumed part spent, the rest returned (or, for a lapsed hold, debited straight from the balance). |
+| [`billing.credit_reservation.updated`](#billingcredit_reservationupdated) | A held credit reservation was extended: its `expires_at` moved later (`previous_attributes`). |
 | [`billing.meter.created`](#billingmetercreated) | A billing Meter was created. |
 | [`billing.meter.deactivated`](#billingmeterdeactivated) | A billing Meter was deactivated. |
 | [`billing.meter.reactivated`](#billingmeterreactivated) | A billing Meter was reactivated. |
@@ -356,6 +361,136 @@ A credit grant was updated: its expiry or metadata changed, or it was expired or
 | `account` | string | The connected account (`ca_…`) this event is about (ADR 0012 D7). Present on every event for an on-behalf payment and on `connected_account.updated`; absent otherwise. |
 | `data` | object |  |
 | `data.object` | [CreditGrant](/reference/objects/credit-grant) |  |
+| `data.previous_attributes` | map of any | The fields of `object` that this change moved, with their values BEFORE it. Absent when the event is not a change of an existing object. |
+| `request` | [EventRequest](/reference/objects/event-request) |  |
+
+## `billing.credit_reservation.created`
+
+Credits were reserved: held for a unit of work.
+
+**Parameters**
+
+| Name | In | Type | Description |
+| --- | --- | --- | --- |
+| `Peable-Signature` **required** | header | string | `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">`, one `v1=` per active secret while a secret is rolling. Verify with `peable.webhooks.constructEvent`. |
+
+**Payload** (`application/json`)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | string | `evt_…`. |
+| `object` | `"event"` |  |
+| `type` | `"billing.credit_reservation.created"` |  |
+| `created` | integer | Unix seconds. |
+| `livemode` | boolean | The mode of the merchant it was sent to, and of the object it carries (ADR 0017). |
+| `api_version` | string | The wire version the event was rendered with — the `Peable-Version` of the deployment that stored it. An event is a stored snapshot; it is not re-rendered when the wire moves on. |
+| `account` | string | The connected account (`ca_…`) this event is about (ADR 0012 D7). Present on every event for an on-behalf payment and on `connected_account.updated`; absent otherwise. |
+| `data` | object |  |
+| `data.object` | [CreditReservation](/reference/objects/credit-reservation) |  |
+| `data.previous_attributes` | map of any | The fields of `object` that this change moved, with their values BEFORE it. Absent when the event is not a change of an existing object. |
+| `request` | [EventRequest](/reference/objects/event-request) |  |
+
+## `billing.credit_reservation.expired`
+
+A credit reservation lapsed unsettled: all its credits returned.
+
+**Parameters**
+
+| Name | In | Type | Description |
+| --- | --- | --- | --- |
+| `Peable-Signature` **required** | header | string | `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">`, one `v1=` per active secret while a secret is rolling. Verify with `peable.webhooks.constructEvent`. |
+
+**Payload** (`application/json`)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | string | `evt_…`. |
+| `object` | `"event"` |  |
+| `type` | `"billing.credit_reservation.expired"` |  |
+| `created` | integer | Unix seconds. |
+| `livemode` | boolean | The mode of the merchant it was sent to, and of the object it carries (ADR 0017). |
+| `api_version` | string | The wire version the event was rendered with — the `Peable-Version` of the deployment that stored it. An event is a stored snapshot; it is not re-rendered when the wire moves on. |
+| `account` | string | The connected account (`ca_…`) this event is about (ADR 0012 D7). Present on every event for an on-behalf payment and on `connected_account.updated`; absent otherwise. |
+| `data` | object |  |
+| `data.object` | [CreditReservation](/reference/objects/credit-reservation) |  |
+| `data.previous_attributes` | map of any | The fields of `object` that this change moved, with their values BEFORE it. Absent when the event is not a change of an existing object. |
+| `request` | [EventRequest](/reference/objects/event-request) |  |
+
+## `billing.credit_reservation.released`
+
+A credit reservation was released: all its credits returned.
+
+**Parameters**
+
+| Name | In | Type | Description |
+| --- | --- | --- | --- |
+| `Peable-Signature` **required** | header | string | `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">`, one `v1=` per active secret while a secret is rolling. Verify with `peable.webhooks.constructEvent`. |
+
+**Payload** (`application/json`)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | string | `evt_…`. |
+| `object` | `"event"` |  |
+| `type` | `"billing.credit_reservation.released"` |  |
+| `created` | integer | Unix seconds. |
+| `livemode` | boolean | The mode of the merchant it was sent to, and of the object it carries (ADR 0017). |
+| `api_version` | string | The wire version the event was rendered with — the `Peable-Version` of the deployment that stored it. An event is a stored snapshot; it is not re-rendered when the wire moves on. |
+| `account` | string | The connected account (`ca_…`) this event is about (ADR 0012 D7). Present on every event for an on-behalf payment and on `connected_account.updated`; absent otherwise. |
+| `data` | object |  |
+| `data.object` | [CreditReservation](/reference/objects/credit-reservation) |  |
+| `data.previous_attributes` | map of any | The fields of `object` that this change moved, with their values BEFORE it. Absent when the event is not a change of an existing object. |
+| `request` | [EventRequest](/reference/objects/event-request) |  |
+
+## `billing.credit_reservation.settled`
+
+A credit reservation was settled: its consumed part spent, the rest returned (or, for a lapsed hold, debited straight from the balance).
+
+**Parameters**
+
+| Name | In | Type | Description |
+| --- | --- | --- | --- |
+| `Peable-Signature` **required** | header | string | `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">`, one `v1=` per active secret while a secret is rolling. Verify with `peable.webhooks.constructEvent`. |
+
+**Payload** (`application/json`)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | string | `evt_…`. |
+| `object` | `"event"` |  |
+| `type` | `"billing.credit_reservation.settled"` |  |
+| `created` | integer | Unix seconds. |
+| `livemode` | boolean | The mode of the merchant it was sent to, and of the object it carries (ADR 0017). |
+| `api_version` | string | The wire version the event was rendered with — the `Peable-Version` of the deployment that stored it. An event is a stored snapshot; it is not re-rendered when the wire moves on. |
+| `account` | string | The connected account (`ca_…`) this event is about (ADR 0012 D7). Present on every event for an on-behalf payment and on `connected_account.updated`; absent otherwise. |
+| `data` | object |  |
+| `data.object` | [CreditReservation](/reference/objects/credit-reservation) |  |
+| `data.previous_attributes` | map of any | The fields of `object` that this change moved, with their values BEFORE it. Absent when the event is not a change of an existing object. |
+| `request` | [EventRequest](/reference/objects/event-request) |  |
+
+## `billing.credit_reservation.updated`
+
+A held credit reservation was extended: its `expires_at` moved later (`previous_attributes`).
+
+**Parameters**
+
+| Name | In | Type | Description |
+| --- | --- | --- | --- |
+| `Peable-Signature` **required** | header | string | `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">`, one `v1=` per active secret while a secret is rolling. Verify with `peable.webhooks.constructEvent`. |
+
+**Payload** (`application/json`)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | string | `evt_…`. |
+| `object` | `"event"` |  |
+| `type` | `"billing.credit_reservation.updated"` |  |
+| `created` | integer | Unix seconds. |
+| `livemode` | boolean | The mode of the merchant it was sent to, and of the object it carries (ADR 0017). |
+| `api_version` | string | The wire version the event was rendered with — the `Peable-Version` of the deployment that stored it. An event is a stored snapshot; it is not re-rendered when the wire moves on. |
+| `account` | string | The connected account (`ca_…`) this event is about (ADR 0012 D7). Present on every event for an on-behalf payment and on `connected_account.updated`; absent otherwise. |
+| `data` | object |  |
+| `data.object` | [CreditReservation](/reference/objects/credit-reservation) |  |
 | `data.previous_attributes` | map of any | The fields of `object` that this change moved, with their values BEFORE it. Absent when the event is not a change of an existing object. |
 | `request` | [EventRequest](/reference/objects/event-request) |  |
 

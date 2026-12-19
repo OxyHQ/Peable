@@ -205,6 +205,11 @@ const SHIPPED_BEFORE: Record<string, string> = {
   // to completion before catalog review's `0140` merged.
   '0139_checkout_submit_type_subscribe_validate':
     'post phase completed by the 30549929 deploy (run 50412399292) before 0140',
+  // Catalog review's validate half shipped with #381. The deploy of a358d4d5
+  // (Deploy to AWS run 50417777639, 2026-12-19), which contains it, ran its
+  // "Migrate (post)" step successfully before credit reservations' `0142`.
+  '0141_catalog_change_proposals_validate':
+    'post phase completed by the a358d4d5 deploy (Deploy to AWS run 50417777639, 2026-12-19) before 0142',
 };
 
 interface Migration {

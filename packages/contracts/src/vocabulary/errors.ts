@@ -195,6 +195,12 @@ export const ERROR_CODE_DESCRIPTIONS = {
   credit_type_lookup_key_taken: 'Another credit type already uses this `lookup_key`.',
   credit_grant_unexpected_state:
     'The credit grant is voided or has lapsed, so this change does not apply to it.',
+  insufficient_credits:
+    "The customer's available credits of this type are fewer than the reservation asks for. Nothing was held.",
+  credit_reservation_unexpected_state:
+    'The credit reservation is no longer held (settled, released or expired), so this action does not apply to it.',
+  credit_reservation_key_reused:
+    'This `idempotency_key` already names a reservation for another customer, credit type or amount.',
   portal_feature_disabled: 'The customer portal configuration does not allow this action.',
   portal_session_expired: 'The customer portal session has expired.',
   card_declined: 'The card was declined.',
