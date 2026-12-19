@@ -58,6 +58,8 @@ export default {
   taxNeedsAddress: 'Masukkan alamat penagihan untuk menghitung pajak.',
   taxFailed:
     'Pajak tidak dapat dihitung untuk alamat ini, sehingga pesanan ini tidak dapat dibayar. Periksa alamatnya atau hubungi penjual.',
+  taxRegistrationRequired:
+    'Penjual ini belum berjualan ke lokasi Anda, sehingga pesanan ini tidak dapat dibayar. Tidak ada yang ditagih.',
   pay: 'Bayar',
   submitPay: 'Bayar {amount}',
   submitBook: 'Pesan',

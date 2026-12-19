@@ -51,6 +51,19 @@ export type TaxSettingsStatus = (typeof TAX_SETTINGS_STATUSES)[number];
 export const TAX_CALCULATION_ACCOUNTS = ['platform', 'none'] as const;
 export type TaxCalculationAccount = (typeof TAX_CALCULATION_ACCOUNTS)[number];
 
+/**
+ * Region tokens an `unregistered_consumer_sales.refuse_in` list may hold beside
+ * ISO 3166-1 alpha-2 countries (ADR 0027 D9). `EU` is the EU VAT area as Peable
+ * Tax places it: the 27 member states an OSS registration covers (the backend's
+ * `EU_MEMBER_STATES`). ISO 3166 reserves `EU` for the Union, so it never names
+ * a country.
+ */
+export const TAX_SALES_REGIONS = ['EU'] as const;
+export type TaxSalesRegion = (typeof TAX_SALES_REGIONS)[number];
+
+/** At most this many `refuse_in` entries: every country there is, with room to spare. */
+export const TAX_REFUSE_IN_MAX = 300;
+
 /** `pending_approval` until the owner approves; `scheduled` before `active_from`. */
 export const TAX_REGISTRATION_STATUSES = [
   'pending_approval',

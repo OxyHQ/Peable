@@ -366,6 +366,145 @@ describe('Peable Tax', () => {
   });
 });
 
+/** A merchant with active settings and no registration, refusing unregistered sales in `refuseIn`. */
+async function refusingMerchant(provider: TaxProvider, refuseIn: string[], oss = false) {
+  const merchant = await seedMerchant({ environment: 'production', network: 'mainnet' });
+  const tax = createTaxService({ db: gatewayDb(), providers: [provider] });
+  await tax.updateSettings(merchant, {
+    legal_name: 'Example Seller, Inc.',
+    head_office: { country: 'US', state: 'DE' },
+    unregistered_consumer_sales: { refuse_in: refuseIn },
+  });
+  if (oss) await tax.createRegistration(merchant, { country: 'IE', scheme: 'eu_oss_union' });
+  await tax.approve(merchant, { userId: 'owner_1', officialApplication: true });
+  return { merchant, tax };
+}
+
+describe('unregistered consumer sales (ADR 0027 D9)', () => {
+  const sale = (evidenceId: string, taxCode?: string) => ({
+    currency: 'EUR',
+    customer_location_evidence_id: evidenceId,
+    line_items: [{ reference: 'pack', amount: '1000', ...(taxCode ? { tax_code: taxCode } : {}) }],
+  });
+
+  it('is an empty list by default; an edit keeps each entry once and returns settings to draft', async () => {
+    const { provider } = fakeProvider();
+    const { merchant, tax, approved } = await approvedMerchant(provider);
+    expect(approved.settings.unregistered_consumer_sales).toEqual({ refuse_in: [] });
+    const edited = await tax.updateSettings(merchant, {
+      unregistered_consumer_sales: { refuse_in: ['EU', 'GB', 'EU'] },
+    });
+    expect(edited).toMatchObject({
+      status: 'draft',
+      unregistered_consumer_sales: { refuse_in: ['EU', 'GB'] },
+    });
+    // Other edits leave the list alone.
+    const renamed = await tax.updateSettings(merchant, { legal_name: 'Renamed Inc.' });
+    expect(renamed.unregistered_consumer_sales.refuse_in).toEqual(['EU', 'GB']);
+    for (const wrong of ['de', 'EUR', 'E1', ''])
+      await expect(
+        tax.updateSettings(merchant, { unregistered_consumer_sales: { refuse_in: [wrong] } }),
+      ).rejects.toMatchObject({ code: 'invalid_tax_request' });
+  });
+
+  it('refuses an EU consumer sale when EU is listed and no registration covers it', async () => {
+    const { provider, calls } = fakeProvider();
+    const { merchant, tax } = await refusingMerchant(provider, ['EU']);
+    const de = await tax.recordEvidence(merchant, euEvidence('DE'));
+    const refused = await tax
+      .calculate(merchant, sale(de.id), { requireActive: true })
+      .catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(TaxError);
+    expect(refused).toMatchObject({ code: 'tax_registration_required', status: 400 });
+    expect(calls).toHaveLength(0);
+    // Outside the list it is the usual uncovered sale: zero tax, recorded.
+    const us = await tax.recordEvidence(merchant, {
+      customer_ref: 'acct_payer',
+      evidence: [{ type: 'billing_address', address: { country: 'CH' } }],
+    });
+    const priced = await tax.calculate(merchant, sale(us.id), { requireActive: true });
+    expect(priced).toMatchObject({ collection: 'not_registered', amount_total: '1000' });
+    // A nontaxable product needs no registration anywhere.
+    const free = await tax.calculate(merchant, sale(de.id, 'txcd_00000000'), {
+      requireActive: true,
+    });
+    expect(free.collection).toBe('nontaxable');
+  });
+
+  it('allows the sale where an OSS registration covers the buyer', async () => {
+    const { provider, calls } = fakeProvider();
+    const { merchant, tax } = await refusingMerchant(provider, ['EU'], true);
+    const fr = await tax.recordEvidence(merchant, euEvidence('FR'));
+    const priced = await tax.calculate(merchant, sale(fr.id), { requireActive: true });
+    expect(priced).toMatchObject({ collection: 'collect', tax_amount_exclusive: '200' });
+    expect(calls).toHaveLength(1);
+    expect(
+      await tax.unregisteredSaleRefusal(merchant, {
+        evidence: [{ type: 'ip_address', ip_address: '198.51.100.7', country: 'FR' }],
+        taxCodes: [null],
+      }),
+    ).toBeNull();
+  });
+
+  it('allows everything when the list is empty', async () => {
+    const { provider } = fakeProvider();
+    const { merchant, tax } = await refusingMerchant(provider, []);
+    const de = await tax.recordEvidence(merchant, euEvidence('DE'));
+    const priced = await tax.calculate(merchant, sale(de.id), { requireActive: true });
+    expect(priced.collection).toBe('not_registered');
+    expect(
+      await tax.unregisteredSaleRefusal(merchant, { evidence: [], taxCodes: [null] }),
+    ).toBeNull();
+  });
+
+  it('a country entry refuses that country only', async () => {
+    const { provider } = fakeProvider();
+    const { merchant, tax } = await refusingMerchant(provider, ['GB']);
+    const gb = await tax.recordEvidence(merchant, euEvidence('GB'));
+    await expect(
+      tax.calculate(merchant, sale(gb.id), { requireActive: true }),
+    ).rejects.toMatchObject({ code: 'tax_registration_required' });
+    const de = await tax.recordEvidence(merchant, euEvidence('DE'));
+    expect((await tax.calculate(merchant, sale(de.id), { requireActive: true })).collection).toBe(
+      'not_registered',
+    );
+  });
+
+  it('places a buyer for the selling rule by the declared country, else what the evidence agrees on', async () => {
+    const { provider } = fakeProvider();
+    const merchant = await seedMerchant({ environment: 'production', network: 'mainnet' });
+    const tax = createTaxService({ db: gatewayDb(), providers: [provider] });
+    // Never approved: a refusal narrows what can be sold, so it holds as stored.
+    await tax.updateSettings(merchant, { unregistered_consumer_sales: { refuse_in: ['EU'] } });
+    const ip = (country: string) => ({
+      type: 'ip_address' as const,
+      ip_address: '198.51.100.7',
+      country,
+    });
+    const billing = (country: string) => ({
+      type: 'billing_address' as const,
+      address: { country },
+    });
+    const refusal = (evidence: unknown[], taxCodes: (string | null)[] = [null]) =>
+      tax.unregisteredSaleRefusal(merchant, { evidence, taxCodes });
+    // One kind of EU evidence is too thin to TAX, but it still places the buyer.
+    expect(await refusal([ip('DE')])).toEqual({ country: 'DE', placedBy: 'other' });
+    expect(await refusal([billing('FR'), ip('US')])).toEqual({
+      country: 'FR',
+      placedBy: 'billing_address',
+    });
+    expect(await refusal([billing('US'), ip('DE')])).toBeNull();
+    // Nothing places the buyer: a merchant that refuses somewhere refuses.
+    expect(await refusal([])).toEqual({ country: null, placedBy: null });
+    expect(await refusal([ip('DE'), { type: 'payment_method_country', country: 'US' }])).toEqual({
+      country: null,
+      placedBy: null,
+    });
+    // Nontaxable lines need no registration.
+    expect(await refusal([ip('DE')], ['txcd_00000000'])).toBeNull();
+  });
+});
+
 describe('Stripe Tax provider', () => {
   it('asks the Calculation API with a billing address and maps the breakdown', async () => {
     let sent: Record<string, unknown> | undefined;

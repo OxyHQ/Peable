@@ -41,7 +41,7 @@ Too many requests (429). Back off and retry.
 
 ## All codes
 
-136 codes, alphabetically. A `card_error` can also carry the card network's own decline code, which is not listed here.
+137 codes, alphabetically. A `card_error` can also carry the card network's own decline code, which is not listed here.
 
 ### `account_invalid`
 
@@ -522,6 +522,10 @@ Peable Tax is not enabled for this merchant.
 ### `tax_provider_registration_mismatch`
 
 The provider's registrations disagree with the ones Peable has approved.
+
+### `tax_registration_required`
+
+The merchant does not sell to consumers in the buyer's location until it is registered for tax there (its `unregistered_consumer_sales.refuse_in`); `param` names the field that placed the buyer. Nothing was charged.
 
 ### `tax_settings_not_active`
 

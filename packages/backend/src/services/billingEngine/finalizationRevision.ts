@@ -71,13 +71,19 @@ export async function captureFinalizationInput(db: DatabaseOrTransaction, invoic
     : null;
   const location = capturedLocationEvidence(customer, customerMethod?.card.country ?? undefined);
   const runtimeTax = billingEngineRuntime().tax;
+  const read = runtimeTax
+    ? await runtimeTax.captureInvoicePolicy(
+        merchant,
+        lines.map((line) => line.publicId),
+        db,
+      )
+    : null;
+  // An invoice without automatic tax still answers to the merchant's refusal
+  // list (ADR 0027 D9), so its policy is an input whenever that list is not
+  // empty — and only then, so no other invoice's revision moves.
   const policy =
-    invoice.automaticTax && runtimeTax
-      ? await runtimeTax.captureInvoicePolicy(
-          merchant,
-          lines.map((line) => line.publicId),
-          db,
-        )
+    read && (invoice.automaticTax || read.settings?.unregisteredConsumerSalesRefuseIn.length)
+      ? read
       : null;
   const settings = await readFinalizationSettings(db, merchant);
   const frozenClock = invoice.testClockId ? await engineNow(db, invoice.testClockId) : null;

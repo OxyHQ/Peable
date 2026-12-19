@@ -1032,6 +1032,60 @@ describe('invoices', () => {
     expect((await ok('GET', `/v1/subscriptions?customer=${home.id}&status=all`)).data).toEqual([]);
   });
 
+  test('a merchant refusing unregistered EU sales finalizes none, with or without automatic tax (ADR 0027 D9)', async () => {
+    const tax = createTaxService({ db: gatewayDb(), providers: [taxProvider] });
+    await tax.updateSettings(merchant, { unregistered_consumer_sales: { refuse_in: ['EU'] } });
+    await approveTax(); // registered in IE only (standard)
+    async function draft(buyer: Json, automaticTax: boolean): Promise<Json> {
+      const invoice = await ok('POST', '/v1/invoices', {
+        customer: buyer.id,
+        currency: 'EUR',
+        ...(automaticTax ? { automatic_tax: { enabled: true } } : {}),
+      });
+      await ok('POST', '/v1/invoiceitems', {
+        customer: buyer.id,
+        invoice: invoice.id,
+        amount: '1000',
+        currency: 'EUR',
+      });
+      return invoice;
+    }
+    // France is in the EU and no registration covers it.
+    const french = await customer(null, { country: 'FR' });
+    for (const automaticTax of [true, false]) {
+      const invoice = await draft(french, automaticTax);
+      const refused = await call('POST', `/v1/invoices/${invoice.id}/finalize`, {});
+      expect(refused.status).toBe(400);
+      expect(refused.json.error).toMatchObject({
+        code: 'tax_registration_required',
+        param: 'customer[address][country]',
+      });
+      const still = await ok('GET', `/v1/invoices/${invoice.id}`);
+      expect(still).toMatchObject({ status: 'draft', number: null });
+      expect(still.automatic_tax.status).toBe(automaticTax ? 'failed' : null);
+    }
+    // Ireland is covered by the registration; the US is not on the list.
+    for (const country of ['IE', 'US']) {
+      for (const automaticTax of [true, false]) {
+        const buyer = await customer(null, { country });
+        const invoice = await draft(buyer, automaticTax);
+        const final = await ok('POST', `/v1/invoices/${invoice.id}/finalize`, {});
+        expect([country, automaticTax, final.status]).toEqual([country, automaticTax, 'open']);
+      }
+    }
+    // A subscription's first invoice is refused before anything is written.
+    const plan = await price('1000');
+    const denied = await call('POST', '/v1/subscriptions', {
+      customer: french.id,
+      items: [{ price: plan.id }],
+    });
+    expect(denied.status).toBe(400);
+    expect(denied.json.error.code).toBe('tax_registration_required');
+    expect((await ok('GET', `/v1/subscriptions?customer=${french.id}&status=all`)).data).toEqual(
+      [],
+    );
+  });
+
   test('the hosted invoice page and its PDF answer by token, anonymously', async () => {
     const payer = await customer(null);
     const invoice = await ok('POST', '/v1/invoices', {

@@ -58,6 +58,8 @@ export default {
   taxNeedsAddress: 'Inserisci l’indirizzo di fatturazione per calcolare le imposte.',
   taxFailed:
     'Non è possibile calcolare le imposte per questo indirizzo, quindi questo ordine non può essere pagato. Controlla l’indirizzo o contatta il venditore.',
+  taxRegistrationRequired:
+    'Questo venditore non vende ancora nella tua zona, quindi questo ordine non può essere pagato. Non è stato addebitato nulla.',
   pay: 'Paga',
   submitPay: 'Paga {amount}',
   submitBook: 'Prenota',

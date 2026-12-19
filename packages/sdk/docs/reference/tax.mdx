@@ -26,7 +26,7 @@ generated: "by bun run generate:api-docs from docs/openapi.json; do not edit"
 
 `POST /v1/tax/calculations`
 
-Calculate and freeze. Refused with `tax_settings_not_active` until the owner approves; a covered sale the provider cannot price fails closed (`tax_calculation_unavailable`), never zero.
+Calculate and freeze. Refused with `tax_settings_not_active` until the owner approves; a covered sale the provider cannot price fails closed (`tax_calculation_unavailable`), never zero; an uncovered one where the settings’ `unregistered_consumer_sales.refuse_in` names the customer’s location is refused (`tax_registration_required`).
 
 - **Authentication:** [Oxy service token (EdDSA JWT)](/reference#oxy-service-token-eddsa-jwt)
 - **Scope:** `payments:write`
@@ -543,6 +543,12 @@ Returns [TaxSettings](/reference/objects/tax-settings).
   },
   "default_tax_code": "txcd_10103001",
   "default_tax_behavior": "exclusive",
+  "unregistered_consumer_sales": {
+    "refuse_in": [
+      "EU",
+      "GB"
+    ]
+  },
   "calculation_account": "platform",
   "provider": "stripe_tax",
   "approved_at": 1793750400,

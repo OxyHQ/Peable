@@ -4,6 +4,7 @@ import { alias } from 'drizzle-orm/pg-core';
 import type { z } from 'zod';
 import {
   type CreateTaxCalculationParams,
+  type CreateTaxLocationEvidenceParams,
   createTaxCalculationParams,
   createTaxLocationEvidenceParams,
   createTaxRegistrationParams,
@@ -25,6 +26,7 @@ import {
   type TaxSettings,
   type TaxTransaction,
   type TaxTransactionReversal,
+  taxLocationEvidenceItemsParam,
   taxProductRefParam,
   updateTaxSettingsParams,
 } from '@peable.to/contracts';
@@ -44,6 +46,7 @@ import { paramFromPath } from '../../lib/http';
 import { fromUnix, toUnix, toUnixOrNull } from '../../lib/time';
 import { type EvidenceOptions, evaluateEvidence } from './evidence';
 import {
+  EU_MEMBER_STATES,
   registrationCovers,
   stripeRegistrationOptions,
   validateRegistration,
@@ -66,7 +69,8 @@ export type TaxErrorCode =
   | 'customer_location_invalid'
   | 'customer_location_expired'
   | 'tax_calculation_unavailable'
-  | 'tax_provider_registration_mismatch';
+  | 'tax_provider_registration_mismatch'
+  | 'tax_registration_required';
 
 /** 422 is never used (ADR 0014 D1): a well-formed request Peable refuses is a 400. */
 const STATUS: Record<TaxErrorCode, number> = {
@@ -84,6 +88,7 @@ const STATUS: Record<TaxErrorCode, number> = {
   customer_location_expired: 409,
   tax_calculation_unavailable: 503,
   tax_provider_registration_mismatch: 503,
+  tax_registration_required: 400,
 };
 
 /** What each refusal means, for the error's human `message`; the machine
@@ -104,6 +109,8 @@ const MESSAGE: Record<TaxErrorCode, string> = {
   tax_calculation_unavailable: 'Tax could not be calculated right now.',
   tax_provider_registration_mismatch:
     'The tax provider does not collect where Peable is registered; nothing was quoted.',
+  tax_registration_required:
+    'The merchant does not sell to consumers here until it is registered for tax here.',
 };
 
 export class TaxError extends Error {
@@ -143,6 +150,49 @@ export function parseTaxRequest<T extends z.ZodType>(schema: T, raw: unknown): z
 const EVIDENCE_LIFETIME_MS = 24 * 3600_000;
 const MAX_CALCULATION_LIFETIME_MS = 24 * 3600_000;
 
+/**
+ * ADR 0027 D9: whether the merchant's `unregistered_consumer_sales.refuse_in`
+ * names `country` — itself, or `EU` for an EU member state (the set an OSS
+ * registration covers, so `EU` and OSS mean the same 27 countries).
+ */
+export function refusesUnregisteredSaleIn(
+  refuseIn: readonly string[] | undefined,
+  country: string,
+): boolean {
+  if (!refuseIn?.length) return false;
+  return refuseIn.includes(country) || (refuseIn.includes('EU') && EU_MEMBER_STATES.has(country));
+}
+
+/** The evidence item that placed a buyer, for the refusal's `param`. */
+export type PlacedBy = 'billing_address' | 'other';
+
+/**
+ * Where a buyer is, for the "may we sell here" rule (ADR 0027 D9). The country
+ * Peable Tax would tax them in (the checkout's rule: the declared billing
+ * country is enough); else, when the evidence is too thin for TAX but still
+ * names a place, the billing country, or the one country every item agrees
+ * on. A refusal needs a place, not a filing-grade proof: an EU payer whom only
+ * the IP address places is still placed in the EU. `null`: nothing places them.
+ */
+function placeBuyer(
+  raw: CreateTaxLocationEvidenceParams['evidence'],
+): { country: string; state: string | null; placedBy: PlacedBy } | null {
+  if (!raw.length) return null;
+  const judged = evaluateEvidence(raw, undefined, { declaredCountryIsEnough: true });
+  const billing = judged.items.find((item) => item.type === 'billing_address');
+  const placedBy = (country: string): PlacedBy =>
+    billing?.country === country ? 'billing_address' : 'other';
+  if (judged.status === 'sufficient' && judged.country)
+    return { country: judged.country, state: judged.state, placedBy: placedBy(judged.country) };
+  if (billing)
+    return { country: billing.country, state: billing.state, placedBy: 'billing_address' };
+  const countries = new Set(judged.items.map((item) => item.country));
+  const [only] = countries;
+  if (countries.size !== 1 || !only) return null;
+  const state = judged.items.find((item) => item.state !== null)?.state ?? null;
+  return { country: only, state, placedBy: 'other' };
+}
+
 type SettingsRow = typeof taxSettings.$inferSelect;
 type RegistrationRow = typeof taxRegistrations.$inferSelect;
 type EvidenceRow = typeof taxLocationEvidence.$inferSelect;
@@ -157,6 +207,32 @@ export interface InvoiceTaxPolicy {
   readonly registrations: readonly RegistrationRow[];
   readonly products: readonly (typeof taxProductCodes.$inferSelect)[];
   readonly provider: { readonly id: string; readonly livemode: boolean } | null;
+}
+
+/** Of `rows`, the approved registrations in force at `at` that cover the
+ * location — the most specific (a state's) first, as the one cited. */
+function coveringOf(
+  rows: readonly RegistrationRow[],
+  country: string,
+  state: string | null,
+  at: Date,
+): RegistrationRow[] {
+  return rows
+    .filter(
+      (row) =>
+        row.approvedAt &&
+        (!row.expiresAt || +row.expiresAt > +at) &&
+        (!row.activeFrom || +row.activeFrom <= +at),
+    )
+    .filter((row) => registrationCovers(row, country, state))
+    .sort((a, b) => Number(b.state !== null) - Number(a.state !== null));
+}
+
+/** Why a sale is refused under ADR 0027 D9: where the buyer was placed, and
+ * by what; `null` country when nothing placed them. */
+export interface UnregisteredSaleRefusal {
+  readonly country: string | null;
+  readonly placedBy: PlacedBy | null;
 }
 
 /** A report's filing window: `from` inclusive, `to` exclusive, Unix seconds (`taxReportQuery`). */
@@ -212,6 +288,7 @@ export function createTaxService(options: TaxServiceOptions) {
       head_office: row?.headOffice ?? null,
       default_tax_code: row?.defaultTaxCode ?? DEFAULT_TAX_CODE,
       default_tax_behavior: row?.defaultTaxBehavior ?? 'exclusive',
+      unregistered_consumer_sales: { refuse_in: row?.unregisteredConsumerSalesRefuseIn ?? [] },
       calculation_account: row?.calculationAccount ?? 'none',
       provider: providerFor(merchant, row)?.id ?? null,
       approved_at: toUnixOrNull(row?.approvedAt),
@@ -278,13 +355,7 @@ export function createTaxService(options: TaxServiceOptions) {
           or(isNull(taxRegistrations.expiresAt), gt(taxRegistrations.expiresAt, at)),
         ),
       );
-    return (
-      rows
-        .filter((row) => !row.activeFrom || +row.activeFrom <= +at)
-        .filter((row) => registrationCovers(row, country, state))
-        // The most specific registration (a state's) is the one cited.
-        .sort((a, b) => Number(b.state !== null) - Number(a.state !== null))
-    );
+    return coveringOf(rows, country, state, at);
   }
 
   const service = {
@@ -324,6 +395,15 @@ export function createTaxService(options: TaxServiceOptions) {
         ...(input.default_tax_code !== undefined ? { defaultTaxCode: input.default_tax_code } : {}),
         ...(input.default_tax_behavior !== undefined
           ? { defaultTaxBehavior: input.default_tax_behavior }
+          : {}),
+        // A refusal list is a settings edit like any other: back to draft
+        // until the owner approves again (ADR 0011). Kept once per entry.
+        ...(input.unregistered_consumer_sales !== undefined
+          ? {
+              unregisteredConsumerSalesRefuseIn: [
+                ...new Set(input.unregistered_consumer_sales.refuse_in),
+              ],
+            }
           : {}),
       };
       const [row] = await db
@@ -625,6 +705,54 @@ export function createTaxService(options: TaxServiceOptions) {
       return evidenceDto(merchant, row);
     },
     /**
+     * ADR 0027 D9, "may we sell here": the refusal when the merchant's
+     * `unregistered_consumer_sales.refuse_in` names where the buyer is and no
+     * approved registration of the merchant covers them — else `null`.
+     *
+     * It is a selling rule, not a pricing one, so it holds with automatic tax
+     * off too, from the same evidence Peable Tax reads (the checkout's billing
+     * address and connection country; the billing engine's customer address and
+     * card country). A sale of only nontaxable lines needs no registration and
+     * is never refused. A merchant that refuses somewhere and cannot place the
+     * buyer at all refuses (fail closed): an unplaced buyer may be anywhere.
+     * With automatic tax on, {@link calculate} refuses the same sales.
+     *
+     * Reads the stored list whatever the settings' status: an edit returns
+     * the settings to `draft` like any other, but a refusal narrows what can
+     * be sold, so it never waits for an approval to take effect.
+     */
+    async unregisteredSaleRefusal(
+      merchant: MerchantRow,
+      input: {
+        /** Raw evidence items; any that do not parse place nobody. */
+        readonly evidence: readonly unknown[];
+        /** Each sold line's tax code; `null` is the merchant's default. */
+        readonly taxCodes: readonly (string | null)[];
+        readonly invoicePolicy?: InvoiceTaxPolicy;
+      },
+    ): Promise<UnregisteredSaleRefusal | null> {
+      const snapshot = input.invoicePolicy;
+      if (snapshot && snapshot.merchantId !== merchant.id)
+        throw new TaxError('invalid_tax_request');
+      const settings = snapshot ? (snapshot.settings ?? undefined) : await settingsRow(merchant);
+      const refuseIn = settings?.unregisteredConsumerSalesRefuseIn ?? [];
+      if (!refuseIn.length) return null;
+      const taxable = input.taxCodes.some(
+        (code) => (code ?? settings?.defaultTaxCode ?? DEFAULT_TAX_CODE) !== NONTAXABLE_TAX_CODE,
+      );
+      if (!taxable) return null;
+      const parsed = taxLocationEvidenceItemsParam.safeParse(input.evidence);
+      const place = parsed.success ? placeBuyer(parsed.data) : null;
+      if (!place) return { country: null, placedBy: null };
+      if (!refusesUnregisteredSaleIn(refuseIn, place.country)) return null;
+      const at = snapshot?.evaluatedAt ?? now();
+      const covering = snapshot
+        ? coveringOf(snapshot.registrations, place.country, place.state, at)
+        : await coveringRegistrations(merchant, place.country, place.state, at);
+      if (covering.length) return null;
+      return { country: place.country, placedBy: place.placedBy };
+    },
+    /**
      * Calculate and freeze. `requireActive` is the checkout gate: a merchant
      * whose owner has not approved its tax settings cannot price a sale. The
      * dashboard's preview passes false.
@@ -694,15 +822,7 @@ export function createTaxService(options: TaxServiceOptions) {
       const taxable = lines.filter((line) => line.taxCode !== NONTAXABLE_TAX_CODE);
       const [registration] = taxable.length
         ? snapshot
-          ? snapshot.registrations
-              .filter(
-                (row) =>
-                  row.approvedAt &&
-                  (!row.expiresAt || +row.expiresAt > +at) &&
-                  (!row.activeFrom || +row.activeFrom <= +at),
-              )
-              .filter((row) => registrationCovers(row, country, evidence.state))
-              .sort((a, b) => Number(b.state !== null) - Number(a.state !== null))
+          ? coveringOf(snapshot.registrations, country, evidence.state, at)
           : await coveringRegistrations(merchant, country, evidence.state, at)
         : [];
       let collection: TaxCalculation['collection'];
@@ -741,6 +861,10 @@ export function createTaxService(options: TaxServiceOptions) {
         collection = 'nontaxable';
         computed = lines.map((line) => untaxed(line, 'product_nontaxable'));
       } else if (!registration) {
+        // Not registered where the merchant refuses to sell unregistered
+        // (ADR 0027 D9): no sale, so no price either.
+        if (refusesUnregisteredSaleIn(settings?.unregisteredConsumerSalesRefuseIn, country))
+          throw new TaxError('tax_registration_required', country);
         // Deterministic: not registered where the customer is, so no tax is
         // collected — and the calculation records exactly that.
         collection = 'not_registered';

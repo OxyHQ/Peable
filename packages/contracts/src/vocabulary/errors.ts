@@ -156,6 +156,7 @@ export const ERROR_CODES = [
   'tax_calculation_unavailable',
   'tax_not_enabled',
   'tax_provider_registration_mismatch',
+  'tax_registration_required',
   'tax_settings_not_active',
   'terminal_location_in_use',
   'terminal_reader_busy',

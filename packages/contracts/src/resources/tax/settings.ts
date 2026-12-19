@@ -5,6 +5,7 @@ import { defineRoute } from '../../route';
 import {
   TAX_BEHAVIORS,
   TAX_CALCULATION_ACCOUNTS,
+  TAX_REFUSE_IN_MAX,
   TAX_SETTINGS_STATUSES,
 } from '../../vocabulary/tax';
 import { taxCountry } from './shared';
@@ -53,6 +54,33 @@ export const taxAddressParams = z
   .strict();
 export type TaxAddressParams = z.input<typeof taxAddressParams>;
 
+/**
+ * Where the merchant refuses consumer sales it is not registered for (ADR 0027
+ * D9): a buyer Peable Tax places in a listed country or region, where no
+ * approved registration of the merchant covers them, cannot pay — the Checkout
+ * Session answers `tax_registration_required` before any payment exists, and an
+ * invoice does not finalize. Empty (the default): every location can buy, and
+ * an uncovered sale is priced at zero tax as `not_registered`.
+ */
+export const taxUnregisteredConsumerSalesSchema = defineComponent(
+  'TaxUnregisteredConsumerSales',
+  z
+    .object({
+      refuse_in: z
+        .array(z.string())
+        .describe(
+          'ISO 3166-1 alpha-2 countries, and `EU` for the EU VAT area (the 27 member states).',
+        ),
+    })
+    .strict(),
+);
+
+/** A `refuse_in` entry in a request: a country (`DE`, `GB`) or the region token `EU`. */
+const refuseInEntry = z
+  .string()
+  .regex(/^[A-Z]{2}$/, 'an ISO 3166-1 alpha-2 country, or EU')
+  .describe('An ISO 3166-1 alpha-2 country, or `EU` for the EU VAT area.');
+
 export const taxSettingsSchema = defineObject(
   'tax.settings',
   'TaxSettings',
@@ -67,6 +95,7 @@ export const taxSettingsSchema = defineObject(
       head_office: taxAddressSchema.nullable(),
       default_tax_code: z.string().describe('The `txcd_…` a line without its own code uses.'),
       default_tax_behavior: z.enum(TAX_BEHAVIORS),
+      unregistered_consumer_sales: taxUnregisteredConsumerSalesSchema,
       calculation_account: z
         .enum(TAX_CALCULATION_ACCOUNTS)
         .describe(
@@ -90,6 +119,7 @@ export const taxSettingsSchema = defineObject(
         head_office: { country: 'ES', state: null, postal_code: '08001', city: 'Barcelona' },
         default_tax_code: 'txcd_10103001',
         default_tax_behavior: 'exclusive',
+        unregistered_consumer_sales: { refuse_in: ['EU', 'GB'] },
         calculation_account: 'platform',
         provider: 'stripe_tax',
         approved_at: 1793750400,
@@ -114,6 +144,10 @@ export const updateTaxSettingsParams = z
     head_office: taxAddressParams.nullable().optional(),
     default_tax_code: z.string().optional(),
     default_tax_behavior: z.enum(TAX_BEHAVIORS).optional(),
+    unregistered_consumer_sales: z
+      .object({ refuse_in: z.array(refuseInEntry).max(TAX_REFUSE_IN_MAX) })
+      .strict()
+      .optional(),
   })
   .strict();
 export type UpdateTaxSettingsParams = z.input<typeof updateTaxSettingsParams>;

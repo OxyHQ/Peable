@@ -93,6 +93,15 @@ rules, each of which is easy to undo:
   `/v1/tax/location_evidence` still enforces the strict two-item rule; the
   billing engine's invoices use the same declared-country option, because a
   subscription's first invoice precedes any card.
+- **A merchant that does not sell somewhere unregistered refuses the payer
+  before any payment (ADR 0027 D9).** `assertSellsToPayer` runs in `priceOrder`
+  (every payer edit and every re-pricing confirm) and at confirm on a price that
+  still stands: a payer placed in the merchant's `refuse_in` with no approved
+  registration covering them is 400 `tax_registration_required` on
+  `customer_details[address][country]`, with automatic tax on (placed by the
+  billing country, once given) or off (the billing address if collected, else
+  the connection's country; nothing places them → refused). The hosted checkout
+  shows its own localized `taxRegistrationRequired` at that field.
 - **Public confirm is idempotent by the session, not by a header.** The card
   payment is keyed `checkout:<cs>:<amount>` (a cancelled one is skipped to
   `…:after:<pi>`, as a retired FairCoin one is), a session that already links a

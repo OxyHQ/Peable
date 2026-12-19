@@ -67,6 +67,25 @@ account. Location evidence never includes language, currency or timezone.
 Refunds are reversals netted into the same report rows, never deletions of the
 original transaction.
 
+**`unregistered_consumer_sales.refuse_in` is a selling rule, not a pricing one
+(ADR 0027 D9).** A tax setting (ISO countries and `EU`, the 27 member states
+`EU_MEMBER_STATES` an OSS registration covers; empty by default). A buyer placed
+in a listed location that no APPROVED registration covers is refused with 400
+`tax_registration_required`: `calculate` throws it instead of answering
+`not_registered`, and `unregisteredSaleRefusal` judges the same thing where
+Peable Tax does not price the sale (automatic tax off) — so it holds whether or
+not tax is calculated. Placement reads the same evidence as tax (the declared
+billing country wins; with too little for tax, the billing country or the one
+country every item names), a buyer nothing places is refused (fail closed), and
+nontaxable lines are never refused. It is judged BEFORE any payment exists: the
+checkout's payer edit and confirm (`assertSellsToPayer`, even when the price
+the payer saw still stands) and the billing engine's finalize (an invoice
+without automatic tax too; its policy enters the finalization revision only
+when the list is not empty). An edit returns the settings to `draft` like any
+other, but the stored list applies at once, approved or not: a refusal only
+narrows what can be sold. Never key it on a customer type: Peable does not tell
+business from consumer buyers, so every buyer counts as a consumer.
+
 **Business compliance (ADR 0020) records and assesses; it never activates.**
 `services/tax/compliance/*` holds onboarding facts, declared registration
 statuses (always `unverified`), `tax_document` Files, the versioned rule set,

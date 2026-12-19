@@ -33,6 +33,7 @@ export type BillingEngineErrorCode =
   | 'tax_calculation_unavailable'
   | 'customer_location_insufficient'
   | 'tax_settings_not_active'
+  | 'tax_registration_required'
   | 'meter_event_customer_missing'
   | 'feature_lookup_key_taken'
   | 'credit_type_lookup_key_taken'
