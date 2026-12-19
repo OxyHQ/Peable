@@ -148,6 +148,15 @@ describe('buildCreateProductBody', () => {
       buildCreateProductBody({ ...EMPTY_PRODUCT_FORM, name: 'Plus' }, EMPTY_PRICE_FORM),
     ).toEqual({ ok: false, error: 'amount' });
   });
+
+  it('names the app scope on the Oxy merchant, and only a slug (ADR 0027 D2)', () => {
+    expect(
+      buildCreateProductBody({ ...EMPTY_PRODUCT_FORM, name: 'Plus', app: ' mention ' }, null),
+    ).toEqual({ ok: true, body: { name: 'Plus', app: 'mention' } });
+    expect(
+      buildCreateProductBody({ ...EMPTY_PRODUCT_FORM, name: 'Plus', app: 'Mention Plus' }, null),
+    ).toEqual({ ok: false, error: 'app' });
+  });
 });
 
 describe('buildUpdateProductBody', () => {
@@ -158,7 +167,7 @@ describe('buildUpdateProductBody', () => {
   it("sends what changed, and '' for a field that was emptied", () => {
     expect(
       buildUpdateProductBody(
-        { name: 'Plus+', description: '', unitLabel: 'seat', statementDescriptor: 'PLUS' },
+        { name: 'Plus+', description: '', unitLabel: 'seat', statementDescriptor: 'PLUS', app: '' },
         PRODUCT,
       ),
     ).toEqual({ ok: true, body: { name: 'Plus+', description: '', unit_label: 'seat' } });

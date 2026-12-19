@@ -2,7 +2,8 @@ import { type ReactNode, useState } from 'react';
 import { View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { CreateProductParams, Product } from '@peable.to/shared-types';
+import type { Product } from '@peable.to/shared-types';
+import { OXY_MERCHANT_APPLICATION_ID } from '@peable.to/contracts/vocabulary/identity';
 import { Badge } from '@oxy.so/bloom/badge';
 import { Button } from '@oxy.so/bloom/button';
 import {
@@ -25,6 +26,7 @@ import { isProposal } from '@/catalog/proposals';
 import { PriceFields } from '@/catalog/PriceFields';
 import {
   buildCreateProductBody,
+  type DashboardCreateProductParams,
   EMPTY_PRICE_FORM,
   EMPTY_PRODUCT_FORM,
   type PriceForm,
@@ -83,8 +85,10 @@ function AddProduct({ scope }: { scope: DashboardScope }) {
   // never comes along with its product: the product is created, and its price
   // proposed for a second person's approval.
   const reviewed = useBillingSettings(scope).data?.catalog_review.required === true;
+  // App scopes live only on the Oxy merchant (ADR 0027 D2).
+  const scoped = scope.applicationId === OXY_MERCHANT_APPLICATION_ID;
   const create = useMutation({
-    mutationFn: async (body: CreateProductParams) => {
+    mutationFn: async (body: DashboardCreateProductParams) => {
       const { default_price_data: first, ...alone } = body;
       if (!(reviewed && first)) {
         return { product: await dashboardApi.products.create(scope, body), proposed: false };
@@ -130,6 +134,17 @@ function AddProduct({ scope }: { scope: DashboardScope }) {
         multiline
         disabled={create.isPending}
       />
+      {scoped ? (
+        <FormField
+          label={t('product.field.app')}
+          value={form.app}
+          onChange={set('app')}
+          autoCapitalize="none"
+          invalid={invalid === 'app'}
+          hint={t(invalid === 'app' ? 'product.invalidApp' : 'product.appHint')}
+          disabled={create.isPending}
+        />
+      ) : null}
       <View className="flex-row">
         <Button appearance="outline" size="sm" onPress={() => setWithPrice((prior) => !prior)}>
           {withPrice ? t('products.withoutPrice') : t('products.withPrice')}
@@ -139,7 +154,7 @@ function AddProduct({ scope }: { scope: DashboardScope }) {
         <PriceFields
           form={price}
           onChange={setPrice}
-          invalid={invalid === 'name' ? null : invalid}
+          invalid={invalid === 'name' || invalid === 'app' ? null : invalid}
           disabled={create.isPending}
         />
       ) : null}

@@ -200,6 +200,10 @@ const en: Record<string, string> = {
     'Shown on card statements: at most 22 characters, with at least one letter.',
   'product.field.id': 'ID',
   'product.invalidName': 'A product needs a name.',
+  'product.field.app': 'App scope',
+  'product.appHint':
+    'The Oxy app that sells it, such as gemies or mention. Empty: the Oxy merchant’s own.',
+  'product.invalidApp': 'Lowercase letters, digits and _, starting with a letter (2 to 32).',
   'product.save': 'Save changes',
   'product.saved': 'Product saved.',
   'product.nothingChanged': 'Nothing changed.',
@@ -1224,6 +1228,10 @@ const es: Record<string, string> = {
     'Se muestra en los extractos de tarjeta: 22 caracteres como máximo y al menos una letra.',
   'product.field.id': 'ID',
   'product.invalidName': 'Un producto necesita un nombre.',
+  'product.field.app': 'Ámbito de app',
+  'product.appHint':
+    'La app de Oxy que lo vende, como gemies o mention. Vacío: del propio comercio Oxy.',
+  'product.invalidApp': 'Minúsculas, dígitos y _, empezando por una letra (de 2 a 32).',
   'product.save': 'Guardar cambios',
   'product.saved': 'Producto guardado.',
   'product.nothingChanged': 'No ha cambiado nada.',

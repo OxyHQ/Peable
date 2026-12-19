@@ -614,7 +614,8 @@ export function createDashboardApi(transport: OrbitTransport) {
         list<Product>(dashboardPath(scope, '/products', { ...params })),
       retrieve: (scope: DashboardScope, productId: string) =>
         get<Product>(dashboardPath(scope, `/products/${id(productId)}`)),
-      create: (scope: DashboardScope, body: CreateProductParams) =>
+      /** Orbit also names the product's app scope on the Oxy merchant (ADR 0027 D2). */
+      create: (scope: DashboardScope, body: CreateProductParams & { app?: string }) =>
         transport.request<Product>('POST', dashboardPath(scope, '/products'), { body }),
       /** A change of `active` or `default_price` on a reviewed merchant answers a proposal (ADR 0027 D11). */
       update: (scope: DashboardScope, productId: string, body: UpdateProductParams) =>
