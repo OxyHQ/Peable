@@ -1,0 +1,57 @@
+name: Read-only report
+
+# Runs ONE allowlisted, read-only report against the live Peable database, as
+# a one-shot ECS task of the live image, and prints only its aggregates
+# (owner, 2026-12-19). For checks that must read production without anyone
+# reading it from a laptop.
+#
+# The allowlist is code (`packages/backend/src/ops/readonlyReports.ts`); the
+# options below must equal it (`readonlyReports.test.ts`). The report runs
+# inside a READ ONLY transaction, so the database refuses any write. Nothing is
+# registered, deployed or changed: the task uses the service's own running
+# task definition and command override only.
+
+on:
+  workflow_dispatch:
+    inputs:
+      report:
+        description: 'The read-only report to run'
+        required: true
+        type: choice
+        options:
+          - 'tax:duplicate-session-report'
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: peable-readonly-report
+  cancel-in-progress: false
+
+jobs:
+  report:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      AWS_REGION: us-west-2
+      CLUSTER: oxy-cluster
+      APP: peable
+      RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Configure AWS credentials (OIDC, no stored keys)
+        uses: aws-actions/configure-aws-credentials@e7f100cf4c008499ea8adda475de1042d6975c7b # v6
+        with:
+          role-to-assume: arn:aws:iam::237343248947:role/oxy-github-deploy
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Run the report
+        env:
+          REPORT: ${{ inputs.report }}
+        run: bash .github/scripts/run-readonly-report.sh "$REPORT"
