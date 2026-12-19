@@ -22,7 +22,6 @@ import {
   updateBillingSettingsParams,
   updateEntitlementFeatureParams,
 } from '@peable.to/contracts';
-import { findLiveCustomerForMerchant } from '../../db/customers/customerRepository';
 import { findProductForMerchant } from '../../db/catalog/productRepository';
 import type { MerchantRow } from '../../db/merchants/merchantRepository';
 import {
@@ -38,8 +37,8 @@ import { getDb } from '../../db/postgres';
 import { answerList, parseQuery, surfaceQuery } from '../../lib/list';
 import { toTestClockDTO } from '../../lib/serializeBilling';
 import {
-  activeEntitlements,
   createFeature,
+  listActiveEntitlements,
   toFeatureDTO,
   toProductFeatureDTO,
 } from '../../services/billingEngine/entitlements';
@@ -48,7 +47,7 @@ import {
   submitCatalogChange,
   toCatalogChangeProposalDTO,
 } from '../../services/catalog/catalogReview';
-import { BillingEngineError, missing } from '../../services/billingEngine/errors';
+import { missing } from '../../services/billingEngine/errors';
 import {
   changeMeter,
   createMeter,
@@ -320,6 +319,8 @@ const entitlementRoutes: CatalogRoute[] = [
       const row = await createFeature(merchant, {
         lookupKey: body.lookup_key,
         name: body.name,
+        valueType: body.value_type,
+        combination: body.combination,
         metadata: body.metadata ?? {},
       });
       res.status(200).json(toFeatureDTO(row));
@@ -457,15 +458,12 @@ const entitlementRoutes: CatalogRoute[] = [
     core: async (req, res, merchant, surface) => {
       const query = parseQuery(req, res, activeQuery[surface]);
       if (!query) return;
-      const customer = await findLiveCustomerForMerchant(getDb(), query.customer, merchant.id);
-      if (!customer)
-        throw new BillingEngineError(
-          'resource_missing',
-          `no such customer: '${query.customer}'`,
-          'customer',
-        );
       // A complete, bounded set (one row per feature): never paged.
-      const data = await activeEntitlements(getDb(), customer);
+      const data = await listActiveEntitlements(merchant, {
+        customer: query.customer,
+        oxyAccount: query.oxy_account,
+        lookupKey: query.lookup_key,
+      });
       res
         .status(200)
         .json({ object: 'list', data, has_more: false, url: req.originalUrl.split('?')[0] });

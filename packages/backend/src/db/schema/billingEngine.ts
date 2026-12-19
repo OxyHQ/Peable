@@ -39,11 +39,14 @@ import {
   CUSTOMER_BALANCE_TRANSACTION_TYPES,
   DUNNING_FINAL_ACTIONS,
   DUNNING_INVOICE_ACTIONS,
+  ENTITLEMENT_FEATURE_COMBINATIONS,
+  ENTITLEMENT_FEATURE_VALUE_TYPES,
   INVOICE_BILLING_REASONS,
   INVOICE_LINE_TYPES,
   INVOICE_STATUSES,
   PAUSE_COLLECTION_BEHAVIORS,
   QUOTE_STATUSES,
+  RECURRING_INTERVALS,
   SIGNED_BASE_UNIT_STRING_PATTERN,
   SUBSCRIPTION_CANCELLATION_REASONS,
   SUBSCRIPTION_STATUSES,
@@ -1060,7 +1063,11 @@ export const billingMeterEvents = pgTable(
   ],
 );
 
-/** An entitlement feature (`feat_…`). `lookup_key` is unique per merchant, forever. */
+/**
+ * An entitlement feature (`feat_…`). `lookup_key` is unique per merchant,
+ * forever. `value_type` and `combination` are fixed at creation (ADR 0027 D5):
+ * a `quantity` feature has a combination, a `boolean` one none.
+ */
 export const entitlementFeatures = pgTable(
   'entitlement_features',
   {
@@ -1072,6 +1079,8 @@ export const entitlementFeatures = pgTable(
     lookupKey: text().notNull(),
     name: text().notNull(),
     active: boolean().notNull().default(true),
+    valueType: text().notNull().default('boolean'),
+    combination: text(),
     metadata: jsonb().$type<Record<string, string>>().notNull().default(emptyMetadata),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -1087,12 +1096,23 @@ export const entitlementFeatures = pgTable(
     ),
     check('entitlement_features_name_check', sql.raw(`char_length(name) between 1 and 80`)),
     check('entitlement_features_metadata_check', sql`jsonb_typeof(${table.metadata}) = 'object'`),
+    check(
+      'entitlement_features_value_type_check',
+      sql.raw(
+        `value_type in (${inList(ENTITLEMENT_FEATURE_VALUE_TYPES)}) and (combination is null or combination in (${inList(ENTITLEMENT_FEATURE_COMBINATIONS)})) and ((value_type = 'quantity') = (combination is not null))`,
+      ),
+    ),
   ],
 );
 
 /**
  * A feature attached to a product (`prodft_…`). Several products may grant the
  * same feature — Mention Plus by the Plus product AND by Oxy One (ADR 0018 §6).
+ * `value` is what it grants of a `quantity` feature per unit bought (NULL for a
+ * `boolean` one: the service checks it against the feature's type, a CHECK
+ * cannot read another table); `duration_*` is how long a ONE-TIME purchase of
+ * the product grants it (NULL: only while a subscription is active). An
+ * attachment is never updated: a new value is a detach and a new attach.
  */
 export const productFeatures = pgTable(
   'product_features',
@@ -1102,6 +1122,9 @@ export const productFeatures = pgTable(
     merchantId: text().notNull(),
     productId: text().notNull(),
     featureId: text().notNull(),
+    value: text(),
+    durationInterval: text(),
+    durationIntervalCount: integer(),
     createdAt: createdAt(),
   },
   (table) => [
@@ -1118,21 +1141,46 @@ export const productFeatures = pgTable(
       foreignColumns: [entitlementFeatures.id, entitlementFeatures.merchantId],
     }).onDelete('restrict'),
     index('product_features_feature_id_idx').on(table.featureId),
+    // Not money: deliberately not the base-unit money pattern (`valueSets.test.ts`).
+    check(
+      'product_features_value_check',
+      sql.raw(`value is null or value = '0' or value ~ '^[1-9][0-9]{0,17}$'`),
+    ),
+    check(
+      'product_features_duration_check',
+      sql.raw(
+        `(duration_interval is null) = (duration_interval_count is null) and (duration_interval is null or duration_interval in (${inList(RECURRING_INTERVALS)})) and (duration_interval_count is null or duration_interval_count >= 1)`,
+      ),
+    ),
   ],
 );
 
 /**
  * The last active-entitlement answer published for a customer — the compare
  * half of `entitlements.active_entitlement_summary.updated`: an event is
- * recorded only when the set of feature lookup keys actually moved.
+ * recorded only when the set of features or a `quantity` feature's value
+ * actually moved. `feature_values` maps a quantity feature's id to its
+ * combined value (boolean features are absent). `next_action_at` is the next
+ * instant the answer moves by time alone (a time-boxed grant running out, on
+ * the customer's clock): the scheduler refreshes the summary then.
  */
-export const customerEntitlementSummaries = pgTable('customer_entitlement_summaries', {
-  customerId: text()
-    .primaryKey()
-    .references(() => customers.id, { onDelete: 'restrict' }),
-  featureIds: text().array().notNull(),
-  updatedAt: updatedAt(),
-});
+export const customerEntitlementSummaries = pgTable(
+  'customer_entitlement_summaries',
+  {
+    customerId: text()
+      .primaryKey()
+      .references(() => customers.id, { onDelete: 'restrict' }),
+    featureIds: text().array().notNull(),
+    featureValues: jsonb().$type<Record<string, string>>().notNull().default(sql`'{}'::jsonb`),
+    nextActionAt: timestamptz(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    index('customer_entitlement_summaries_next_action_at_idx')
+      .on(table.nextActionAt)
+      .where(sql`${table.nextActionAt} is not null`),
+  ],
+);
 
 /** A portal configuration (`bpc_…`). At most one default per merchant. */
 export const billingPortalConfigurations = pgTable(

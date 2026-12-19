@@ -15456,7 +15456,7 @@
           "Entitlements"
         ],
         "summary": "List a customer's active entitlements",
-        "description": "What the customer may access NOW: one entitlement per feature, however many products grant it. A complete set, never paged (`has_more` is always `false`).",
+        "description": "What the customer may access NOW, on the customer's clock: one entitlement per feature, however many subscriptions or time-boxed one-time purchases grant it, with a `quantity` feature's combined `value`. By `customer` or `oxy_account`; an account with no customer of this merchant holds nothing (an empty list). A complete set, never paged (`has_more` is always `false`).",
         "security": [
           {
             "oxyServiceToken": []
@@ -15548,12 +15548,31 @@
           {
             "in": "query",
             "name": "customer",
-            "required": true,
-            "description": "The customer (`cus_…`).",
+            "description": "The customer (`cus_…`). Exactly one of `customer` and `oxy_account`.",
             "schema": {
               "type": "string",
               "minLength": 1,
               "maxLength": 255
+            }
+          },
+          {
+            "in": "query",
+            "name": "oxy_account",
+            "description": "Instead of `customer`: the Oxy account whose live customer of this merchant is meant (ADR 0027 D4).",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          {
+            "in": "query",
+            "name": "lookup_key",
+            "description": "Only this feature's entitlement (by its `lookup_key`): an empty list when not held.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
             }
           },
           {
@@ -15700,6 +15719,22 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 80
+                  },
+                  "value_type": {
+                    "type": "string",
+                    "enum": [
+                      "boolean",
+                      "quantity"
+                    ],
+                    "description": "`boolean`: held or not (`value` is `null`). `quantity`: carries a whole-number `value`. Fixed at creation."
+                  },
+                  "combination": {
+                    "type": "string",
+                    "enum": [
+                      "max",
+                      "sum"
+                    ],
+                    "description": "How a `quantity` feature's values combine across the products that grant it: `max` takes the largest (a storage limit), `sum` adds them, each multiplied by its subscription item's or line's quantity (seats). Fixed at creation."
                   },
                   "metadata": {
                     "type": "object",
@@ -32223,6 +32258,36 @@
                     "minLength": 1,
                     "maxLength": 255,
                     "description": "The feature (`feat_…`) to grant."
+                  },
+                  "value": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9][0-9]{0,17})$",
+                    "description": "A non-negative whole number as an integer string (at most 18 digits), never a float."
+                  },
+                  "duration": {
+                    "type": "object",
+                    "properties": {
+                      "interval": {
+                        "type": "string",
+                        "enum": [
+                          "day",
+                          "week",
+                          "month",
+                          "year"
+                        ]
+                      },
+                      "interval_count": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 2147483647,
+                        "description": "Default 1. At most three years."
+                      }
+                    },
+                    "required": [
+                      "interval"
+                    ],
+                    "additionalProperties": false,
+                    "description": "Grant the feature for this long from the paid time when a ONE-TIME price of the product is bought (a 30-day pass). Absent: only while a subscription to the product is active."
                   }
                 },
                 "required": [
@@ -64960,6 +65025,19 @@
           },
           "lookup_key": {
             "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$",
+                "description": "A non-negative whole number, as an integer string."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A `quantity` feature's combined value across the customer's sources (`max` or `sum`, by the feature's `combination`); `null` for a `boolean` feature."
           }
         },
         "required": [
@@ -64967,7 +65045,8 @@
           "object",
           "livemode",
           "feature",
-          "lookup_key"
+          "lookup_key",
+          "value"
         ],
         "additionalProperties": false,
         "examples": [
@@ -64976,7 +65055,8 @@
             "object": "entitlements.active_entitlement",
             "livemode": false,
             "feature": "feat_0193b8f2c1a87d3e9f4f",
-            "lookup_key": "mention_plus"
+            "lookup_key": "mention_plus",
+            "value": null
           }
         ]
       },
@@ -71597,6 +71677,30 @@
             "type": "boolean",
             "description": "`false`: archived, and withdrawn from every customer that held it."
           },
+          "value_type": {
+            "type": "string",
+            "enum": [
+              "boolean",
+              "quantity"
+            ],
+            "description": "`boolean`: held or not (`value` is `null`). `quantity`: carries a whole-number `value`. Fixed at creation."
+          },
+          "combination": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "max",
+                  "sum"
+                ],
+                "description": "How a `quantity` feature's values combine across the products that grant it: `max` takes the largest (a storage limit), `sum` adds them, each multiplied by its subscription item's or line's quantity (seats). Fixed at creation."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A `quantity` feature's combination (`max` or `sum`); `null` for `boolean`."
+          },
           "metadata": {
             "type": "object",
             "propertyNames": {
@@ -71621,6 +71725,8 @@
           "lookup_key",
           "name",
           "active",
+          "value_type",
+          "combination",
           "metadata",
           "created"
         ],
@@ -71633,6 +71739,8 @@
             "lookup_key": "mention_plus",
             "name": "Mention Plus",
             "active": true,
+            "value_type": "boolean",
+            "combination": null,
             "metadata": {},
             "created": 1793750400
           }
@@ -76160,6 +76268,51 @@
           },
           "entitlement_feature": {
             "$ref": "#/components/schemas/EntitlementFeature"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$",
+                "description": "A non-negative whole number, as an integer string."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What this product grants of a `quantity` feature, per unit bought; `null` for a `boolean` feature."
+          },
+          "duration": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "interval": {
+                    "type": "string",
+                    "enum": [
+                      "day",
+                      "week",
+                      "month",
+                      "year"
+                    ]
+                  },
+                  "interval_count": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "interval",
+                  "interval_count"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long a ONE-TIME purchase of this product grants the feature, from the paid time (a 30-day pass is `{interval: 'day', interval_count: 30}`). `null`: only while a subscription to the product is active. A subscription grants while it is `trialing`, `active` or `past_due` either way."
           }
         },
         "required": [
@@ -76167,7 +76320,9 @@
           "object",
           "livemode",
           "product",
-          "entitlement_feature"
+          "entitlement_feature",
+          "value",
+          "duration"
         ],
         "additionalProperties": false,
         "examples": [
@@ -76183,9 +76338,13 @@
               "lookup_key": "mention_plus",
               "name": "Mention Plus",
               "active": true,
+              "value_type": "boolean",
+              "combination": null,
               "metadata": {},
               "created": 1793750400
-            }
+            },
+            "value": null,
+            "duration": null
           }
         ]
       },

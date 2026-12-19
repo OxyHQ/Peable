@@ -161,6 +161,43 @@ export type MeterAggregation = (typeof METER_AGGREGATIONS)[number];
 export const METER_STATUSES = ['active', 'inactive'] as const;
 export type MeterStatus = (typeof METER_STATUSES)[number];
 
+// ---- Entitlements (ADR 0018 §6, ADR 0027 D5) -----------------------------------
+
+/**
+ * What a feature's entitlement carries. `boolean`: the customer has it or not
+ * (`value` is `null`). `quantity`: it carries a whole number (a storage limit,
+ * seats), set on each product that grants it and combined across the
+ * customer's granting sources by the feature's `combination`. Fixed when the
+ * feature is created: changing it would silently change everyone's access.
+ */
+export const ENTITLEMENT_FEATURE_VALUE_TYPES = ['boolean', 'quantity'] as const;
+export type EntitlementFeatureValueType = (typeof ENTITLEMENT_FEATURE_VALUE_TYPES)[number];
+
+/**
+ * How a `quantity` feature's values combine across the sources that grant it.
+ * `max`: the largest one (a storage limit). `sum`: their total, each source's
+ * value multiplied by its subscription item's or line's quantity (seats).
+ */
+export const ENTITLEMENT_FEATURE_COMBINATIONS = ['max', 'sum'] as const;
+export type EntitlementFeatureCombination = (typeof ENTITLEMENT_FEATURE_COMBINATIONS)[number];
+
+/**
+ * A quantity value's largest spelling: 18 digits, so a sum across sources
+ * stays exact as `bigint` and `numeric` and never meets a float.
+ */
+export const ENTITLEMENT_VALUE_MAX_DIGITS = 18;
+
+/**
+ * What created an entitlement grant (a time-boxed entitlement from a one-time
+ * purchase): a payment-mode Checkout Session's line, or a paid invoice's line
+ * of a one-time price.
+ */
+export const ENTITLEMENT_GRANT_SOURCE_TYPES = [
+  'checkout_session_line_item',
+  'invoice_line_item',
+] as const;
+export type EntitlementGrantSourceType = (typeof ENTITLEMENT_GRANT_SOURCE_TYPES)[number];
+
 // ---- Billing credits (ADR 0027 D6) ---------------------------------------------
 
 /**

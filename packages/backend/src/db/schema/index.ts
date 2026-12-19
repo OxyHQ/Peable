@@ -94,6 +94,7 @@ export {
   subscriptionItems,
   subscriptions,
 } from './billingEngine';
+export { entitlementGrants } from './entitlementGrants';
 
 export {
   taxSettings,

@@ -1,7 +1,8 @@
 /**
  * The billing engine's scheduler (ADR 0018 §5): renewals, trial ends, draft
  * auto-advance, dunning retries, quote expiry, lapsed credit holds (ADR 0027
- * D6) — one leased, idempotent worker per process.
+ * D6), entitlement grants running out (ADR 0027 D5) — one leased, idempotent
+ * worker per process.
  *
  * ## No job table
  *
@@ -53,6 +54,7 @@ import {
 import { finalizeStoredInvoice, markUncollectibleInTx } from './invoiceEngine';
 import { InvoiceTaxError } from './invoiceTax';
 import { expireLapsedCreditReservations } from './creditReservations';
+import { refreshDueEntitlementSummaries } from './entitlements';
 import { addDays } from './periods';
 import { engineNow } from './runtime';
 import { expireDueQuotes } from './quotes';
@@ -174,6 +176,8 @@ export interface PassResult {
   readonly quotes: number;
   /** Credit holds closed `expired` because they lapsed unsettled. */
   readonly creditReservations: number;
+  /** Entitlement summaries refreshed because a time-boxed grant ran out. */
+  readonly entitlementSummaries: number;
 }
 
 /**
@@ -234,11 +238,22 @@ export async function runBillingEnginePass(
   } catch (error) {
     console.error(`[billing engine] credit hold expiry: ${(error as Error).message}`);
   }
+  // Summaries whose time-boxed grant ran out are refreshed (ADR 0027 D5).
+  let entitlementSummaries = 0;
+  try {
+    entitlementSummaries = await refreshDueEntitlementSummaries({
+      limit: claim.limit,
+      ...(options.testClockId ? { testClockId: options.testClockId } : {}),
+    });
+  } catch (error) {
+    console.error(`[billing engine] entitlement expiry: ${(error as Error).message}`);
+  }
   return {
     subscriptions: subscriptionIds.length,
     invoices: invoiceIds.length,
     quotes,
     creditReservations,
+    entitlementSummaries,
   };
 }
 
@@ -255,7 +270,8 @@ export async function drainTestClock(testClockId: string): Promise<boolean> {
       result.subscriptions === 0 &&
       result.invoices === 0 &&
       result.quotes === 0 &&
-      result.creditReservations === 0
+      result.creditReservations === 0 &&
+      result.entitlementSummaries === 0
     ) {
       const busy =
         (await clockHasDueSubscriptions(db, testClockId)) ||

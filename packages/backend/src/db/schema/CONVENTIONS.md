@@ -1001,7 +1001,40 @@ otherwise undo:
   partial); `prices_recurring_check` gained `metered ⇔ meter_id`.
 - **Entitlement summaries are the compare half** of
   `entitlements.active_entitlement_summary.updated`: the event is recorded only
-  when `customer_entitlement_summaries.feature_ids` moves (row-locked).
+  when `customer_entitlement_summaries.feature_ids` or `feature_values` (a
+  quantity feature's id → its combined value; boolean features absent, so a
+  summary stored before values existed compares equal) moves (row-locked).
+  `next_action_at` is the earliest unended grant's end on the customer's clock,
+  rewritten by every refresh even when nothing moved, and claimed by the
+  scheduler through `customer_entitlement_summaries_next_action_at_idx`
+  (partial) — no lease: a refresh is idempotent and always moves it forward.
+- **Entitlement values and grants (ADR 0027 D5).**
+  `entitlement_features.value_type` (`boolean` default, `quantity`) and
+  `combination` (`max`/`sum`) agree by CHECK
+  (`entitlement_features_value_type_check`: a quantity feature has a
+  combination, a boolean one none); no update path names them. An attachment's
+  `value` is a whole number as text (`product_features_value_check`, at most 18
+  digits, deliberately NOT the base-unit money pattern: it is not money), and
+  whether it is present follows the feature's type — the service's check, a
+  CHECK cannot read the feature. `duration_interval` / `duration_interval_count`
+  are both set or both NULL (`product_features_duration_check`); the
+  three-year bound is the service's, like a price's interval. An attachment is
+  never updated. `entitlement_grants` (internal, no public id) is one row per
+  source line and feature for ever (`…_checkout_line_feature_key`,
+  `…_invoice_line_feature_key`, inserts `ON CONFLICT DO NOTHING`), its
+  `source_type` naming exactly one of `checkout_session_line_item_id` /
+  `invoice_line_item_id` (`entitlement_grants_source_check`); `ends_at >
+  starts_at`; only `ended_at` is ever written after insert (a full refund).
+  Customer and feature references are composite with `merchant_id`; the line
+  references are plain (neither line table has an `(id, merchant_id)` key).
+  There is no reference to the attachment: detaching it keeps the grants
+  already paid for.
+- **Migration `0147`** (`pre` only): the additive columns (constant
+  defaults, no rewrite), `entitlement_grants`, the partial index, and the two
+  CHECKs on `entitlement_features` / `product_features` added directly — both
+  tables hold a row per feature or attachment, every existing row already
+  satisfies them, so the validating scan is instant; old code ignores every
+  new column.
 - **A portal session stores only its token's SHA-256** (`token_hash`), never
   the bearer token; an invoice's `hosted_token` is stored (it is re-rendered
   into `hosted_invoice_url` on every read, like a payment link id).

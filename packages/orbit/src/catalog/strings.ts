@@ -38,6 +38,7 @@ export const CATALOG_REVIEW_EN: Readonly<Record<string, string>> = {
   'catalogReview.change.defaultPrice': 'default price {price}',
   'catalogReview.change.defaultPriceCleared': 'no default price',
   'catalogReview.change.attach': 'Grant feature {feature} with {product}',
+  'catalogReview.change.attachTerms': 'Grant feature {feature} with {product} ({terms})',
   'catalogReview.change.detach': 'Stop granting {attachment} with {product}',
   'catalogReview.change.archiveFeature':
     'Archive feature {feature} (withdraws it from every product)',
@@ -79,6 +80,7 @@ export const CATALOG_REVIEW_ES: Readonly<Record<string, string>> = {
   'catalogReview.change.defaultPrice': 'precio por defecto {price}',
   'catalogReview.change.defaultPriceCleared': 'sin precio por defecto',
   'catalogReview.change.attach': 'Otorgar la función {feature} con {product}',
+  'catalogReview.change.attachTerms': 'Otorgar la función {feature} con {product} ({terms})',
   'catalogReview.change.detach': 'Dejar de otorgar {attachment} con {product}',
   'catalogReview.change.archiveFeature':
     'Archivar la función {feature} (la retira de todos los productos)',
