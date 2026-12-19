@@ -386,6 +386,15 @@ export const WEBHOOK_EVENT_DESCRIPTIONS: Readonly<Record<WebhookEventType, strin
   'billing.credit_grant.created': 'A credit grant was created: credits given to a customer.',
   'billing.credit_grant.updated':
     'A credit grant was updated: its expiry or metadata changed, or it was expired or voided.',
+  'billing.credit_reservation.created': 'Credits were reserved: held for a unit of work.',
+  'billing.credit_reservation.updated':
+    'A held credit reservation was extended: its `expires_at` moved later (`previous_attributes`).',
+  'billing.credit_reservation.settled':
+    'A credit reservation was settled: its consumed part spent, the rest returned (or, for a lapsed hold, debited straight from the balance).',
+  'billing.credit_reservation.released':
+    'A credit reservation was released: all its credits returned.',
+  'billing.credit_reservation.expired':
+    'A credit reservation lapsed unsettled: all its credits returned.',
   'entitlements.active_entitlement_summary.updated':
     "A customer's active entitlements changed — re-read them, then grant or withdraw access.",
   'billing_portal.configuration.created': 'A customer portal configuration was created.',

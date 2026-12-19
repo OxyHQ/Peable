@@ -18,7 +18,14 @@ import {
   CREDIT_GRANT_PRIORITY,
   CREDIT_GRANT_SOURCE_TYPES,
 } from '../../vocabulary/catalog';
-import { shortText } from './params';
+import {
+  creditAmount,
+  creditAmountParam,
+  creditTypeLookupKey,
+  creditTypeRefParam,
+  oxyAccountParam,
+  shortText,
+} from './params';
 
 /**
  * Billing credits (ADR 0027 D6), Stripe's Billing Credits with the unit made
@@ -30,12 +37,6 @@ import { shortText } from './params';
  * An amount of credits is a base-unit string of its credit type: a whole
  * number of units, never a float.
  */
-
-/** A credit amount: a positive whole number of the credit type's units, as a string. */
-const creditAmount = z
-  .string()
-  .regex(/^(0|[1-9][0-9]*)$/)
-  .describe('Whole units of the credit type, as an integer string (it can exceed a JS number).');
 
 /** A credit type (`crtyp_…`): the unit an app's credits are counted in. */
 export const creditTypeSchema = defineObject(
@@ -142,10 +143,10 @@ export const creditBalanceSchema = z
   .object({
     credit_type: z.string().describe('The credit type (`crtyp_…`).'),
     available_balance: creditAmount.describe(
-      'What can be spent now: the live grants (effective, not expired, not voided) less what was spent from them.',
+      'What can be reserved now: the live grants (effective, not expired, not voided) less what was settled from them and what is held on them.',
     ),
     ledger_balance: creditAmount.describe(
-      'The live grants less what was spent from them, counting nothing held. Equal to `available_balance` until credits can be reserved.',
+      'The live grants less what was settled from them, not counting holds (Stripe’s meaning): `available_balance` plus what is held.',
     ),
   })
   .strict();
@@ -158,7 +159,12 @@ export const creditBalanceSummarySchema = defineObject(
     .object({
       object: z.literal('billing.credit_balance_summary'),
       livemode,
-      customer: z.string().describe('The customer (`cus_…`).'),
+      customer: z
+        .string()
+        .nullable()
+        .describe(
+          'The customer (`cus_…`); `null` when asked by `oxy_account` and that account has no live customer of this merchant (its balances are zero).',
+        ),
       balances: z
         .array(creditBalanceSchema)
         .describe(
@@ -195,11 +201,9 @@ declare module '../../common/objects' {
 
 // ---- Requests --------------------------------------------------------------------------
 
-const lookupKey = z.string().regex(/^[A-Za-z0-9_.:-]{1,80}$/);
-
 export const createCreditTypeParams = z
   .object({
-    lookup_key: lookupKey.describe('Unique per merchant, for ever: `gemies_credit`.'),
+    lookup_key: creditTypeLookupKey.describe('Unique per merchant, for ever: `gemies_credit`.'),
     name: shortText(80),
     metadata: metadataCreateParam.optional(),
   })
@@ -215,14 +219,9 @@ export const updateCreditTypeParams = z
 export type UpdateCreditTypeParams = z.input<typeof updateCreditTypeParams>;
 
 export const listCreditTypesQuery = listQuery({
-  lookup_key: lookupKey.optional(),
+  lookup_key: creditTypeLookupKey.optional(),
 });
 export type CreditTypeListParams = z.input<typeof listCreditTypesQuery>;
-
-/** A positive credit amount a request names: at most 30 digits. */
-const creditAmountParam = z
-  .string()
-  .regex(/^[1-9][0-9]{0,29}$/, 'must be a positive integer string of credit units');
 
 export const createCreditGrantParams = z
   .object({
@@ -273,10 +272,15 @@ export type CreditGrantListParams = z.input<typeof listCreditGrantsQuery>;
 
 export const creditBalanceSummaryQuery = z
   .object({
-    customer: idParam.describe('The customer (`cus_…`).'),
-    credit_type: idParam
+    customer: idParam
       .optional()
-      .describe('Only this credit type (`crtyp_…`); absent, every type the customer was granted.'),
+      .describe('The customer (`cus_…`). Exactly one of `customer` and `oxy_account`.'),
+    oxy_account: oxyAccountParam.optional(),
+    credit_type: creditTypeRefParam
+      .optional()
+      .describe(
+        'Only this credit type: its id (`crtyp_…`) or `lookup_key`; absent, every type the customer was granted.',
+      ),
   })
   .strict();
 export type CreditBalanceSummaryParams = z.input<typeof creditBalanceSummaryQuery>;
@@ -439,7 +443,7 @@ export const creditRoutes = [
     tag: 'Billing credits',
     summary: "A customer's credit balance",
     description:
-      "Per credit type: the live grants (effective, not expired, not voided, on the customer's clock) less what was spent from them.",
+      "Per credit type: the live grants (effective, not expired, not voided, on the customer's clock) less what was settled from them (`ledger_balance`) and, for `available_balance`, less what is held. By `customer` or `oxy_account`; an account with no customer has zero balances.",
     auth: 'service',
     scope: 'payments:read',
     query: creditBalanceSummaryQuery,

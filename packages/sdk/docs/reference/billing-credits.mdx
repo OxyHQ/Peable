@@ -10,12 +10,20 @@ generated: "by bun run generate:api-docs from docs/openapi.json; do not edit"
 | Endpoint | Summary |
 | --- | --- |
 | [`GET /v1/billing/credit_balance_summary`](#a-customers-credit-balance) | A customer's credit balance |
+| [`GET /v1/billing/credit_balance_transactions`](#list-credit-balance-transactions) | List credit balance transactions |
+| [`GET /v1/billing/credit_balance_transactions/{id}`](#retrieve-a-credit-balance-transaction) | Retrieve a credit balance transaction |
 | [`POST /v1/billing/credit_grants`](#create-a-credit-grant) | Create a credit grant |
 | [`GET /v1/billing/credit_grants`](#list-credit-grants) | List credit grants |
 | [`GET /v1/billing/credit_grants/{id}`](#retrieve-a-credit-grant) | Retrieve a credit grant |
 | [`POST /v1/billing/credit_grants/{id}`](#update-a-credit-grant) | Update a credit grant |
 | [`POST /v1/billing/credit_grants/{id}/expire`](#expire-a-credit-grant) | Expire a credit grant |
 | [`POST /v1/billing/credit_grants/{id}/void`](#void-a-credit-grant) | Void a credit grant |
+| [`POST /v1/billing/credit_reservations`](#reserve-credits) | Reserve credits |
+| [`GET /v1/billing/credit_reservations`](#list-credit-reservations) | List credit reservations |
+| [`GET /v1/billing/credit_reservations/{id}`](#retrieve-a-credit-reservation) | Retrieve a credit reservation |
+| [`POST /v1/billing/credit_reservations/{id}/extend`](#extend-a-credit-reservation) | Extend a credit reservation |
+| [`POST /v1/billing/credit_reservations/{id}/release`](#release-a-credit-reservation) | Release a credit reservation |
+| [`POST /v1/billing/credit_reservations/{id}/settle`](#settle-a-credit-reservation) | Settle a credit reservation |
 | [`POST /v1/billing/credit_types`](#create-a-credit-type) | Create a credit type |
 | [`GET /v1/billing/credit_types`](#list-credit-types) | List credit types |
 | [`GET /v1/billing/credit_types/{id}`](#retrieve-a-credit-type) | Retrieve a credit type |
@@ -25,7 +33,7 @@ generated: "by bun run generate:api-docs from docs/openapi.json; do not edit"
 
 `GET /v1/billing/credit_balance_summary`
 
-Per credit type: the live grants (effective, not expired, not voided, on the customer's clock) less what was spent from them.
+Per credit type: the live grants (effective, not expired, not voided, on the customer's clock) less what was settled from them (`ledger_balance`) and, for `available_balance`, less what is held. By `customer` or `oxy_account`; an account with no customer has zero balances.
 
 - **Authentication:** [Oxy service token (EdDSA JWT)](/reference#oxy-service-token-eddsa-jwt)
 - **Scope:** `payments:read`
@@ -35,8 +43,9 @@ Per credit type: the live grants (effective, not expired, not voided, on the cus
 
 | Name | In | Type | Description |
 | --- | --- | --- | --- |
-| `customer` **required** | query | string | The customer (`cus_…`). 1–255 characters. |
-| `credit_type` | query | string | Only this credit type (`crtyp_…`); absent, every type the customer was granted. 1–255 characters. |
+| `customer` | query | string | The customer (`cus_…`). Exactly one of `customer` and `oxy_account`. 1–255 characters. |
+| `oxy_account` | query | string | Instead of `customer`: the Oxy account whose live customer of this merchant is meant (ADR 0027 D4). 1–128 characters. |
+| `credit_type` | query | string | The credit type: its id (`crtyp_…`) or its `lookup_key` (`gemies_credit`). 1–255 characters. |
 | `Peable-Version` | header | string | The wire date the caller was written against. Only `2026-11-03` exists. |
 
 **Response `200`**
@@ -57,6 +66,115 @@ Returns [CreditBalanceSummary](/reference/objects/credit-balance-summary).
   ]
 }
 ```
+
+Errors answer the error envelope with the HTTP status and `error.type` of the failure ([error codes](/errors)).
+
+## List credit balance transactions
+
+`GET /v1/billing/credit_balance_transactions`
+
+The credit ledger: every hold, settlement, release and debit, each against one grant.
+
+- **Authentication:** [Oxy service token (EdDSA JWT)](/reference#oxy-service-token-eddsa-jwt)
+- **Scope:** `payments:read`
+- **SDK:** `peable.billing.creditBalanceTransactions.list()`
+
+**Parameters**
+
+| Name | In | Type | Description |
+| --- | --- | --- | --- |
+| `limit` | query | integer | Between 1 and 100. Default `10`. |
+| `starting_after` | query | string | The id of the LAST object of the previous page: the next page is older. 1–255 characters. |
+| `ending_before` | query | string | The id of the FIRST object of the current page: the page returned is newer. 1–255 characters. |
+| `created` | query | integer \| object | Unix seconds: exactly one second, or a range with `gt`, `gte`, `lt`, `lte`. |
+| `created[gt]` | query | integer |  |
+| `created[gte]` | query | integer |  |
+| `created[lt]` | query | integer |  |
+| `created[lte]` | query | integer |  |
+| `expand[]` | query | array of string | Dot paths of references to replace with the objects they name (at most four levels; `data.`-prefixed on a list). At most 20 items. |
+| `customer` | query | string | Only this customer’s movements (`cus_…`). 1–255 characters. |
+| `credit_type` | query | string | Only movements of this credit type (`crtyp_…`). 1–255 characters. |
+| `credit_grant` | query | string | Only movements against this grant (`credgr_…`). 1–255 characters. |
+| `credit_reservation` | query | string | Only movements of this reservation (`crres_…`). 1–255 characters. |
+| `Peable-Version` | header | string | The wire date the caller was written against. Only `2026-11-03` exists. |
+
+**Response `200`**
+
+A list (`object: "list"`) whose `data` holds [CreditBalanceTransaction](/reference/objects/credit-balance-transaction) objects, newest first.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `object` | `"list"` |  |
+| `data` | array of [CreditBalanceTransaction](/reference/objects/credit-balance-transaction) |  |
+| `has_more` | boolean | Whether another page exists in the direction this one was read. |
+| `url` | string | The path that was listed. |
+
+```json
+{
+  "object": "list",
+  "data": [
+    {
+      "id": "crbt_0193b8f2c1a87d3e9f54",
+      "object": "billing.credit_balance_transaction",
+      "livemode": false,
+      "customer": "cus_0193b8f2c1a87d3e9f4a",
+      "credit_type": "crtyp_0193b8f2c1a87d3e9f51",
+      "credit_grant": "credgr_0193b8f2c1a87d3e9f52",
+      "credit_reservation": "crres_0193b8f2c1a87d3e9f53",
+      "type": "settlement",
+      "amount": "87",
+      "created": 1793750412
+    }
+  ],
+  "has_more": false,
+  "url": "/v1/billing/credit_balance_transactions"
+}
+```
+
+**Expandable** with `expand[]` (dot paths chain into an expanded object's own fields, at most four levels):
+
+- `data.customer` → [Customer](/reference/objects/customer)
+
+Errors answer the error envelope with the HTTP status and `error.type` of the failure ([error codes](/errors)).
+
+## Retrieve a credit balance transaction
+
+`GET /v1/billing/credit_balance_transactions/{id}`
+
+- **Authentication:** [Oxy service token (EdDSA JWT)](/reference#oxy-service-token-eddsa-jwt)
+- **Scope:** `payments:read`
+- **SDK:** `peable.billing.creditBalanceTransactions.retrieve()`
+
+**Parameters**
+
+| Name | In | Type | Description |
+| --- | --- | --- | --- |
+| `id` **required** | path | string | The credit balance transaction (`crbt_…`). |
+| `expand[]` | query | array of string | Dot paths of references to replace with the objects they name (at most four levels; `data.`-prefixed on a list). At most 20 items. |
+| `Peable-Version` | header | string | The wire date the caller was written against. Only `2026-11-03` exists. |
+
+**Response `200`**
+
+Returns [CreditBalanceTransaction](/reference/objects/credit-balance-transaction).
+
+```json
+{
+  "id": "crbt_0193b8f2c1a87d3e9f54",
+  "object": "billing.credit_balance_transaction",
+  "livemode": false,
+  "customer": "cus_0193b8f2c1a87d3e9f4a",
+  "credit_type": "crtyp_0193b8f2c1a87d3e9f51",
+  "credit_grant": "credgr_0193b8f2c1a87d3e9f52",
+  "credit_reservation": "crres_0193b8f2c1a87d3e9f53",
+  "type": "settlement",
+  "amount": "87",
+  "created": 1793750412
+}
+```
+
+**Expandable** with `expand[]` (dot paths chain into an expanded object's own fields, at most four levels):
+
+- `customer` → [Customer](/reference/objects/customer)
 
 Errors answer the error envelope with the HTTP status and `error.type` of the failure ([error codes](/errors)).
 
@@ -410,6 +528,340 @@ Returns [CreditGrant](/reference/objects/credit-grant).
   "voided_at": null,
   "created": 1793750400,
   "updated": 1793750400
+}
+```
+
+**Expandable** with `expand[]` (dot paths chain into an expanded object's own fields, at most four levels):
+
+- `customer` → [Customer](/reference/objects/customer)
+
+Errors answer the error envelope with the HTTP status and `error.type` of the failure ([error codes](/errors)).
+
+## Reserve credits
+
+`POST /v1/billing/credit_reservations`
+
+Holds `amount` units of the customer's available credits, taken from the live grants by `priority` (lower first), then earliest `expires_at` (none last), then oldest; a hold may span several grants. Fewer available than asked is `insufficient_credits` and holds nothing. Records `billing.credit_reservation.created`.
+
+- **Authentication:** [Oxy service token (EdDSA JWT)](/reference#oxy-service-token-eddsa-jwt)
+- **Scope:** `payments:write`
+- **SDK:** `peable.billing.creditReservations.create()`
+
+**Parameters**
+
+| Name | In | Type | Description |
+| --- | --- | --- | --- |
+| `Idempotency-Key` | header | string | Makes a retry safe: the same key with the same request answers the stored response for 24 hours (ADR 0014 D3). The SDK sends one on every POST. At most 255 characters. |
+| `Peable-Version` | header | string | The wire date the caller was written against. Only `2026-11-03` exists. |
+
+**Request body** (`application/json`)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `customer` | string | The customer (`cus_…`). Exactly one of `customer` and `oxy_account`. 1–255 characters. |
+| `oxy_account` | string | Instead of `customer`: the Oxy account whose live customer of this merchant is meant (ADR 0027 D4). 1–128 characters. |
+| `credit_type` **required** | string | The credit type: its id (`crtyp_…`) or its `lookup_key` (`gemies_credit`). 1–255 characters. |
+| `amount` **required** | string | How many units to hold: a positive integer string. Matches `^[1-9][0-9]{0,29}$`. |
+| `idempotency_key` **required** | string | The app's key for this unit of work (its turn or operation id), unique per merchant for ever. A reserve with a key already used returns that reservation, whatever its status, if it names the same customer, credit type and amount, and is refused otherwise. 1–255 characters. |
+| `expires_at` | integer | When an unsettled hold lapses back, on the customer's clock: in the future and at most 6 hours ahead. Default 15 minutes from now. Between 0 and 253402300799. |
+| `metadata` | map of string | At most 50 keys; keys ≤ 40 characters, values ≤ 500. |
+| `expand` | array of string | Dot paths of references to replace with the objects they name (at most four levels; `data.`-prefixed on a list). At most 20 items. |
+
+**Response `200`**
+
+Returns [CreditReservation](/reference/objects/credit-reservation).
+
+```json
+{
+  "id": "crres_0193b8f2c1a87d3e9f53",
+  "object": "billing.credit_reservation",
+  "livemode": false,
+  "customer": "cus_0193b8f2c1a87d3e9f4a",
+  "credit_type": "crtyp_0193b8f2c1a87d3e9f51",
+  "amount": "120",
+  "amount_settled": "87",
+  "status": "settled",
+  "idempotency_key": "turn_8f2c1a87",
+  "expires_at": 1793751300,
+  "closed_at": 1793750412,
+  "metadata": {},
+  "created": 1793750400,
+  "updated": 1793750412
+}
+```
+
+**Expandable** with `expand[]` (dot paths chain into an expanded object's own fields, at most four levels):
+
+- `customer` → [Customer](/reference/objects/customer)
+
+Errors answer the error envelope with the HTTP status and `error.type` of the failure ([error codes](/errors)).
+
+## List credit reservations
+
+`GET /v1/billing/credit_reservations`
+
+- **Authentication:** [Oxy service token (EdDSA JWT)](/reference#oxy-service-token-eddsa-jwt)
+- **Scope:** `payments:read`
+- **SDK:** `peable.billing.creditReservations.list()`
+
+**Parameters**
+
+| Name | In | Type | Description |
+| --- | --- | --- | --- |
+| `limit` | query | integer | Between 1 and 100. Default `10`. |
+| `starting_after` | query | string | The id of the LAST object of the previous page: the next page is older. 1–255 characters. |
+| `ending_before` | query | string | The id of the FIRST object of the current page: the page returned is newer. 1–255 characters. |
+| `created` | query | integer \| object | Unix seconds: exactly one second, or a range with `gt`, `gte`, `lt`, `lte`. |
+| `created[gt]` | query | integer |  |
+| `created[gte]` | query | integer |  |
+| `created[lt]` | query | integer |  |
+| `created[lte]` | query | integer |  |
+| `expand[]` | query | array of string | Dot paths of references to replace with the objects they name (at most four levels; `data.`-prefixed on a list). At most 20 items. |
+| `customer` | query | string | Only this customer’s reservations (`cus_…`). 1–255 characters. |
+| `credit_type` | query | string | Only reservations of this credit type (`crtyp_…`). 1–255 characters. |
+| `status` | query | string | Only reservations recorded with this status. One of `held`, `settled`, `released`, `expired`. |
+| `Peable-Version` | header | string | The wire date the caller was written against. Only `2026-11-03` exists. |
+
+**Response `200`**
+
+A list (`object: "list"`) whose `data` holds [CreditReservation](/reference/objects/credit-reservation) objects, newest first.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `object` | `"list"` |  |
+| `data` | array of [CreditReservation](/reference/objects/credit-reservation) |  |
+| `has_more` | boolean | Whether another page exists in the direction this one was read. |
+| `url` | string | The path that was listed. |
+
+```json
+{
+  "object": "list",
+  "data": [
+    {
+      "id": "crres_0193b8f2c1a87d3e9f53",
+      "object": "billing.credit_reservation",
+      "livemode": false,
+      "customer": "cus_0193b8f2c1a87d3e9f4a",
+      "credit_type": "crtyp_0193b8f2c1a87d3e9f51",
+      "amount": "120",
+      "amount_settled": "87",
+      "status": "settled",
+      "idempotency_key": "turn_8f2c1a87",
+      "expires_at": 1793751300,
+      "closed_at": 1793750412,
+      "metadata": {},
+      "created": 1793750400,
+      "updated": 1793750412
+    }
+  ],
+  "has_more": false,
+  "url": "/v1/billing/credit_reservations"
+}
+```
+
+**Expandable** with `expand[]` (dot paths chain into an expanded object's own fields, at most four levels):
+
+- `data.customer` → [Customer](/reference/objects/customer)
+
+Errors answer the error envelope with the HTTP status and `error.type` of the failure ([error codes](/errors)).
+
+## Retrieve a credit reservation
+
+`GET /v1/billing/credit_reservations/{id}`
+
+- **Authentication:** [Oxy service token (EdDSA JWT)](/reference#oxy-service-token-eddsa-jwt)
+- **Scope:** `payments:read`
+- **SDK:** `peable.billing.creditReservations.retrieve()`
+
+**Parameters**
+
+| Name | In | Type | Description |
+| --- | --- | --- | --- |
+| `id` **required** | path | string | The credit reservation (`crres_…`). |
+| `expand[]` | query | array of string | Dot paths of references to replace with the objects they name (at most four levels; `data.`-prefixed on a list). At most 20 items. |
+| `Peable-Version` | header | string | The wire date the caller was written against. Only `2026-11-03` exists. |
+
+**Response `200`**
+
+Returns [CreditReservation](/reference/objects/credit-reservation).
+
+```json
+{
+  "id": "crres_0193b8f2c1a87d3e9f53",
+  "object": "billing.credit_reservation",
+  "livemode": false,
+  "customer": "cus_0193b8f2c1a87d3e9f4a",
+  "credit_type": "crtyp_0193b8f2c1a87d3e9f51",
+  "amount": "120",
+  "amount_settled": "87",
+  "status": "settled",
+  "idempotency_key": "turn_8f2c1a87",
+  "expires_at": 1793751300,
+  "closed_at": 1793750412,
+  "metadata": {},
+  "created": 1793750400,
+  "updated": 1793750412
+}
+```
+
+**Expandable** with `expand[]` (dot paths chain into an expanded object's own fields, at most four levels):
+
+- `customer` → [Customer](/reference/objects/customer)
+
+Errors answer the error envelope with the HTTP status and `error.type` of the failure ([error codes](/errors)).
+
+## Extend a credit reservation
+
+`POST /v1/billing/credit_reservations/{id}/extend`
+
+Moves a live hold's `expires_at` later, while a long unit of work runs: each extension at most 6 hours from now. An expired, settled or released reservation is `credit_reservation_unexpected_state`. The same `expires_at` again returns it unchanged. Records `billing.credit_reservation.updated`.
+
+- **Authentication:** [Oxy service token (EdDSA JWT)](/reference#oxy-service-token-eddsa-jwt)
+- **Scope:** `payments:write`
+- **SDK:** `peable.billing.creditReservations.extend()`
+
+**Parameters**
+
+| Name | In | Type | Description |
+| --- | --- | --- | --- |
+| `id` **required** | path | string | The credit reservation (`crres_…`). |
+| `Idempotency-Key` | header | string | Makes a retry safe: the same key with the same request answers the stored response for 24 hours (ADR 0014 D3). The SDK sends one on every POST. At most 255 characters. |
+| `Peable-Version` | header | string | The wire date the caller was written against. Only `2026-11-03` exists. |
+
+**Request body** (`application/json`)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `expires_at` **required** | integer | The hold's new end, on the customer's clock: no earlier than the current `expires_at` and at most 6 hours from now. The same `expires_at` again changes nothing. Between 0 and 253402300799. |
+| `expand` | array of string | Dot paths of references to replace with the objects they name (at most four levels; `data.`-prefixed on a list). At most 20 items. |
+
+**Response `200`**
+
+Returns [CreditReservation](/reference/objects/credit-reservation).
+
+```json
+{
+  "id": "crres_0193b8f2c1a87d3e9f53",
+  "object": "billing.credit_reservation",
+  "livemode": false,
+  "customer": "cus_0193b8f2c1a87d3e9f4a",
+  "credit_type": "crtyp_0193b8f2c1a87d3e9f51",
+  "amount": "120",
+  "amount_settled": "87",
+  "status": "settled",
+  "idempotency_key": "turn_8f2c1a87",
+  "expires_at": 1793751300,
+  "closed_at": 1793750412,
+  "metadata": {},
+  "created": 1793750400,
+  "updated": 1793750412
+}
+```
+
+**Expandable** with `expand[]` (dot paths chain into an expanded object's own fields, at most four levels):
+
+- `customer` → [Customer](/reference/objects/customer)
+
+Errors answer the error envelope with the HTTP status and `error.type` of the failure ([error codes](/errors)).
+
+## Release a credit reservation
+
+`POST /v1/billing/credit_reservations/{id}/release`
+
+Returns everything held. A released or expired reservation is returned unchanged; a settled one is `credit_reservation_unexpected_state`. Records `billing.credit_reservation.released`.
+
+- **Authentication:** [Oxy service token (EdDSA JWT)](/reference#oxy-service-token-eddsa-jwt)
+- **Scope:** `payments:write`
+- **SDK:** `peable.billing.creditReservations.release()`
+
+**Parameters**
+
+| Name | In | Type | Description |
+| --- | --- | --- | --- |
+| `id` **required** | path | string | The credit reservation (`crres_…`). |
+| `Idempotency-Key` | header | string | Makes a retry safe: the same key with the same request answers the stored response for 24 hours (ADR 0014 D3). The SDK sends one on every POST. At most 255 characters. |
+| `Peable-Version` | header | string | The wire date the caller was written against. Only `2026-11-03` exists. |
+
+**Request body** (`application/json`)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `expand` | array of string | Dot paths of references to replace with the objects they name (at most four levels; `data.`-prefixed on a list). At most 20 items. |
+
+**Response `200`**
+
+Returns [CreditReservation](/reference/objects/credit-reservation).
+
+```json
+{
+  "id": "crres_0193b8f2c1a87d3e9f53",
+  "object": "billing.credit_reservation",
+  "livemode": false,
+  "customer": "cus_0193b8f2c1a87d3e9f4a",
+  "credit_type": "crtyp_0193b8f2c1a87d3e9f51",
+  "amount": "120",
+  "amount_settled": "87",
+  "status": "settled",
+  "idempotency_key": "turn_8f2c1a87",
+  "expires_at": 1793751300,
+  "closed_at": 1793750412,
+  "metadata": {},
+  "created": 1793750400,
+  "updated": 1793750412
+}
+```
+
+**Expandable** with `expand[]` (dot paths chain into an expanded object's own fields, at most four levels):
+
+- `customer` → [Customer](/reference/objects/customer)
+
+Errors answer the error envelope with the HTTP status and `error.type` of the failure ([error codes](/errors)).
+
+## Settle a credit reservation
+
+`POST /v1/billing/credit_reservations/{id}/settle`
+
+Spends `amount` (at most the reserved `amount`) from the hold and returns the rest. If the hold has lapsed (`expired`, swept or not), the credits went back, so `amount` is DEBITED from the customer's available balance now instead, by the same spending order (`debit` ledger rows); if the balance does not cover it, `insufficient_credits` and nothing is debited. Settling a settled reservation with the same `amount` returns it unchanged; a released one is `credit_reservation_unexpected_state`. Records `billing.credit_reservation.settled` (after `…expired` for a hold that lapsed unrecorded).
+
+- **Authentication:** [Oxy service token (EdDSA JWT)](/reference#oxy-service-token-eddsa-jwt)
+- **Scope:** `payments:write`
+- **SDK:** `peable.billing.creditReservations.settle()`
+
+**Parameters**
+
+| Name | In | Type | Description |
+| --- | --- | --- | --- |
+| `id` **required** | path | string | The credit reservation (`crres_…`). |
+| `Idempotency-Key` | header | string | Makes a retry safe: the same key with the same request answers the stored response for 24 hours (ADR 0014 D3). The SDK sends one on every POST. At most 255 characters. |
+| `Peable-Version` | header | string | The wire date the caller was written against. Only `2026-11-03` exists. |
+
+**Request body** (`application/json`)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `amount` **required** | string | What the work consumed: at most the reserved `amount`. The rest is returned to the balance. Matches `^(0\|[1-9][0-9]{0,29})$`. |
+| `expand` | array of string | Dot paths of references to replace with the objects they name (at most four levels; `data.`-prefixed on a list). At most 20 items. |
+
+**Response `200`**
+
+Returns [CreditReservation](/reference/objects/credit-reservation).
+
+```json
+{
+  "id": "crres_0193b8f2c1a87d3e9f53",
+  "object": "billing.credit_reservation",
+  "livemode": false,
+  "customer": "cus_0193b8f2c1a87d3e9f4a",
+  "credit_type": "crtyp_0193b8f2c1a87d3e9f51",
+  "amount": "120",
+  "amount_settled": "87",
+  "status": "settled",
+  "idempotency_key": "turn_8f2c1a87",
+  "expires_at": 1793751300,
+  "closed_at": 1793750412,
+  "metadata": {},
+  "created": 1793750400,
+  "updated": 1793750412
 }
 ```
 

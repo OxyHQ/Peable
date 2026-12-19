@@ -7,6 +7,7 @@ import type {
   BillingPortalSession,
   CreditGrant,
   CreditNote,
+  CreditReservation,
   Invoice,
   InvoiceItem,
   Price,
@@ -236,6 +237,23 @@ export const CREDIT_GRANT: CreditGrant = {
   updated: CREATED,
 };
 
+export const CREDIT_RESERVATION: CreditReservation = {
+  id: 'crres_1',
+  object: 'billing.credit_reservation',
+  livemode: false,
+  customer: 'cus_1',
+  credit_type: 'crtyp_1',
+  amount: '120',
+  amount_settled: null,
+  status: 'held',
+  idempotency_key: 'turn_1',
+  expires_at: CREATED + 900,
+  closed_at: null,
+  metadata: {},
+  created: CREATED,
+  updated: CREATED,
+};
+
 export const ENTITLEMENT_SUMMARY: ActiveEntitlementSummary = {
   object: 'entitlements.active_entitlement_summary',
   livemode: false,
@@ -356,6 +374,11 @@ type BillingEventType =
   | 'billing.meter.reactivated'
   | 'billing.credit_grant.created'
   | 'billing.credit_grant.updated'
+  | 'billing.credit_reservation.created'
+  | 'billing.credit_reservation.updated'
+  | 'billing.credit_reservation.settled'
+  | 'billing.credit_reservation.released'
+  | 'billing.credit_reservation.expired'
   | 'entitlements.active_entitlement_summary.updated'
   | 'billing_portal.configuration.created'
   | 'billing_portal.configuration.updated'
@@ -403,6 +426,24 @@ export const BILLING_EVENT_PAYLOADS: Pick<WebhookEventPayload, BillingEventType>
   'billing.meter.reactivated': METER,
   'billing.credit_grant.created': CREDIT_GRANT,
   'billing.credit_grant.updated': { ...CREDIT_GRANT, voided_at: CREATED },
+  'billing.credit_reservation.created': CREDIT_RESERVATION,
+  'billing.credit_reservation.updated': { ...CREDIT_RESERVATION, expires_at: CREATED + 1800 },
+  'billing.credit_reservation.settled': {
+    ...CREDIT_RESERVATION,
+    status: 'settled' as const,
+    amount_settled: '87',
+    closed_at: CREATED,
+  },
+  'billing.credit_reservation.released': {
+    ...CREDIT_RESERVATION,
+    status: 'released' as const,
+    closed_at: CREATED,
+  },
+  'billing.credit_reservation.expired': {
+    ...CREDIT_RESERVATION,
+    status: 'expired' as const,
+    closed_at: CREATED + 900,
+  },
   'entitlements.active_entitlement_summary.updated': ENTITLEMENT_SUMMARY,
   'billing_portal.configuration.created': PORTAL_CONFIGURATION,
   'billing_portal.configuration.updated': PORTAL_CONFIGURATION,

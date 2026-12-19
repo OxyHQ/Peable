@@ -1,0 +1,53 @@
+---
+title: "CreditBalanceTransaction"
+description: "The billing.credit_balance_transaction object: its attributes, expandable fields and an example."
+order: 1400
+generated: "by bun run generate:api-docs from docs/openapi.json; do not edit"
+---
+
+# CreditBalanceTransaction
+
+Object type: `billing.credit_balance_transaction`.
+
+## Attributes
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | string |  |
+| `object` | `"billing.credit_balance_transaction"` |  |
+| `livemode` | boolean | `true` in live mode, `false` in test mode. |
+| `customer` | string \| [Customer](/reference/objects/customer) | `cus_…`, or the Customer with `expand[]=customer`. Expandable. |
+| `credit_type` | string | The credit type (`crtyp_…`). |
+| `credit_grant` | string | The grant (`credgr_…`) this movement is against. |
+| `credit_reservation` | string | The reservation (`crres_…`) that moved it. |
+| `type` | string | `reservation`: held from the grant. `settlement`: the held part spent. `release`: the held part returned (a release, a settle’s remainder or an expiry). `debit`: spent straight from the grant, settling a reservation whose hold had lapsed. |
+| `amount` | string | Units moved; positive, its direction is `type`. Matches `^(0\|[1-9][0-9]*)$`. |
+| `created` | integer | Unix seconds. |
+
+## Expandable fields
+
+Each is an id unless you ask for the object with `expand[]`; expansion resolves inside your own account.
+
+- `customer` → [Customer](/reference/objects/customer)
+
+## Example
+
+```json
+{
+  "id": "crbt_0193b8f2c1a87d3e9f54",
+  "object": "billing.credit_balance_transaction",
+  "livemode": false,
+  "customer": "cus_0193b8f2c1a87d3e9f4a",
+  "credit_type": "crtyp_0193b8f2c1a87d3e9f51",
+  "credit_grant": "credgr_0193b8f2c1a87d3e9f52",
+  "credit_reservation": "crres_0193b8f2c1a87d3e9f53",
+  "type": "settlement",
+  "amount": "87",
+  "created": 1793750412
+}
+```
+
+## Returned by
+
+- [`GET /v1/billing/credit_balance_transactions`](/reference/billing-credits#list-credit-balance-transactions) — List credit balance transactions
+- [`GET /v1/billing/credit_balance_transactions/{id}`](/reference/billing-credits#retrieve-a-credit-balance-transaction) — Retrieve a credit balance transaction

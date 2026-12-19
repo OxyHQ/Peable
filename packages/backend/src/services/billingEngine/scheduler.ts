@@ -1,7 +1,7 @@
 /**
  * The billing engine's scheduler (ADR 0018 §5): renewals, trial ends, draft
- * auto-advance, dunning retries, quote expiry — one leased, idempotent worker
- * per process.
+ * auto-advance, dunning retries, quote expiry, lapsed credit holds (ADR 0027
+ * D6) — one leased, idempotent worker per process.
  *
  * ## No job table
  *
@@ -52,6 +52,7 @@ import {
 } from './collect';
 import { finalizeStoredInvoice, markUncollectibleInTx } from './invoiceEngine';
 import { InvoiceTaxError } from './invoiceTax';
+import { expireLapsedCreditReservations } from './creditReservations';
 import { addDays } from './periods';
 import { engineNow } from './runtime';
 import { expireDueQuotes } from './quotes';
@@ -171,6 +172,8 @@ export interface PassResult {
   readonly invoices: number;
   /** Open quotes cancelled because they expired. */
   readonly quotes: number;
+  /** Credit holds closed `expired` because they lapsed unsettled. */
+  readonly creditReservations: number;
 }
 
 /**
@@ -221,7 +224,22 @@ export async function runBillingEnginePass(
   } catch (error) {
     console.error(`[billing engine] quote expiry: ${(error as Error).message}`);
   }
-  return { subscriptions: subscriptionIds.length, invoices: invoiceIds.length, quotes };
+  // Credit holds past `expires_at` are closed `expired` (ADR 0027 D6): each by its CAS.
+  let creditReservations = 0;
+  try {
+    creditReservations = await expireLapsedCreditReservations({
+      limit: claim.limit,
+      ...(options.testClockId ? { testClockId: options.testClockId } : {}),
+    });
+  } catch (error) {
+    console.error(`[billing engine] credit hold expiry: ${(error as Error).message}`);
+  }
+  return {
+    subscriptions: subscriptionIds.length,
+    invoices: invoiceIds.length,
+    quotes,
+    creditReservations,
+  };
 }
 
 /**
@@ -233,7 +251,12 @@ export async function drainTestClock(testClockId: string): Promise<boolean> {
   const db = getDb();
   for (let pass = 0; pass < 500; pass += 1) {
     const result = await runBillingEnginePass({ testClockId, limit: BATCH });
-    if (result.subscriptions === 0 && result.invoices === 0 && result.quotes === 0) {
+    if (
+      result.subscriptions === 0 &&
+      result.invoices === 0 &&
+      result.quotes === 0 &&
+      result.creditReservations === 0
+    ) {
       const busy =
         (await clockHasDueSubscriptions(db, testClockId)) ||
         (await clockHasDueInvoices(db, testClockId));

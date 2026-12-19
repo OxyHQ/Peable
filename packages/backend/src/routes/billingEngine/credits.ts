@@ -1,16 +1,22 @@
 /**
- * Billing credits — ADR 0027 D6: credit types, credit grants and the balance
- * summary. Validated with the contract's schemas (`@peable.to/contracts`); the
+ * Billing credits — ADR 0027 D6: credit types, credit grants, the balance
+ * summary, reservations and the credit ledger. Validated with the contract's schemas (`@peable.to/contracts`); the
  * dashboard surface adds its `environment` toggle to the same schema.
  */
 import {
   createCreditGrantParams,
+  createCreditReservationParams,
   createCreditTypeParams,
   creditBalanceSummaryQuery,
   creditGrantActionParams,
   expandOnlyQuery,
+  extendCreditReservationParams,
+  listCreditBalanceTransactionsQuery,
   listCreditGrantsQuery,
+  listCreditReservationsQuery,
   listCreditTypesQuery,
+  releaseCreditReservationParams,
+  settleCreditReservationParams,
   updateCreditGrantParams,
   updateCreditTypeParams,
 } from '@peable.to/contracts';
@@ -20,6 +26,12 @@ import {
   listCreditGrants,
   listCreditTypes,
 } from '../../db/billingEngine/creditRepository';
+import {
+  findCreditBalanceTransactionForMerchant,
+  findCreditReservationForMerchant,
+  listCreditBalanceTransactions,
+  listCreditReservations,
+} from '../../db/billingEngine/creditReservationRepository';
 import { findCustomerForMerchant } from '../../db/customers/customerRepository';
 import { getDb } from '../../db/postgres';
 import { answerList, parseQuery, resolveListReference, surfaceQuery } from '../../lib/list';
@@ -36,6 +48,16 @@ import {
   toCreditTypeDTO,
   voidCreditGrant,
 } from '../../services/billingEngine/credits';
+import {
+  createCreditReservation,
+  extendCreditReservation,
+  releaseCreditReservation,
+  retrieveCreditReservation,
+  settleCreditReservation,
+  toCreditBalanceTransactionDTO,
+  toCreditReservationDTO,
+} from '../../services/billingEngine/creditReservations';
+import { missing } from '../../services/billingEngine/errors';
 import type { CatalogRoute } from '../catalogRoutes';
 import { answerObject, cleared, idParam, parseBody } from './helpers';
 
@@ -43,6 +65,8 @@ const retrieveExpandQuery = surfaceQuery(expandOnlyQuery);
 const typesQuery = surfaceQuery(listCreditTypesQuery);
 const grantsQuery = surfaceQuery(listCreditGrantsQuery);
 const balanceQuery = surfaceQuery(creditBalanceSummaryQuery);
+const reservationsQuery = surfaceQuery(listCreditReservationsQuery);
+const ledgerQuery = surfaceQuery(listCreditBalanceTransactionsQuery);
 
 const creditTypeRoutes: CatalogRoute[] = [
   {
@@ -224,6 +248,7 @@ const creditGrantRoutes: CatalogRoute[] = [
       res.status(200).json(
         await creditBalanceSummary(merchant, {
           customer: query.customer,
+          oxyAccount: query.oxy_account,
           creditType: query.credit_type,
         }),
       );
@@ -231,4 +256,218 @@ const creditGrantRoutes: CatalogRoute[] = [
   },
 ];
 
-export const CREDIT_ROUTES: readonly CatalogRoute[] = [...creditTypeRoutes, ...creditGrantRoutes];
+const creditReservationRoutes: CatalogRoute[] = [
+  {
+    method: 'post',
+    path: '/billing/credit_reservations',
+    core: async (req, res, merchant) => {
+      const body = parseBody(req, res, createCreditReservationParams);
+      if (!body) return;
+      const row = await createCreditReservation(merchant, {
+        customer: body.customer,
+        oxyAccount: body.oxy_account,
+        creditType: body.credit_type,
+        amount: body.amount,
+        idempotencyKey: body.idempotency_key,
+        expiresAt: body.expires_at,
+        metadata: body.metadata ?? {},
+      });
+      await answerObject(
+        res,
+        merchant,
+        'billing.credit_reservation',
+        toCreditReservationDTO(row),
+        body.expand,
+      );
+    },
+  },
+  {
+    method: 'get',
+    path: '/billing/credit_reservations',
+    core: async (req, res, merchant, surface) => {
+      const query = parseQuery(req, res, reservationsQuery[surface]);
+      if (!query) return;
+      const db = getDb();
+      const customer = await resolveListReference(
+        res,
+        'customer',
+        query.customer,
+        async (id) => (await findCustomerForMerchant(db, id, merchant.id))?.id ?? null,
+      );
+      if (!customer.ok) return;
+      const creditType = await resolveListReference(
+        res,
+        'credit_type',
+        query.credit_type,
+        async (id) => (await findCreditTypeForMerchant(db, id, merchant.id))?.id ?? null,
+      );
+      if (!creditType.ok) return;
+      await answerList(req, res, {
+        query,
+        type: 'billing.credit_reservation',
+        merchantId: merchant.id,
+        cursor: async (publicId) =>
+          (await findCreditReservationForMerchant(db, publicId, merchant.id))?.id ?? null,
+        fetch: (page) =>
+          listCreditReservations(db, {
+            merchantId: merchant.id,
+            page,
+            customerId: customer.id,
+            creditTypeId: creditType.id,
+            status: query.status,
+          }),
+        serialize: toCreditReservationDTO,
+      });
+    },
+  },
+  {
+    method: 'get',
+    path: '/billing/credit_reservations/:id',
+    core: async (req, res, merchant, surface) => {
+      const id = idParam(req, res);
+      const query = id ? parseQuery(req, res, retrieveExpandQuery[surface]) : null;
+      if (!id || !query) return;
+      const row = await retrieveCreditReservation(merchant, id);
+      await answerObject(
+        res,
+        merchant,
+        'billing.credit_reservation',
+        toCreditReservationDTO(row),
+        query.expand,
+      );
+    },
+  },
+  {
+    method: 'post',
+    path: '/billing/credit_reservations/:id/settle',
+    core: async (req, res, merchant) => {
+      const id = idParam(req, res);
+      const body = id ? parseBody(req, res, settleCreditReservationParams) : null;
+      if (!id || !body) return;
+      const row = await settleCreditReservation(merchant, id, { amount: body.amount });
+      await answerObject(
+        res,
+        merchant,
+        'billing.credit_reservation',
+        toCreditReservationDTO(row),
+        body.expand,
+      );
+    },
+  },
+  {
+    method: 'post',
+    path: '/billing/credit_reservations/:id/extend',
+    core: async (req, res, merchant) => {
+      const id = idParam(req, res);
+      const body = id ? parseBody(req, res, extendCreditReservationParams) : null;
+      if (!id || !body) return;
+      const row = await extendCreditReservation(merchant, id, { expiresAt: body.expires_at });
+      await answerObject(
+        res,
+        merchant,
+        'billing.credit_reservation',
+        toCreditReservationDTO(row),
+        body.expand,
+      );
+    },
+  },
+  {
+    method: 'post',
+    path: '/billing/credit_reservations/:id/release',
+    core: async (req, res, merchant) => {
+      const id = idParam(req, res);
+      const body = id ? parseBody(req, res, releaseCreditReservationParams) : null;
+      if (!id || !body) return;
+      const row = await releaseCreditReservation(merchant, id);
+      await answerObject(
+        res,
+        merchant,
+        'billing.credit_reservation',
+        toCreditReservationDTO(row),
+        body.expand,
+      );
+    },
+  },
+];
+
+const creditLedgerRoutes: CatalogRoute[] = [
+  {
+    method: 'get',
+    path: '/billing/credit_balance_transactions',
+    core: async (req, res, merchant, surface) => {
+      const query = parseQuery(req, res, ledgerQuery[surface]);
+      if (!query) return;
+      const db = getDb();
+      const customer = await resolveListReference(
+        res,
+        'customer',
+        query.customer,
+        async (id) => (await findCustomerForMerchant(db, id, merchant.id))?.id ?? null,
+      );
+      if (!customer.ok) return;
+      const creditType = await resolveListReference(
+        res,
+        'credit_type',
+        query.credit_type,
+        async (id) => (await findCreditTypeForMerchant(db, id, merchant.id))?.id ?? null,
+      );
+      if (!creditType.ok) return;
+      const creditGrant = await resolveListReference(
+        res,
+        'credit_grant',
+        query.credit_grant,
+        async (id) => (await findCreditGrantForMerchant(db, id, merchant.id))?.id ?? null,
+      );
+      if (!creditGrant.ok) return;
+      const creditReservation = await resolveListReference(
+        res,
+        'credit_reservation',
+        query.credit_reservation,
+        async (id) => (await findCreditReservationForMerchant(db, id, merchant.id))?.id ?? null,
+      );
+      if (!creditReservation.ok) return;
+      await answerList(req, res, {
+        query,
+        type: 'billing.credit_balance_transaction',
+        merchantId: merchant.id,
+        cursor: async (publicId) =>
+          (await findCreditBalanceTransactionForMerchant(db, publicId, merchant.id))?.id ?? null,
+        fetch: (page) =>
+          listCreditBalanceTransactions(db, {
+            merchantId: merchant.id,
+            page,
+            customerId: customer.id,
+            creditTypeId: creditType.id,
+            creditGrantId: creditGrant.id,
+            creditReservationId: creditReservation.id,
+          }),
+        serialize: toCreditBalanceTransactionDTO,
+      });
+    },
+  },
+  {
+    method: 'get',
+    path: '/billing/credit_balance_transactions/:id',
+    core: async (req, res, merchant, surface) => {
+      const id = idParam(req, res);
+      const query = id ? parseQuery(req, res, retrieveExpandQuery[surface]) : null;
+      if (!id || !query) return;
+      const row = await findCreditBalanceTransactionForMerchant(getDb(), id, merchant.id);
+      if (!row) throw missing('credit balance transaction');
+      await answerObject(
+        res,
+        merchant,
+        'billing.credit_balance_transaction',
+        toCreditBalanceTransactionDTO(row),
+        query.expand,
+      );
+    },
+  },
+];
+
+export const CREDIT_ROUTES: readonly CatalogRoute[] = [
+  ...creditTypeRoutes,
+  ...creditGrantRoutes,
+  ...creditReservationRoutes,
+  ...creditLedgerRoutes,
+];

@@ -53,6 +53,9 @@ export function newId(
     | 'credgr'
     // Catalog review (ADR 0027 D11): a proposed catalog change.
     | 'ccp'
+    // ... credit reservations and the credit ledger (slice 2).
+    | 'crres'
+    | 'crbt'
     | 'bpc'
     | 'bps'
     | 'evt'

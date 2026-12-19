@@ -41,7 +41,7 @@ Too many requests (429). Back off and retry.
 
 ## All codes
 
-129 codes, alphabetically. A `card_error` can also carry the card network's own decline code, which is not listed here.
+132 codes, alphabetically. A `card_error` can also carry the card network's own decline code, which is not listed here.
 
 ### `account_invalid`
 
@@ -130,6 +130,14 @@ The credit grant is voided or has lapsed, so this change does not apply to it.
 ### `credit_note_exceeds_invoice`
 
 The credit note's amount exceeds what the invoice can still credit.
+
+### `credit_reservation_key_reused`
+
+This `idempotency_key` already names a reservation for another customer, credit type or amount.
+
+### `credit_reservation_unexpected_state`
+
+The credit reservation is no longer held (settled, released or expired), so this action does not apply to it.
 
 ### `credit_type_lookup_key_taken`
 
@@ -222,6 +230,10 @@ Identity verification is off in this mode.
 ### `in_progress`
 
 The same operation is still running; retry with the same key.
+
+### `insufficient_credits`
+
+The customer's available credits of this type are fewer than the reservation asks for. Nothing was held.
 
 ### `insufficient_scope`
 

@@ -371,6 +371,12 @@ export const WEBHOOK_EVENT_SCOPES = {
   // Billing credits (ADR 0027 D6): about a customer's credit grant, never a payment.
   'billing.credit_grant.created': 'merchant',
   'billing.credit_grant.updated': 'merchant',
+  // A customer's credit reservation (ADR 0027 D6): app units held and spent, never money.
+  'billing.credit_reservation.created': 'merchant',
+  'billing.credit_reservation.updated': 'merchant',
+  'billing.credit_reservation.settled': 'merchant',
+  'billing.credit_reservation.released': 'merchant',
+  'billing.credit_reservation.expired': 'merchant',
   'entitlements.active_entitlement_summary.updated': 'merchant',
   'billing_portal.configuration.created': 'merchant',
   'billing_portal.configuration.updated': 'merchant',
@@ -517,9 +523,12 @@ export {
  */
 export {
   COLLECTION_METHODS,
+  CREDIT_BALANCE_TRANSACTION_TYPES,
   CREDIT_GRANT_CATEGORIES,
   CREDIT_GRANT_PRIORITY,
   CREDIT_GRANT_SOURCE_TYPES,
+  CREDIT_RESERVATION_EXPIRY,
+  CREDIT_RESERVATION_STATUSES,
   CREDIT_NOTE_REASONS,
   CREDIT_NOTE_STATUSES,
   CREDIT_NOTE_TYPES,

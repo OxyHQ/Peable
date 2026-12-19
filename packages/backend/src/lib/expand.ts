@@ -128,6 +128,8 @@ export type ExpandableType =
   | 'billing.meter'
   | 'billing.credit_type'
   | 'billing.credit_grant'
+  | 'billing.credit_reservation'
+  | 'billing.credit_balance_transaction'
   | 'entitlements.feature'
   | 'entitlements.active_entitlement'
   | 'product_feature'
@@ -249,6 +251,8 @@ const REGISTRY: Record<ExpandableType, Readonly<Record<string, TargetType>>> = {
   // Billing credits (ADR 0027 D6): a grant names its customer.
   'billing.credit_type': {},
   'billing.credit_grant': { customer: 'customer' },
+  'billing.credit_reservation': { customer: 'customer' },
+  'billing.credit_balance_transaction': { customer: 'customer' },
   'entitlements.feature': {},
   'entitlements.active_entitlement': {},
   product_feature: {},

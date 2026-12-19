@@ -15,11 +15,11 @@ Object type: `billing.credit_balance_summary`.
 | --- | --- | --- |
 | `object` | `"billing.credit_balance_summary"` |  |
 | `livemode` | boolean | `true` in live mode, `false` in test mode. |
-| `customer` | string | The customer (`cus_…`). |
+| `customer` | string \| null | The customer (`cus_…`); `null` when asked by `oxy_account` and that account has no live customer of this merchant (its balances are zero). |
 | `balances` | array of object | One entry per credit type: the one asked for, or every type the customer was ever granted, by `lookup_key`. |
 | `balances[].credit_type` | string | The credit type (`crtyp_…`). |
-| `balances[].available_balance` | string | What can be spent now: the live grants (effective, not expired, not voided) less what was spent from them. Matches `^(0\|[1-9][0-9]*)$`. |
-| `balances[].ledger_balance` | string | The live grants less what was spent from them, counting nothing held. Equal to `available_balance` until credits can be reserved. Matches `^(0\|[1-9][0-9]*)$`. |
+| `balances[].available_balance` | string | What can be reserved now: the live grants (effective, not expired, not voided) less what was settled from them and what is held on them. Matches `^(0\|[1-9][0-9]*)$`. |
+| `balances[].ledger_balance` | string | The live grants less what was settled from them, not counting holds (Stripe’s meaning): `available_balance` plus what is held. Matches `^(0\|[1-9][0-9]*)$`. |
 
 ## Example
 
