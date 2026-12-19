@@ -26,7 +26,12 @@ import { Choice } from '@/ui/Choice';
 import { FormField } from '@/ui/FormField';
 import { Section } from '@/ui/OrbitScreen';
 import { PageSkeleton } from '../ui/states';
-import { buildCollectionSettingsBody } from './collectionForm';
+import {
+  addRefuseIn,
+  buildCollectionSettingsBody,
+  isSalesRegion,
+  removeRefuseIn,
+} from './collectionForm';
 
 const upper = (value: string) => value.trim().toUpperCase();
 const firstOfMonth = () => {
@@ -58,6 +63,9 @@ export function CollectionSettings({ scope }: { scope: DashboardScope }) {
   const [line2, setLine2] = useState('');
   const [city, setCity] = useState('');
   const [taxBehavior, setTaxBehavior] = useState<TaxBehavior>('exclusive');
+  const [refuseIn, setRefuseIn] = useState<readonly string[]>([]);
+  const [refuseInEntry, setRefuseInEntry] = useState('');
+  const [refuseInError, setRefuseInError] = useState<'invalid' | 'full' | null>(null);
   const [regCountry, setRegCountry] = useState('');
   const [regState, setRegState] = useState('');
   const [regScheme, setRegScheme] = useState<TaxRegistrationScheme>('standard');
@@ -98,6 +106,7 @@ export function CollectionSettings({ scope }: { scope: DashboardScope }) {
       setLine2(loaded.head_office?.line2 ?? '');
       setCity(loaded.head_office?.city ?? '');
       setTaxBehavior(loaded.default_tax_behavior);
+      setRefuseIn(loaded.unregistered_consumer_sales.refuse_in);
     } catch (e) {
       if (current === generation.current) setError(describeError(e, t('tax.error')));
     } finally {
@@ -119,6 +128,14 @@ export function CollectionSettings({ scope }: { scope: DashboardScope }) {
     } finally {
       setBusy(false);
     }
+  }
+
+  function addRefusal(typed: string) {
+    const next = addRefuseIn(refuseIn, typed);
+    setRefuseInError(next.error);
+    if (next.error) return;
+    setRefuseIn(next.list);
+    if (typed === refuseInEntry) setRefuseInEntry('');
   }
 
   const codeOptions = codes.map((code) => ({ value: code.id, label: code.name }));
@@ -221,6 +238,74 @@ export function CollectionSettings({ scope }: { scope: DashboardScope }) {
               onChange={setDefaultTaxCode}
               disabled={locked}
             />
+            <View className="gap-3">
+              <View className="gap-1">
+                <Text variant="body-2-semibold">{t('tax.refuseIn')}</Text>
+                <Text variant="body-2-regular" className="text-muted-foreground">
+                  {t('tax.refuseInHelp')}
+                </Text>
+              </View>
+              {refuseIn.length ? (
+                refuseIn.map((entry) => (
+                  <View
+                    key={entry}
+                    className="flex-row flex-wrap items-center justify-between gap-2 py-2 border-b border-border"
+                  >
+                    <Text variant="body-2-semibold" selectable>
+                      {isSalesRegion(entry) ? t('tax.refuseInEu') : entry}
+                    </Text>
+                    <Button
+                      appearance="outline"
+                      size="sm"
+                      disabled={locked}
+                      accessibilityLabel={t('tax.refuseInRemove', { entry })}
+                      onPress={() => setRefuseIn((list) => removeRefuseIn(list, entry))}
+                    >
+                      {t('tax.remove')}
+                    </Button>
+                  </View>
+                ))
+              ) : (
+                <Text variant="body-2-regular" className="text-muted-foreground">
+                  {t('tax.refuseInEmpty')}
+                </Text>
+              )}
+              <View className="flex-row flex-wrap gap-4 items-end">
+                <View className="flex-1 min-w-48">
+                  <FormField
+                    label={t('tax.refuseInEntry')}
+                    value={refuseInEntry}
+                    onChange={(value) => {
+                      setRefuseInEntry(value);
+                      setRefuseInError(null);
+                    }}
+                    placeholder="GB"
+                    autoCapitalize="characters"
+                    invalid={refuseInError !== null}
+                    hint={
+                      refuseInError === 'full'
+                        ? t('tax.refuseInFull')
+                        : refuseInError === 'invalid'
+                          ? t('tax.refuseInInvalid')
+                          : undefined
+                    }
+                    disabled={locked}
+                  />
+                </View>
+                <Button
+                  appearance="outline"
+                  disabled={locked || !refuseInEntry.trim()}
+                  onPress={() => addRefusal(refuseInEntry)}
+                >
+                  {t('tax.refuseInAdd')}
+                </Button>
+                {refuseIn.includes('EU') ? null : (
+                  <Button appearance="outline" disabled={locked} onPress={() => addRefusal('EU')}>
+                    {t('tax.refuseInAddEu')}
+                  </Button>
+                )}
+              </View>
+            </View>
             <View className="flex-row justify-end">
               <Button
                 appearance="solid"
@@ -242,6 +327,7 @@ export function CollectionSettings({ scope }: { scope: DashboardScope }) {
                           line2,
                           defaultTaxCode,
                           taxBehavior,
+                          refuseIn,
                         }),
                       ),
                     );

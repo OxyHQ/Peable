@@ -206,5 +206,7 @@ export default {
   'error.unavailable': 'Peable अभी यह भुगतान नहीं ले सका। एक मिनट में फिर कोशिश करें।',
   'error.declined': 'कार्ड अस्वीकार कर दिया गया। दूसरा कार्ड आज़माएँ।',
   'error.retry': 'फिर से कोशिश करें',
+  'error.taxRegistrationRequired':
+    'यह व्यापारी अभी आपके स्थान पर बिक्री नहीं करता, इसलिए इस ऑर्डर का भुगतान नहीं किया जा सकता। कोई शुल्क नहीं लिया गया।',
   title: '',
 } satisfies CheckoutCatalog;

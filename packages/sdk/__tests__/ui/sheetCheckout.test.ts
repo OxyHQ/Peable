@@ -591,6 +591,32 @@ describe('failureMessage', () => {
     expect(shown(refusal)).toBe('postal code is required');
   });
 
+  test('a merchant that does not sell where the payer is reads in the payer’s language', () => {
+    const refusal = () =>
+      errorFromResponse(400, {
+        error: {
+          type: 'invalid_request_error',
+          code: 'tax_registration_required',
+          message: 'this merchant does not sell in DE until it is registered for tax there',
+          param: 'customer_details[address][country]',
+        },
+      });
+    expect(shown(refusal())).toBe(t('error.taxRegistrationRequired'));
+    expect(shown(refusal())).not.toContain('registered for tax there');
+    const spanish = failureMessage(
+      refusal(),
+      (key, values) => checkoutMessage('es-ES', key, values),
+      'Mention',
+    );
+    expect(spanish).toBe(checkoutMessage('es', 'error.taxRegistrationRequired'));
+    for (const locale of CHECKOUT_UI_LOCALES) {
+      const text = checkoutMessage(locale, 'error.taxRegistrationRequired');
+      expect(text.length).toBeGreaterThan(0);
+      if (locale !== 'en')
+        expect(text).not.toBe(checkoutMessage('en', 'error.taxRegistrationRequired'));
+    }
+  });
+
   test('every locale carries the rate-limit words, translated', () => {
     for (const locale of CHECKOUT_UI_LOCALES) {
       const text = checkoutMessage(locale, 'error.rateLimited');

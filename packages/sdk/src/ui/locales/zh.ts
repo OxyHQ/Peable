@@ -202,5 +202,7 @@ export default {
   'error.unavailable': 'Peable 目前无法处理此付款。请稍后再试。',
   'error.declined': '银行卡被拒绝。请换一张卡。',
   'error.retry': '重试',
+  'error.taxRegistrationRequired':
+    '该商家暂不向您所在的地区销售，因此无法支付此订单。未产生任何扣款。',
   title: '',
 } satisfies CheckoutCatalog;

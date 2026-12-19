@@ -208,6 +208,8 @@ const en = {
   'error.unavailable': "Peable couldn't take this payment right now. Try again in a minute.",
   'error.declined': 'The card was declined. Try another card.',
   'error.retry': 'Try again',
+  'error.taxRegistrationRequired':
+    'This merchant doesn’t sell to your location yet, so this order cannot be paid. Nothing was charged.',
   title: '',
 } as const;
 

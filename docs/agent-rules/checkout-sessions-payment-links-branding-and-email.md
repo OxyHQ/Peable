@@ -101,7 +101,9 @@ rules, each of which is easy to undo:
   `customer_details[address][country]`, with automatic tax on (placed by the
   billing country, once given) or off (the billing address if collected, else
   the connection's country; nothing places them → refused). The hosted checkout
-  shows its own localized `taxRegistrationRequired` at that field.
+  shows its own localized `taxRegistrationRequired` at that field, and
+  `PeableSheetCheckout` its own `error.taxRegistrationRequired` (same words),
+  never the gateway's English sentence.
 - **Public confirm is idempotent by the session, not by a header.** The card
   payment is keyed `checkout:<cs>:<amount>` (a cancelled one is skipped to
   `…:after:<pi>`, as a retired FairCoin one is), a session that already links a

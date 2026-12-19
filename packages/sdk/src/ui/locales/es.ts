@@ -211,5 +211,7 @@ export default {
   'error.unavailable': 'Peable no puede aceptar este pago ahora. Vuelve a intentarlo en un minuto.',
   'error.declined': 'La tarjeta fue rechazada. Prueba con otra tarjeta.',
   'error.retry': 'Reintentar',
+  'error.taxRegistrationRequired':
+    'Este comercio aún no vende en tu ubicación, así que este pedido no se puede pagar. No se ha cobrado nada.',
   title: '',
 } satisfies CheckoutCatalog;

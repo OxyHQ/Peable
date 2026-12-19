@@ -213,5 +213,7 @@ export default {
     'Peable tidak dapat menerima pembayaran ini sekarang. Coba lagi sebentar lagi.',
   'error.declined': 'Kartu ditolak. Coba kartu lain.',
   'error.retry': 'Coba lagi',
+  'error.taxRegistrationRequired':
+    'Penjual ini belum berjualan ke lokasi Anda, sehingga pesanan ini tidak dapat dibayar. Tidak ada yang ditagih.',
   title: '',
 } satisfies CheckoutCatalog;
