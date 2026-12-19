@@ -52,6 +52,14 @@ generated: "by bun run generate:api-docs from docs/openapi.json; do not edit"
 | `recurring[meter]` | string | Required with `usage_type: 'metered'`: the meter (`mtr_…`) it bills. 1–255 characters. |
 | `tax_behavior` | string | Default `unspecified`. One of `inclusive`, `exclusive`, `unspecified`. |
 | `currency_options` | map of object | What the price charges in other currencies, keyed by uppercase fiat code (never the price's own, never `FAIR`). Per-unit, non-metered fiat prices only; fixed once created. |
+| `credit_grant` | object |  |
+| `credit_grant[credit_type]` **required** | string | The credit type: its id (`crtyp_…`) or its `lookup_key` (`gemies_credit`). 1–255 characters. |
+| `credit_grant[amount]` **required** | string | Units granted per unit sold (× the quantity bought). Matches `^[1-9][0-9]{0,29}$`. |
+| `credit_grant[category]` | string | Default `paid`. One of `paid`, `promotional`. |
+| `credit_grant[expires_after]` | object \| null | How long the credits last, from the payment (a recurring price: from its period's start); `interval_count` defaults to 1. Absent or `null`: a one-time price's never lapse, a recurring price's lapse at the period's end. |
+| `credit_grant[expires_after][interval]` **required** | string | One of `day`, `week`, `month`, `year`. |
+| `credit_grant[expires_after][interval_count]` | integer | Between 1 and 2147483647. |
+| `credit_grant[priority]` | integer | Default 50. Between 0 and 100. |
 | `product` **required** | string | 1–255 characters. |
 | `lookup_key` | string | 1–200 characters. |
 | `transfer_lookup_key` | boolean | Move `lookup_key` here from the price that holds it. |
@@ -86,6 +94,7 @@ Returns [Price](/reference/objects/price).
   },
   "tax_behavior": "inclusive",
   "lookup_key": "plus_monthly",
+  "credit_grant": null,
   "nickname": "Plus, monthly",
   "metadata": {},
   "created": 1793750400
@@ -167,6 +176,7 @@ A list (`object: "list"`) whose `data` holds [Price](/reference/objects/price) o
       },
       "tax_behavior": "inclusive",
       "lookup_key": "plus_monthly",
+      "credit_grant": null,
       "nickname": "Plus, monthly",
       "metadata": {},
       "created": 1793750400
@@ -225,6 +235,7 @@ Returns [Price](/reference/objects/price).
   },
   "tax_behavior": "inclusive",
   "lookup_key": "plus_monthly",
+  "credit_grant": null,
   "nickname": "Plus, monthly",
   "metadata": {},
   "created": 1793750400
@@ -293,6 +304,7 @@ Returns [Price](/reference/objects/price).
   },
   "tax_behavior": "inclusive",
   "lookup_key": "plus_monthly",
+  "credit_grant": null,
   "nickname": "Plus, monthly",
   "metadata": {},
   "created": 1793750400
@@ -363,6 +375,7 @@ A search result (`object: "search_result"`) whose `data` holds [Price](/referenc
       },
       "tax_behavior": "inclusive",
       "lookup_key": "plus_monthly",
+      "credit_grant": null,
       "nickname": "Plus, monthly",
       "metadata": {},
       "created": 1793750400

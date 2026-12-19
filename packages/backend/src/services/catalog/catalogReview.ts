@@ -203,6 +203,7 @@ const KINDS = {
       createPriceIn(tx, merchant, {
         product: body.product,
         shape: body.shape,
+        creditGrant: body.creditGrant,
         active: body.active ?? true,
         lookupKey: body.lookup_key ?? null,
         transferLookupKey: body.transfer_lookup_key ?? false,

@@ -41,6 +41,7 @@ import { type DatabaseOrTransaction, getDb, type Transaction } from '../../db/po
 import { newId } from '../../lib/ids';
 import { toUnix, toUnixOrNull } from '../../lib/time';
 import { createRefund } from '../refunds/refundService';
+import { voidCreditsPaidBackOnInvoice } from './paidCredits';
 import { reverseTaxTransaction } from '../tax/taxService';
 import { kickWebhookOutbox } from '../webhookOutbox';
 import { BillingEngineError, invalid, missing } from './errors';
@@ -526,6 +527,9 @@ export async function issueCreditNoteIn(
     }
     await reverseInvoiceTax(tx, invoice, row.publicId, planned.total, now);
   }
+  // What it credits of a paid line takes back that line's unconsumed
+  // credits (ADR 0027 D6); a note that refunds counts once its refund succeeds.
+  await voidCreditsPaidBackOnInvoice(tx, invoice);
   const [dto] = await renderCreditNotes(tx, [row]);
   if (dto) await recordBillingEvent(tx, merchant.id, 'credit_note.created', dto);
   return row;

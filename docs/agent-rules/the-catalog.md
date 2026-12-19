@@ -14,7 +14,17 @@ charges**: written with the price (`insertPrice`, table
 `price_currency_options`) and never updated — a new option or amount is a new
 price that takes the lookup key. Only a per-unit, non-metered fiat price has
 them, keyed by uppercase fiat codes other than its own (never `FAIR`); the wire
-includes them only on `expand[]=currency_options`. **Amounts come from `services/catalog/pricing.ts` only** (pure,
+includes them only on `expand[]=currency_options`. **A price's `credit_grant`
+(ADR 0027 D6, Peable extension) is part of what it sells**: `{ credit_type,
+amount, category, expires_after, priority }`, units of the merchant's credit
+type (named by id or `lookup_key`) per unit sold, written with the price
+(`insertPrice`, table `price_credit_grants`) and never updated — different
+credits are a new price. A tiered price cannot carry one (a unit's worth in
+credits must not depend on how many were bought) nor can a metered one (it
+bills usage after the period: no unit is sold); `price_data` and
+`default_price_data` take none. Under catalog review it is part of the frozen
+`create_price` request and its dry run. What paying for it grants is the
+billing engine's (`paidCredits.ts`, see the billing engine rules). **Amounts come from `services/catalog/pricing.ts` only** (pure,
 bigint, half-up percent discounts, Stripe's graduated/volume tiers): checkout,
 invoices and renewals must call it, never re-derive; the amount in another
 currency is `priceInCurrency` / `pricingPriceInCurrency`, which refuses a

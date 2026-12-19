@@ -21,6 +21,11 @@ rules, each of which is easy to undo:
   tax when it is paid (`commitInvoiceTax`). Committing both counted the sale
   twice in the tax report (fixed 2026-12-19; `bun run --cwd packages/backend
   tax:duplicate-session-report` counts what sessions recorded before, read-only).
+  Credits follow the same rule (ADR 0027 D6): a PAYMENT session grants its
+  lines' price `credit_grant`s in the transaction that makes it paid
+  (`grantCreditsForPaidSession`, once per line), a subscription session's
+  first invoice grants them, and a session that sells credits creates its
+  customer at completion even under `customer_creation: if_required`.
 
 - **An order charges in ONE currency, chosen at create (ADR 0027 D10).**
   `currency` (strict: a catalog price without it is refused by its line), else

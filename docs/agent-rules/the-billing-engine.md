@@ -123,15 +123,18 @@ gives a customer `amount` units of one type.
   spent outside the merchant's apps. No credit code creates a payment, charge,
   transfer, money-ledger entry or FairCoin address, and no money code reads a
   credit. Keep it that way: a refund that must take credits back voids the
-  grant in the refund's transaction (later slice), it never pays credits out.
+  grant in the refund's transaction (`paidCredits.ts`), it never pays credits
+  out, and the money code only CALLS the credit hooks (below).
 - **An amount is a whole number of the type's units**, a base-unit string
   handled as `bigint` or `numeric`, never a float. A grant's `amount` never
-  changes; only `expires_at`, `voided_at` and `metadata` do.
+  changes; only `expires_at`, `voided_at`, `amount_voided` (a refund's or a
+  credit note's) and `metadata` do.
 - **The balance is one formula** over the LIVE grants — effective
   (`effective_at <= now`), not lapsed (`expires_at` null or after now), not
   voided — where `now` is `engineNow` on the customer's clock:
-  `ledger_balance` = Σ (`amount` − settled from it), `available_balance` =
-  that less what is held on it (`liveCreditBalances`). Priorities order
+  `ledger_balance` = Σ (`amount` − `amount_voided` − settled from it),
+  `available_balance` = that less what is held on it (`liveCreditBalances`;
+  a spend's remainder, `spendableGrants`, subtracts `amount_voided` too). Priorities order
   spending and never change a sum. Spending is recorded against specific
   grants (`credit_balance_transactions`), so a grant that lapses takes only its
   unspent remainder with it.
@@ -186,6 +189,43 @@ gives a customer `amount` units of one type.
   merchant for ever**, on top of the `Idempotency-Key` header: a reserve with
   a used key answers that reservation (any status) when customer, type and
   amount match, and `credit_reservation_key_reused` otherwise.
+- **A price's `credit_grant` grants when what sold it is PAID, in the
+  transaction that records the payment, once per line**
+  (`services/billingEngine/paidCredits.ts`). A payment-mode Checkout Session
+  becoming `paid` (`completion.ts`, both the completing and the
+  `unpaid → paid` branch) grants `amount` × each line's quantity; a session
+  that sells credits creates its customer as `customer_creation: always`
+  would. A subscription-mode session grants nothing itself: its charge is its
+  first invoice's payment. An invoice becoming `paid` (`markInvoicePaid`, the
+  one place) grants for each line whose price carries one and that charges —
+  not a proration, a positive amount and quantity; a recurring price's line is
+  period-bound (live until the line's `period_end`, or `expires_after` from its
+  `period_start`), a one-time price's never lapses unless `expires_after` (from
+  the payment). The grant names its line (`source_invoice_line_item_id` |
+  `source_checkout_session_line_item_id`, a partial unique index each), so a
+  retried completion or a replayed payment event inserts nothing and records
+  no event. `source` on the wire names the line and its invoice or session.
+- **What pays a buyer back voids the UNCONSUMED part of what they bought, never
+  more, never brought back.** Per grant, `target = floor(amount × credited /
+  net(line)) + floor(amount × refunded / paid)`, capped at `amount`: `credited`
+  is the line's amount on the invoice's ISSUED credit notes (a note that
+  refunds counts once its refund succeeded, matched by `refund_id` or by
+  `external_ref` = the note's id), `refunded` the payment's SUCCEEDED refunds
+  no credit note made (pro rata over every line of the order), `paid` its
+  `amount_received`. `amount_voided` moves up towards `target` by at most the
+  grant's unconsumed rest (`amount` − voided − settled − held by a `held`
+  reservation: credits in flight count as consumed), under the grant's row
+  lock (id order, after the payment's own locks; credit code never takes a
+  money lock) with the rest read in a later statement, the spending rule.
+  When `target` reaches `amount` the grant is also voided (`voided_at`), so
+  what a live hold returns later is gone too. The formula is over totals, so
+  it is idempotent and runs wherever money goes back: `emitRefundEvents` when
+  a refund reaches `succeeded` (every refund, ours or imported, a withdrawal's
+  included), `createCreditNote` in its transaction, and after an invoice's
+  grants are made (a pre-payment note voids at once). A refund that later
+  fails, a voided credit note or a lost dispute never brings credits back
+  (nor does a dispute void them: it is not a refund). Each move records
+  `billing.credit_grant.updated` with `previous_attributes`.
 - **`oxy_account` names the customer** on the balance and the reserve
   (`customerNamedBy`): the merchant's live customer of that account, or none —
   zero balances, `insufficient_credits`. A reserve by `oxy_account` needs the

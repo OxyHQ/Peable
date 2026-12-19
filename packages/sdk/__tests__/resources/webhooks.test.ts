@@ -478,6 +478,7 @@ const price: Price = {
   recurring: { interval: 'month', interval_count: 1, usage_type: 'licensed', meter: null },
   tax_behavior: 'exclusive',
   lookup_key: 'plus_monthly',
+  credit_grant: null,
   nickname: null,
   metadata: {},
   created: EVENT.created,

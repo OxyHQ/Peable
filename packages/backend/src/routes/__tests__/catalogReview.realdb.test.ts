@@ -266,6 +266,46 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('catalog review (ADR 0027 D11)', () => 
     expect(must(approval).data.object).toMatchObject({ status: 'approved', result: priceId });
   });
 
+  test("a price's credit_grant is frozen in its proposal and applies with it (ADR 0027 D6)", async () => {
+    const creditType = expectStatus(
+      await api('POST', '/v1/billing/credit_types', {
+        lookup_key: 'mention_credit',
+        name: 'Mention credits',
+      }),
+      200,
+    );
+    await requireReview();
+    const grant = { credit_type: 'mention_credit', amount: '500', expires_after: null };
+    // A credit type the merchant does not have is refused when proposed.
+    expectStatus(
+      await orbit(
+        ALICE,
+        'POST',
+        '/prices',
+        newPrice({ credit_grant: { ...grant, credit_type: 'nope' } }),
+      ),
+      400,
+      'resource_missing',
+    );
+    const proposed = expectStatus(
+      await orbit(ALICE, 'POST', '/prices', newPrice({ credit_grant: grant })),
+      202,
+    );
+    expect(proposed.request).toEqual(newPrice({ credit_grant: grant }));
+    const approved = expectStatus(
+      await orbit(BOB, 'POST', `/catalog_change_proposals/${String(proposed.id)}/approve`),
+      200,
+    );
+    const price = expectStatus(await api('GET', `/v1/prices/${String(approved.result)}`), 200);
+    expect(price.credit_grant).toEqual({
+      credit_type: creditType.id,
+      amount: '500',
+      category: 'paid',
+      expires_after: null,
+      priority: 50,
+    });
+  });
+
   test('the database refuses an approval by the proposer, whatever the code does', async () => {
     await requireReview();
     const proposed = expectStatus(await orbit(ALICE, 'POST', '/prices', newPrice()), 202);

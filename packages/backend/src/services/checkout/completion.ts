@@ -19,7 +19,9 @@
  * sessions counted (deactivating it at its limit), a customer created when
  * `customer_creation: always`, and the checkout confirmation email queued.
  * When the session becomes PAID, its Peable Tax calculation becomes a committed
- * tax transaction.
+ * tax transaction, and a payment-mode session grants the credits its prices
+ * carry (`paidCredits.ts`, ADR 0027 D6; a session that sells credits creates
+ * its customer as `customer_creation: always` would).
  */
 import type { CheckoutLocale } from '@peable.to/shared-types';
 import { copyImmediatePerformanceConsent } from '../../db/billingEngine/withdrawalRepository';
@@ -54,6 +56,7 @@ import { kickWebhookOutbox } from '../webhookOutbox';
 import { recordLinkUpdated } from './linkService';
 import { subscriptionCheckoutFulfiller } from './subscriptionFulfiller';
 import { isRetiredReservation } from '../faircoin/retired';
+import { grantCreditsForPaidSession, sessionSellsCredits } from '../billingEngine/paidCredits';
 
 type CheckoutEventType =
   | 'checkout.session.completed'
@@ -111,6 +114,43 @@ export function checkoutCustomerLocales(
   return locale ? [locale] : [];
 }
 
+/** The session's customer, created from what the payer entered when it has none. */
+async function withCustomer(
+  tx: DatabaseOrTransaction,
+  row: CheckoutSessionRow,
+): Promise<CheckoutSessionRow> {
+  if (row.customerId !== null) return row;
+  const email = row.customerEmail ?? row.customerDetails?.email ?? null;
+  const customer = await insertCustomer(tx, {
+    publicId: newId('cus'),
+    merchantId: row.merchantId,
+    metadata: {},
+    email,
+    name: row.customerDetails?.name ?? null,
+    phone: row.customerDetails?.phone ?? null,
+    address: row.customerDetails?.address ?? null,
+    preferredLocales: checkoutCustomerLocales(row),
+  });
+  await recordEvent(tx, {
+    merchantId: row.merchantId,
+    type: 'customer.created',
+    object: toCustomerDTO(customer),
+  });
+  return (await setSessionCustomer(tx, row.id, customer.id)) ?? row;
+}
+
+/**
+ * A session that sells credits needs a customer to grant them to (ADR 0027
+ * D6): `if_required` makes one, as `always` does.
+ */
+async function withCustomerForCredits(
+  tx: DatabaseOrTransaction,
+  row: CheckoutSessionRow,
+): Promise<CheckoutSessionRow> {
+  if (row.customerId !== null || !(await sessionSellsCredits(tx, row))) return row;
+  return withCustomer(tx, row);
+}
+
 /** Everything a completion carries, after `open → complete` was written. */
 async function finalizeCompletion(
   tx: DatabaseOrTransaction,
@@ -130,25 +170,8 @@ async function finalizeCompletion(
     const counted = await countLinkCompletion(tx, row.paymentLinkId);
     if (counted?.deactivated) await recordLinkUpdated(tx, counted.row, { active: true });
   }
-  if (row.customerId === null && row.customerCreation === 'always') {
-    const email = row.customerEmail ?? row.customerDetails?.email ?? null;
-    const customer = await insertCustomer(tx, {
-      publicId: newId('cus'),
-      merchantId: row.merchantId,
-      metadata: {},
-      email,
-      name: row.customerDetails?.name ?? null,
-      phone: row.customerDetails?.phone ?? null,
-      address: row.customerDetails?.address ?? null,
-      preferredLocales: checkoutCustomerLocales(row),
-    });
-    await recordEvent(tx, {
-      merchantId: row.merchantId,
-      type: 'customer.created',
-      object: toCustomerDTO(customer),
-    });
-    row = (await setSessionCustomer(tx, row.id, customer.id)) ?? row;
-  }
+  if (row.customerCreation === 'always') row = await withCustomer(tx, row);
+  else row = await withCustomerForCredits(tx, row);
   // The payer's immediate-performance request goes with the payment (and,
   // through the fulfiller, the subscription) a later withdrawal reads it from
   // (ADR 0027 D9).
@@ -178,6 +201,8 @@ async function finalizeCompletion(
   // report. A payment session's charge has no invoice: the session records it.
   if (row.paymentStatus === 'paid' && row.mode === 'payment') {
     await commitSessionTax(tx, row, rail);
+    // The credits its prices grant, with the payment (ADR 0027 D6).
+    await grantCreditsForPaidSession(tx, row);
   }
   await recordSessionEvent(tx, row, 'checkout.session.completed', { status: 'open' });
   await enqueueCheckoutConfirmation(tx, row);
@@ -207,6 +232,8 @@ export async function followIntentForCheckout(
         const paid = await markSessionPaid(tx, session.id);
         if (paid) {
           await commitSessionTax(tx, paid, intent.rail);
+          // Completed before it sold credits needed a customer: one now.
+          await grantCreditsForPaidSession(tx, await withCustomerForCredits(tx, paid));
           if (intent.rail === 'faircoin') {
             await recordSessionEvent(tx, paid, 'checkout.session.async_payment_succeeded', {
               payment_status: 'unpaid',
