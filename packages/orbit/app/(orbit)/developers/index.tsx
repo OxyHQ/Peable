@@ -11,7 +11,7 @@ import type {
   WebhookEvent,
 } from '@peable.to/shared-types';
 import { Badge } from '@oxy.so/bloom/badge';
-import { Button, LinkButton } from '@oxy.so/bloom/button';
+import { Button } from '@oxy.so/bloom/button';
 import { EmptyState } from '@oxy.so/bloom/empty-state';
 import {
   SegmentedControl,
@@ -332,13 +332,15 @@ function EventRow({ event }: { event: WebhookEvent }) {
   return (
     <View className="gap-1 py-3 border-b border-border">
       <View className="flex-row flex-wrap items-center gap-2">
-        <LinkButton
+        <Button
+          appearance="plain"
+          linkTone="primary"
           size="sm"
           accessibilityLabel={`${t('developers.event')} ${event.id}`}
           onPress={() => router.push(eventPath(event.id))}
         >
           {event.type}
-        </LinkButton>
+        </Button>
         <Text variant="caption-1-regular" className="text-muted-foreground">
           {formatInstant(event.created)}
         </Text>
@@ -348,13 +350,15 @@ function EventRow({ event }: { event: WebhookEvent }) {
           {event.id}
         </Text>
         {event.request.id ? (
-          <LinkButton
+          <Button
+            appearance="plain"
+            linkTone="primary"
             size="sm"
             accessibilityLabel={t('developers.event.request', { id: event.request.id })}
             onPress={() => router.push(requestLogPath(event.request.id ?? ''))}
           >
             {t('developers.event.request', { id: event.request.id })}
-          </LinkButton>
+          </Button>
         ) : null}
       </View>
     </View>
@@ -449,13 +453,15 @@ function RequestLogRow({ log }: { log: RequestLog }) {
       <Text variant="caption-1-regular" className="text-muted-foreground">
         {formatInstant(log.created)}
       </Text>
-      <LinkButton
+      <Button
+        appearance="plain"
+        linkTone="primary"
         size="sm"
         accessibilityLabel={`${t('developers.logs.request')} ${log.id}`}
         onPress={() => router.push(requestLogPath(log.id))}
       >
         {log.id}
-      </LinkButton>
+      </Button>
     </View>
   );
 }

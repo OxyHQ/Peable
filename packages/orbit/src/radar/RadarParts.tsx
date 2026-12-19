@@ -8,7 +8,7 @@ import type {
   Review,
 } from '@peable.to/shared-types';
 import { Badge } from '@oxy.so/bloom/badge';
-import { LinkButton } from '@oxy.so/bloom/button';
+import { Button } from '@oxy.so/bloom/button';
 import { Text } from '@oxy.so/bloom/typography';
 import type { DashboardScope } from '../api/dashboard';
 import { formatInstant } from '../format/time';
@@ -66,13 +66,15 @@ export function ReviewStatusBadge({ review }: { review: Pick<Review, 'open' | 'c
 export function PaymentLink({ id }: { id: string }) {
   const router = useRouter();
   return (
-    <LinkButton
+    <Button
+      appearance="plain"
+      linkTone="primary"
       size="sm"
       accessibilityLabel={`${t('payment.title')} ${id}`}
       onPress={() => router.push({ pathname: '/payments/[id]', params: { id } })}
     >
       {id}
-    </LinkButton>
+    </Button>
   );
 }
 
@@ -80,13 +82,15 @@ export function PaymentLink({ id }: { id: string }) {
 export function RuleLink({ id, version }: { id: string; version: number }) {
   const router = useRouter();
   return (
-    <LinkButton
+    <Button
+      appearance="plain"
+      linkTone="primary"
       size="sm"
       accessibilityLabel={`${t('radar.rule.title')} ${id}`}
       onPress={() => router.push({ pathname: '/radar/[id]', params: { id } })}
     >
       {t('radar.ruleVersion', { id, version })}
-    </LinkButton>
+    </Button>
   );
 }
 
@@ -107,13 +111,15 @@ export function FactReference({ onInsert }: { onInsert?: (fact: RadarFact) => vo
           className="flex-row flex-wrap items-center gap-x-3 gap-y-1 py-1.5 border-b border-border"
         >
           {onInsert ? (
-            <LinkButton
+            <Button
+              appearance="plain"
+              linkTone="primary"
               size="sm"
               accessibilityLabel={t('radar.facts.insert', { fact })}
               onPress={() => onInsert(fact)}
             >
               {`:${fact}:`}
-            </LinkButton>
+            </Button>
           ) : (
             <Text variant="body-2-regular" selectable className="font-mono">
               {`:${fact}:`}
@@ -211,13 +217,15 @@ export function PaymentRisk({ scope, payment }: { scope: DashboardScope; payment
       {reviewId ? (
         <View className="flex-row flex-wrap items-center gap-2 pb-2">
           <Text variant="body-2-medium">{t('radar.payment.review')}</Text>
-          <LinkButton
+          <Button
+            appearance="plain"
+            linkTone="primary"
             size="sm"
             accessibilityLabel={`${t('review.title')} ${reviewId}`}
             onPress={() => router.push({ pathname: '/reviews/[id]', params: { id: reviewId } })}
           >
             {reviewId}
-          </LinkButton>
+          </Button>
         </View>
       ) : null}
       {body}

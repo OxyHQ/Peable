@@ -35,7 +35,7 @@
 
 import { useCallback, useState } from 'react';
 import { View, Text, ActivityIndicator, Platform, Linking, ScrollView } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import Constants from 'expo-constants';
 import { useAuth } from '@oxy.so/services/ui/client';
@@ -50,7 +50,7 @@ import { oxyServices } from '../../src/services/oxy-services';
 import { reserveNextSocialAddress, KeylessRecipientError } from '../../src/services/gateway-client';
 import { useWalletStore } from '../../src/wallet/wallet-store';
 import { useTabScreenBottomInset } from '../../src/ui/navigation/tabs';
-import { parseProfileHandle } from '../../src/pay/profile-handle';
+import { lowercaseProfileHandle, parseProfileHandle } from '../../src/pay/profile-handle';
 import { decideProfilePayAction } from '../../src/pay/profile-route';
 import { FONT_PHUDU_BLACK } from '../../src/utils/fonts';
 import { t } from '../../src/i18n';
@@ -76,7 +76,10 @@ function appScheme(): string | null {
 export default function ProfileRoute() {
   const params = useLocalSearchParams<{ username?: string | string[] }>();
   const handle = parseProfileHandle(params.username);
+  const lowercase = lowercaseProfileHandle(params.username);
 
+  // A username is lowercase: `/@Nate_99` is `/@nate_99` (oxy ADR 0074).
+  if (lowercase !== null) return <Redirect href={`/@${lowercase}`} />;
   // Not an `@handle`: this route is also the catch-all for unknown
   // single-segment URLs, and those are 404s, not profiles.
   if (handle === null) return <NotFoundScreen />;

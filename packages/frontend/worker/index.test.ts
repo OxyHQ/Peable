@@ -54,7 +54,7 @@ const ROUTES = [
   '/connect/some-onboarding_token.v1',
   '/@john',
   '/%40john',
-  '/@Nate_99/',
+  '/@nate_99/',
 ];
 
 const UNKNOWN = [
@@ -76,6 +76,17 @@ const UNKNOWN = [
   '/sw.js',
   '/+not-found',
 ];
+
+describe('a profile URL with a capital', () => {
+  test.each([
+    ['/@Nate_99/', '/@nate_99'],
+    ['/%40Nate_99?ref=x', '/@nate_99?ref=x'],
+  ])('%s is a 301 to %s', async (path, location) => {
+    const { response } = await serve(path);
+    expect(response.status).toBe(301);
+    expect(response.headers.get('location')).toBe(location);
+  });
+});
 
 describe('redirects', () => {
   for (const [path, location] of [

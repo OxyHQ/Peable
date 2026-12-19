@@ -2,7 +2,7 @@ import { View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import type { PaymentIntent } from '@peable.to/shared-types';
-import { LinkButton } from '@oxy.so/bloom/button';
+import { Button } from '@oxy.so/bloom/button';
 import { Text } from '@oxy.so/bloom/typography';
 import { dashboardApi } from '@/api/client';
 import type { DashboardScope } from '@/api/dashboard';
@@ -95,24 +95,28 @@ function PaymentEvents({ scope, payment }: { scope: DashboardScope; payment: Pay
         key={event.id}
         className="flex-row flex-wrap items-center gap-x-3 gap-y-1 py-2 border-b border-border"
       >
-        <LinkButton
+        <Button
+          appearance="plain"
+          linkTone="primary"
           size="sm"
           accessibilityLabel={`${t('developers.event')} ${event.id}`}
           onPress={() => router.push(eventPath(event.id))}
         >
           {event.type}
-        </LinkButton>
+        </Button>
         <Text variant="caption-1-regular" className="text-muted-foreground">
           {formatInstant(event.created)}
         </Text>
         {event.request.id ? (
-          <LinkButton
+          <Button
+            appearance="plain"
+            linkTone="primary"
             size="sm"
             accessibilityLabel={t('developers.event.request', { id: event.request.id })}
             onPress={() => router.push(requestLogPath(event.request.id ?? ''))}
           >
             {t('developers.event.request', { id: event.request.id })}
-          </LinkButton>
+          </Button>
         ) : (
           <Text variant="caption-1-regular" className="text-muted-foreground">
             {t('payment.events.noRequest')}

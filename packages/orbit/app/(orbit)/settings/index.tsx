@@ -3,7 +3,7 @@ import { View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Merchant } from '@peable.to/shared-types';
-import { Button, LinkButton } from '@oxy.so/bloom/button';
+import { Button } from '@oxy.so/bloom/button';
 import { toast } from '@oxy.so/bloom/toast';
 import { Text } from '@oxy.so/bloom/typography';
 import { dashboardApi } from '@/api/client';
@@ -40,9 +40,14 @@ function BrandingPointer() {
       <Text variant="caption-1-regular" className="text-muted-foreground">
         {t('settings.brandingPointer')}
       </Text>
-      <LinkButton size="sm" onPress={() => router.push('/branding')}>
+      <Button
+        appearance="plain"
+        linkTone="primary"
+        size="sm"
+        onPress={() => router.push('/branding')}
+      >
         {t('settings.brandingOpen')}
-      </LinkButton>
+      </Button>
     </View>
   );
 }
