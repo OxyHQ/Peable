@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNull, lte, or, type SQL, sql } from 'drizzle-orm';
 import { uuidv7 } from '@oxy.so/db';
 import type {
   CreditBalanceTransactionType,
@@ -515,6 +515,8 @@ export async function listCreditBalanceTransactions(
     readonly creditTypeId?: string | undefined;
     readonly creditGrantId?: string | undefined;
     readonly creditReservationId?: string | undefined;
+    /** An app scope's predicate (`creditBalanceTransactionsInScope`, ADR 0027 D2). */
+    readonly scope?: SQL | undefined;
   },
 ): Promise<{ data: CreditBalanceTransactionRow[]; hasMore: boolean }> {
   const walk = keyset(
@@ -528,6 +530,7 @@ export async function listCreditBalanceTransactions(
     .where(
       and(
         eq(creditBalanceTransactions.merchantId, filters.merchantId),
+        filters.scope,
         filters.customerId !== undefined
           ? eq(creditBalanceTransactions.customerId, filters.customerId)
           : undefined,

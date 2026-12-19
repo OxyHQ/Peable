@@ -4,6 +4,7 @@ import type { DatabaseOrTransaction } from './postgres';
 import type { AppScope } from '../lib/appScope';
 import {
   checkoutSessions,
+  creditBalanceTransactions,
   creditGrants,
   creditReservations,
   creditTypes,
@@ -56,6 +57,15 @@ export function creditGrantsInScope(scope: AppScope): SQL | undefined {
     scope,
     (app) =>
       sql`exists (select 1 from credit_types scope_t where scope_t.id = ${creditGrants.creditTypeId} and scope_t.app = ${app})`,
+  );
+}
+
+/** Credit balance transactions (the ledger): their credit type's. */
+export function creditBalanceTransactionsInScope(scope: AppScope): SQL | undefined {
+  return scoped(
+    scope,
+    (app) =>
+      sql`exists (select 1 from credit_types scope_t where scope_t.id = ${creditBalanceTransactions.creditTypeId} and scope_t.app = ${app})`,
   );
 }
 

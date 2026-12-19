@@ -308,7 +308,6 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('app scopes on the Oxy merchant (ADR 00
         ['GET', '/v1/coupons'],
         ['GET', '/v1/entitlements/features'],
         ['POST', '/v1/subscriptions', { customer: 'cus_x', items: [] }],
-        ['GET', '/v1/billing/credit_balance_transactions'],
       ];
       for (const [method, path, body] of outside) {
         const answer = await call('gemies', method, path, body);
@@ -514,6 +513,25 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('app scopes on the Oxy merchant (ADR 00
       await ok('gemies', 'POST', `/v1/billing/credit_reservations/${gHold.id}/settle`, {
         amount: '10',
       });
+      // Each app reads its own part of the ledger (coordinator, 2026-12-19).
+      const gLedger = (await ok('gemies', 'GET', '/v1/billing/credit_balance_transactions'))
+        .data as Json[];
+      expect(gLedger.length).toBeGreaterThan(0);
+      expect(gLedger.every((row) => row.credit_type === gType.id)).toBe(true);
+      const mLedger = (await ok('mention', 'GET', '/v1/billing/credit_balance_transactions'))
+        .data as Json[];
+      expect(mLedger.every((row) => row.credit_type === mType.id)).toBe(true);
+      const [mRow] = mLedger;
+      if (mRow) {
+        refused(
+          await call('gemies', 'GET', `/v1/billing/credit_balance_transactions/${mRow.id}`),
+          404,
+          'resource_missing',
+        );
+        expect(
+          (await ok('mention', 'GET', `/v1/billing/credit_balance_transactions/${mRow.id}`)).id,
+        ).toBe(mRow.id);
+      }
 
       const balances = await ok(
         'gemies',
@@ -710,6 +728,91 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('app scopes on the Oxy merchant (ADR 00
         404,
         'resource_missing',
       );
+
+      // An app cancels its own subscription, never another app's or a mixed one
+      // (coordinator, 2026-12-19); withdrawing follows the same rule.
+      refused(
+        await call('gemies', 'DELETE', `/v1/subscriptions/${mSub.id}`),
+        404,
+        'resource_missing',
+      );
+      refused(
+        await call('gemies', 'DELETE', `/v1/subscriptions/${both.id}`),
+        404,
+        'resource_missing',
+      );
+      refused(
+        await call('gemies', 'POST', `/v1/subscriptions/${mSub.id}/withdraw`, {}),
+        404,
+        'resource_missing',
+      );
+      const canceled = await ok('gemies', 'DELETE', `/v1/subscriptions/${gSub.id}`);
+      expect(canceled.status).toBe('canceled');
+      expect((await ok('mention', 'GET', `/v1/subscriptions/${mSub.id}`)).status).not.toBe(
+        'canceled',
+      );
+    });
+
+    test("a scope's checkout takes only coupons limited to its own products", async () => {
+      // One-time prices: a payment-mode order.
+      const oneTime = async (caller: Caller, name: string) => {
+        const product = await ok(caller, 'POST', '/v1/products', { name });
+        const price = await ok(caller, 'POST', '/v1/prices', {
+          product: product.id,
+          currency: 'EUR',
+          unit_amount: '500',
+        });
+        return { product, price };
+      };
+      const g = await oneTime('gemies', 'Gemies pack');
+      const m = await oneTime('mention', 'Mention boost');
+      const coupon = (body: Json) => ok('oxy', 'POST', '/v1/coupons', { percent_off: 10, ...body });
+      const everywhere = await coupon({});
+      const gOnly = await coupon({ applies_to: { products: [g.product.id] } });
+      const mOnly = await coupon({ applies_to: { products: [m.product.id] } });
+      // A scoped caller may not name discounts at all (#394); the rule below is
+      // the coupon's own, checked whoever creates the order.
+      const created = await ok('oxy', 'POST', '/v1/checkout_sessions', {
+        success_url: 'https://gemies.example/done',
+        line_items: [{ price: g.price.id, quantity: 1 }],
+        discounts: [{ coupon: gOnly.id }],
+      });
+      expect(created.discounts).toEqual([{ coupon: gOnly.id, promotion_code: null }]);
+      for (const refusedCoupon of [everywhere.id, mOnly.id]) {
+        const answer = await call('oxy', 'POST', '/v1/checkout_sessions', {
+          success_url: 'https://gemies.example/done',
+          line_items: [{ price: g.price.id, quantity: 1 }],
+          discounts: [{ coupon: refusedCoupon }],
+        });
+        refused(answer, 400, 'coupon_not_applicable');
+        expect(answer.json.error.param).toBe('discounts[0][coupon]');
+      }
+
+      // The payer typing a code on the app's own order: the same rule.
+      await ok('oxy', 'POST', '/v1/promotion_codes', { coupon: everywhere.id, code: 'ALL10' });
+      await ok('oxy', 'POST', '/v1/promotion_codes', { coupon: gOnly.id, code: 'GEMIES10' });
+      const order = await ok('gemies', 'POST', '/v1/checkout_sessions', {
+        success_url: 'https://gemies.example/done',
+        line_items: [{ price: g.price.id, quantity: 1 }],
+        allow_promotion_codes: true,
+      });
+      const secret = decodeURIComponent(String(order.url).split('#cs=')[1] ?? '');
+      const typed = async (code: string) => {
+        const response = await fetch(`${baseUrl}/v1/checkout_sessions/${order.id}/public`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Peable-Client-Secret': secret },
+          body: JSON.stringify({ promotion_code: code }),
+        });
+        return { status: response.status, json: (await response.json()) as Json };
+      };
+      const merchantWide = await typed('ALL10');
+      expect([merchantWide.status, merchantWide.json.error?.code]).toEqual([
+        400,
+        'promotion_code_invalid',
+      ]);
+      const own = await typed('GEMIES10');
+      expect(own.status).toBe(200);
+      expect(own.json.total_details.amount_discount).toBe('50');
     });
 
     test('customers are shared on the merchant and read-only to a scope', async () => {

@@ -302,10 +302,12 @@ export function checkoutSessionRoutes(deps: CheckoutDeps): CatalogRoute[] {
       },
     },
     {
-      // The EU right of withdrawal from a one-time purchase (ADR 0027 D9).
+      // The EU right of withdrawal from a one-time purchase (ADR 0027 D9); an
+      // app withdraws its own orders (ADR 0027 D2, coordinator 2026-12-19).
       method: 'post',
       path: '/checkout_sessions/:id/withdraw',
-      core: async (req, res, merchant) => {
+      appScope: 'confined',
+      core: async (req, res, merchant, _surface, _actor, scope) => {
         const id = idParam(req, res);
         if (!id) return;
         const parsed = withdrawParams.safeParse(req.body ?? {});
@@ -313,6 +315,7 @@ export function checkoutSessionRoutes(deps: CheckoutDeps): CatalogRoute[] {
           sendValidationError(res, parsed.error);
           return;
         }
+        await sessionOr404(id, merchant, scope);
         res.status(200).json(toWithdrawalDTO(await withdrawCheckoutSession(merchant, id)));
       },
     },

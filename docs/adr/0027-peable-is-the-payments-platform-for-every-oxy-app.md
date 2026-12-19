@@ -111,7 +111,9 @@ Peable is the one payments platform for every Oxy app and for third parties, and
   - create Checkout Sessions only for prices of its products;
   - read entitlements only for features its products or a bundle grant;
   - spend only its own credit types;
-  - receive events only about objects in its scope.
+  - receive events only about objects in its scope;
+  - read its own part of the credit ledger, and cancel or withdraw its own subscriptions and orders (owner, 2026-12-19);
+  - in its checkouts, accept only coupons limited to its own products: a merchant-wide coupon is refused there (owner, 2026-12-19).
 - **The Stripe analogue.** This plays the part of Stripe's restricted key, but it is derived from oxy's registry instead of minted as a key (D3). Peable mints no key.
 - **Third parties.** A third-party merchant is unchanged: one merchant per application, its own connected account, direct charges and the 2 % application fee (ADR 0015).
 
@@ -163,7 +165,7 @@ Peable's Entitlements (Stripe's Features, Product features and Active entitlemen
    - `GET /v1/entitlements/active_entitlements?oxy_account=…[&lookup_key=…]` answers from `customer_entitlement_summaries`: one indexed read, scoped to the caller's app (D2).
    - Apps cache an answer for at most 60 s, and drop it on `entitlements.active_entitlement_summary.updated` (D8).
    - Paid features fail closed, as `hasMentionPlus` does today.
-5. **Fences.** Access follows the subscription's status, written in the same transaction (ADR 0018 decision 1). Any refund that must end access is a withdrawal or cancellation (D9), never a refund on its own. That gives oxy's refund and closure fences one rule.
+5. **Fences.** Access follows the subscription's status, written in the same transaction (ADR 0018 decision 1). Any refund that must end a SUBSCRIPTION's access is a withdrawal or cancellation (D9), never a refund on its own. A ONE-TIME purchase has no subscription to cancel: a FULL refund of it ends the features it granted for a time (owner, 2026-12-19); a partial refund ends nothing. That gives oxy's refund and closure fences one rule.
 
 ### D6 — Credits live in Peable
 
