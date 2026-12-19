@@ -24,10 +24,15 @@ Object type: `billing.credit_grant`.
 | `expires_at` | integer \| null | When the unspent credits lapse; `null` never. |
 | `priority` | integer | Spending order, Stripe’s: the lower is spent first. Between 0 and 100. |
 | `name` | string \| null |  |
-| `source` | object | What created the grant: `api`, a request to this API. |
-| `source.type` | string | One of `api`. |
+| `source` | object | What created the grant: `api`, a request to this API, or a paid line whose price grants credits (Peable extension: the references). |
+| `source.type` | string | One of `api`, `invoice_line_item`, `checkout_session_line_item`. |
+| `source.invoice` | string \| null | The paid invoice (`in_…`) that granted it. |
+| `source.invoice_line_item` | string \| null | Its line (`il_…`) whose price carries the `credit_grant`. |
+| `source.checkout_session` | string \| null | The paid payment-mode Checkout Session (`cs_…`) that granted it. |
+| `source.checkout_session_line_item` | string \| null | Its line (`li_…`) whose price carries the `credit_grant`. |
 | `metadata` | map of string | Your own key/value pairs: at most 50 keys, keys ≤ 40 characters, values ≤ 500. |
 | `voided_at` | integer \| null | When it was voided: a voided grant no longer counts, ever. |
+| `amount_voided` | string | Peable extension: the part of `amount` a refund or credit note of what paid for it took back (unconsumed credits only); `'0'` when none. It no longer counts toward the balance. A full refund also sets `voided_at`. Matches `^(0\|[1-9][0-9]*)$`. |
 | `created` | integer | Unix seconds. |
 | `updated` | integer | Unix seconds. |
 
@@ -53,10 +58,15 @@ Each is an id unless you ask for the object with `expand[]`; expansion resolves 
   "priority": 50,
   "name": "Daily free credits",
   "source": {
-    "type": "api"
+    "type": "api",
+    "invoice": null,
+    "invoice_line_item": null,
+    "checkout_session": null,
+    "checkout_session_line_item": null
   },
   "metadata": {},
   "voided_at": null,
+  "amount_voided": "0",
   "created": 1793750400,
   "updated": 1793750400
 }

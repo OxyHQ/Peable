@@ -1072,10 +1072,31 @@ table references them. Decisions a reader would otherwise undo:
   (`effective_at` in the future) legally writes an expiry BEFORE its start: the
   grant simply never becomes live. Create and update check the order in the
   service, where it is a request error.
-- **`source_type` (`api` today) leaves room for its references.** The
-  invoice-line and subscription-period sources (a price's `credit_grant`
-  configuration) add nullable reference columns beside it and widen the CHECK
-  to tie each type to its reference, in their own migration.
+- **`source_type` names its reference, by CHECK** (`credit_grants_source_check`):
+  `invoice_line_item` ⟺ `source_invoice_line_item_id`,
+  `checkout_session_line_item` ⟺ `source_checkout_session_line_item_id`, `api`
+  neither. Each reference is unique (`credit_grants_source_invoice_line_item_key`,
+  `credit_grants_source_checkout_session_line_item_key`, partial on not null):
+  a paid line grants ONCE, so a replayed payment event inserts nothing (the
+  insert is `ON CONFLICT DO NOTHING`). The references are by id alone, like
+  the ledger's grant reference: neither line table has an `(id, merchant_id)`
+  key, and the service takes the line from the invoice or session it grants
+  for. A subscription period is its invoice line (`period_start`/`period_end`),
+  so it needs no source of its own.
+- **`amount_voided` is not `amount` moving** (`credit_grants_amount_voided_check`:
+  `'0'` or positive, at most `amount`, not the money pattern). `amount` stays
+  what was granted; `amount_voided` is what a refund or credit note took back
+  of the unconsumed rest, subtracted in both balance formulas and in a spend's
+  remainder. A column rather than a ledger row: the ledger's rows belong to a
+  reservation, and the void is a total the service recomputes (idempotently)
+  from the payment's refunds and the invoice's notes.
+- **`price_credit_grants` is one row per price** (primary key `price_id`),
+  written by `insertPrice` in the price's transaction and never updated,
+  like `price_currency_options`; `(price_id, merchant_id) → prices` and
+  `(credit_type_id, merchant_id) → credit_types` are composite, so a price
+  cannot grant another merchant's credits. `expires_after_*` are both null or
+  both set, bounded like a recurring interval. What a CHECK cannot see (not
+  tiered, not metered) is the contract validator's (`creditGrantOf`).
 - **The ledger debits ONE grant per row** (`credit_balance_transactions`,
   `crbt_…`, append-only, no `updated_at`): `reservation`, `settlement`,
   `release`, `debit` (the settle of a lapsed hold, straight from the grant), a
@@ -1109,6 +1130,13 @@ table references them. Decisions a reader would otherwise undo:
   `credit_balance_transactions` (new tables) and the two event CHECKs widened
   for `billing.credit_reservation.created|updated|settled|released|expired`, re-added
   `NOT VALID` by hand; `0143` (`post`) validates them.
+- **Migrations `0145`/`0146`, both `pre`.** `0145`: `price_credit_grants` (a
+  new table) and, on `credit_grants`, the two source references, their unique
+  indexes and `amount_voided` (`DEFAULT '0'`, metadata-only), with the foreign
+  keys and the widened or new CHECKs added `NOT VALID` by hand; `0146`
+  validates them. `pre` on purpose: the running image only writes `api`
+  grants and never voids, so it cannot break them, and nothing queued behind
+  waits for a post phase.
 
 ## Withdrawal (ADR 0027 D9)
 

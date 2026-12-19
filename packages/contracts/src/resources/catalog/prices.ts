@@ -21,6 +21,9 @@ import {
 import { defineRoute } from '../../route';
 import {
   CATALOG_LIMITS,
+  CREDIT_GRANT_CATEGORIES,
+  CREDIT_GRANT_PRIORITY,
+  type CreditGrantCategory,
   PRICE_BILLING_SCHEMES,
   PRICE_TAX_BEHAVIORS,
   PRICE_TIERS_MODES,
@@ -37,6 +40,7 @@ import {
   type TransformQuantityRound,
 } from '../../vocabulary/catalog';
 import type { CurrencyCode, FiatCurrencyCode } from '../../vocabulary/money';
+import { creditAmount, creditAmountParam, creditTypeRefParam } from '../billingEngine/params';
 import {
   amountWithinBound,
   baseUnitAmountParam,
@@ -126,6 +130,37 @@ export const priceCurrencyOptionSchema = defineComponent(
 );
 export type PriceCurrencyOption = z.output<typeof priceCurrencyOptionSchema>;
 
+/**
+ * What a price grants when it is paid (ADR 0027 D6, Peable extension): `amount`
+ * units of `credit_type` per unit sold, as a credit grant of the buyer. A
+ * recurring price grants once per paid period, expiring at the period's end
+ * unless `expires_after` says otherwise. Fixed at creation, like every amount.
+ */
+export const priceCreditGrantSchema = defineComponent(
+  'PriceCreditGrant',
+  z
+    .object({
+      credit_type: z.string().describe('The credit type (`crtyp_…`) it grants.'),
+      amount: creditAmount.describe('Units granted per unit sold (× the quantity bought).'),
+      category: z.enum(CREDIT_GRANT_CATEGORIES),
+      expires_after: z
+        .object({ interval: z.enum(RECURRING_INTERVALS), interval_count: z.number().int() })
+        .strict()
+        .nullable()
+        .describe(
+          "How long the granted credits last, from the payment (a recurring price: from its period's start). `null`: a one-time price's never lapse, a recurring price's lapse at the period's end.",
+        ),
+      priority: z
+        .number()
+        .int()
+        .min(CREDIT_GRANT_PRIORITY.min)
+        .max(CREDIT_GRANT_PRIORITY.max)
+        .describe("The grants' spending priority: the lower is spent first."),
+    })
+    .strict(),
+);
+export type PriceCreditGrant = z.output<typeof priceCreditGrantSchema>;
+
 export const priceSchema = defineObject(
   'price',
   'Price',
@@ -170,6 +205,11 @@ export const priceSchema = defineObject(
         .describe(
           "The merchant's own stable name for this price, unique among its prices (per mode): retrieve the current price of a plan with `lookup_keys[]`.",
         ),
+      credit_grant: priceCreditGrantSchema
+        .nullable()
+        .describe(
+          'Peable extension (ADR 0027 D6): the credits it grants the buyer when paid; `null` when none.',
+        ),
       nickname: z.string().nullable(),
       metadata,
       created: unixSeconds,
@@ -195,6 +235,7 @@ export const priceSchema = defineObject(
         recurring: { interval: 'month', interval_count: 1, usage_type: 'licensed', meter: null },
         tax_behavior: 'inclusive',
         lookup_key: 'plus_monthly',
+        credit_grant: null,
         nickname: 'Plus, monthly',
         metadata: {},
         created: 1793750400,
@@ -270,6 +311,35 @@ const currencyOptionsParam = z
   );
 export type PriceCurrencyOptionsParams = z.input<typeof currencyOptionsParam>;
 
+/**
+ * `credit_grant` on a create (ADR 0027 D6, Peable extension): the credits the
+ * price grants its buyer when paid. A metered or tiered price cannot carry one
+ * (what a unit is worth in credits must be fixed when it is sold).
+ */
+const creditGrantParams = z
+  .object({
+    credit_type: creditTypeRefParam,
+    amount: creditAmountParam.describe('Units granted per unit sold (× the quantity bought).'),
+    category: z.enum(CREDIT_GRANT_CATEGORIES).optional().describe('Default `paid`.'),
+    expires_after: z
+      .object({ interval: z.enum(RECURRING_INTERVALS), interval_count: countParam.optional() })
+      .strict()
+      .nullable()
+      .optional()
+      .describe(
+        "How long the credits last, from the payment (a recurring price: from its period's start); `interval_count` defaults to 1. Absent or `null`: a one-time price's never lapse, a recurring price's lapse at the period's end.",
+      ),
+    priority: z
+      .number()
+      .int()
+      .min(CREDIT_GRANT_PRIORITY.min)
+      .max(CREDIT_GRANT_PRIORITY.max)
+      .optional()
+      .describe(`Default ${CREDIT_GRANT_PRIORITY.default}.`),
+  })
+  .strict();
+export type PriceCreditGrantParams = z.input<typeof creditGrantParams>;
+
 /** The fields that make up a price's shape, as a request names them. */
 const priceShapeFields = {
   currency,
@@ -312,6 +382,16 @@ export interface ParsedPriceShape {
   readonly currencyOptions?: readonly ParsedPriceCurrencyOption[];
 }
 
+/** A `credit_grant` as a parsed request stores it. */
+export interface ParsedPriceCreditGrant {
+  /** The `crtyp_…` or `lookup_key` a request named, before the gateway resolves it. */
+  readonly creditTypeRef: string;
+  readonly amount: string;
+  readonly category: CreditGrantCategory;
+  readonly expiresAfter: { interval: RecurringInterval; intervalCount: number } | null;
+  readonly priority: number;
+}
+
 /** One `currency_options` entry as a parsed request stores it. */
 export interface ParsedPriceCurrencyOption {
   readonly currency: FiatCurrencyCode;
@@ -332,6 +412,48 @@ interface PriceShapeInput {
     | undefined;
   tax_behavior?: PriceTaxBehavior | undefined;
   currency_options?: z.output<typeof currencyOptionsParam> | undefined;
+}
+
+/**
+ * Decide a create's `credit_grant`, adding an issue for every rule it breaks.
+ * Apart from the shape: only a stored price carries one, never `price_data`.
+ */
+function creditGrantOf(
+  input: PriceShapeInput & { credit_grant?: z.output<typeof creditGrantParams> | undefined },
+  ctx: z.RefinementCtx,
+): ParsedPriceCreditGrant | undefined {
+  const grant = input.credit_grant;
+  if (grant === undefined) return undefined;
+  const { issue } = issuer(ctx);
+  const scheme = input.billing_scheme ?? 'per_unit';
+  const path = ['credit_grant'];
+  if (scheme !== 'per_unit') {
+    issue(
+      path,
+      'a tiered price cannot grant credits: what a unit is worth in credits must not depend on how many were bought',
+    );
+  }
+  if (input.recurring?.usage_type === 'metered') {
+    issue(
+      path,
+      'a metered price cannot grant credits: it bills usage after the period, so there is no unit sold to grant for',
+    );
+  }
+  const expiresAfter = grant.expires_after ?? null;
+  const count = expiresAfter?.interval_count ?? 1;
+  if (expiresAfter && count > RECURRING_INTERVAL_COUNT_MAX[expiresAfter.interval]) {
+    issue(
+      [...path, 'expires_after', 'interval_count'],
+      `at most three years (${RECURRING_INTERVAL_COUNT_MAX[expiresAfter.interval]} ${expiresAfter.interval}s)`,
+    );
+  }
+  return {
+    creditTypeRef: grant.credit_type,
+    amount: grant.amount,
+    category: grant.category ?? 'paid',
+    expiresAfter: expiresAfter ? { interval: expiresAfter.interval, intervalCount: count } : null,
+    priority: grant.priority ?? CREDIT_GRANT_PRIORITY.default,
+  };
 }
 
 function currencyOptionsOf(
@@ -525,6 +647,7 @@ const nickname = z.string().min(1).max(CATALOG_LIMITS.priceNicknameMax);
 export const createPriceParams = z
   .object({
     ...priceShapeFields,
+    credit_grant: creditGrantParams.optional(),
     product: z.string().min(1).max(255),
     lookup_key: lookupKey.optional(),
     transfer_lookup_key: z
@@ -546,7 +669,8 @@ export const createPriceParams = z
       });
     }
     const shape = priceShapeOf(input, ctx);
-    return shape === null ? z.NEVER : { ...input, shape };
+    const creditGrant = creditGrantOf(input, ctx);
+    return shape === null ? z.NEVER : { ...input, shape, creditGrant };
   });
 export type CreatePriceParams = z.input<typeof createPriceParams>;
 

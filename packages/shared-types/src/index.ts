@@ -142,6 +142,8 @@ export {
   type PriceTransformQuantity,
   type PriceRecurring,
   type Price,
+  type PriceCreditGrant,
+  type PriceCreditGrantParams,
   type PriceCurrencyOption,
   type PriceCurrencyOptionsParams,
   type Coupon,

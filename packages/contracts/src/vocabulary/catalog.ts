@@ -171,11 +171,17 @@ export const CREDIT_GRANT_CATEGORIES = ['paid', 'promotional'] as const;
 export type CreditGrantCategory = (typeof CREDIT_GRANT_CATEGORIES)[number];
 
 /**
- * What created a credit grant. `api`: a merchant's (or an app's) request. The
- * invoice-line and subscription-period sources arrive with a price's
- * `credit_grant` configuration (ADR 0027 D6), each with its reference.
+ * What created a credit grant. `api`: a merchant's (or an app's) request.
+ * `invoice_line_item`: an invoice line whose price carries a `credit_grant`,
+ * when the invoice was paid (a subscription's line: one grant per paid
+ * period). `checkout_session_line_item`: a payment-mode Checkout Session's
+ * line whose price carries one, when the session was paid (ADR 0027 D6).
  */
-export const CREDIT_GRANT_SOURCE_TYPES = ['api'] as const;
+export const CREDIT_GRANT_SOURCE_TYPES = [
+  'api',
+  'invoice_line_item',
+  'checkout_session_line_item',
+] as const;
 export type CreditGrantSourceType = (typeof CREDIT_GRANT_SOURCE_TYPES)[number];
 
 /** A credit grant's `priority`, Stripe's range: the lower is spent first. */

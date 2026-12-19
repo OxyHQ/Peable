@@ -30320,6 +30320,72 @@
                     },
                     "description": "What the price charges in other currencies, keyed by uppercase fiat code (never the price's own, never `FAIR`). Per-unit, non-metered fiat prices only; fixed once created."
                   },
+                  "credit_grant": {
+                    "type": "object",
+                    "properties": {
+                      "credit_type": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "description": "The credit type: its id (`crtyp_…`) or its `lookup_key` (`gemies_credit`)."
+                      },
+                      "amount": {
+                        "type": "string",
+                        "pattern": "^[1-9][0-9]{0,29}$",
+                        "description": "Units granted per unit sold (× the quantity bought)."
+                      },
+                      "category": {
+                        "type": "string",
+                        "enum": [
+                          "paid",
+                          "promotional"
+                        ],
+                        "description": "Default `paid`."
+                      },
+                      "expires_after": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "interval": {
+                                "type": "string",
+                                "enum": [
+                                  "day",
+                                  "week",
+                                  "month",
+                                  "year"
+                                ]
+                              },
+                              "interval_count": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 2147483647
+                              }
+                            },
+                            "required": [
+                              "interval"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "How long the credits last, from the payment (a recurring price: from its period's start); `interval_count` defaults to 1. Absent or `null`: a one-time price's never lapse, a recurring price's lapse at the period's end."
+                      },
+                      "priority": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 100,
+                        "description": "Default 50."
+                      }
+                    },
+                    "required": [
+                      "credit_type",
+                      "amount"
+                    ],
+                    "additionalProperties": false
+                  },
                   "product": {
                     "type": "string",
                     "minLength": 1,
@@ -69686,15 +69752,49 @@
               "type": {
                 "type": "string",
                 "enum": [
-                  "api"
+                  "api",
+                  "invoice_line_item",
+                  "checkout_session_line_item"
+                ]
+              },
+              "invoice": {
+                "description": "The paid invoice (`in_…`) that granted it.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "invoice_line_item": {
+                "description": "Its line (`il_…`) whose price carries the `credit_grant`.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "checkout_session": {
+                "description": "The paid payment-mode Checkout Session (`cs_…`) that granted it.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "checkout_session_line_item": {
+                "description": "Its line (`li_…`) whose price carries the `credit_grant`.",
+                "type": [
+                  "string",
+                  "null"
                 ]
               }
             },
             "required": [
-              "type"
+              "type",
+              "invoice",
+              "invoice_line_item",
+              "checkout_session",
+              "checkout_session_line_item"
             ],
             "additionalProperties": false,
-            "description": "What created the grant: `api`, a request to this API."
+            "description": "What created the grant: `api`, a request to this API, or a paid line whose price grants credits (Peable extension: the references)."
           },
           "metadata": {
             "type": "object",
@@ -69719,6 +69819,11 @@
               }
             ],
             "description": "When it was voided: a voided grant no longer counts, ever."
+          },
+          "amount_voided": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Peable extension: the part of `amount` a refund or credit note of what paid for it took back (unconsumed credits only); `'0'` when none. It no longer counts toward the balance. A full refund also sets `voided_at`."
           },
           "created": {
             "type": "integer",
@@ -69748,6 +69853,7 @@
           "source",
           "metadata",
           "voided_at",
+          "amount_voided",
           "created",
           "updated"
         ],
@@ -69766,10 +69872,15 @@
             "priority": 50,
             "name": "Daily free credits",
             "source": {
-              "type": "api"
+              "type": "api",
+              "invoice": null,
+              "invoice_line_item": null,
+              "checkout_session": null,
+              "checkout_session_line_item": null
             },
             "metadata": {},
             "voided_at": null,
+            "amount_voided": "0",
             "created": 1793750400,
             "updated": 1793750400
           }
@@ -75589,6 +75700,17 @@
               "null"
             ]
           },
+          "credit_grant": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PriceCreditGrant"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Peable extension (ADR 0027 D6): the credits it grants the buyer when paid; `null` when none."
+          },
           "nickname": {
             "type": [
               "string",
@@ -75628,6 +75750,7 @@
           "recurring",
           "tax_behavior",
           "lookup_key",
+          "credit_grant",
           "nickname",
           "metadata",
           "created"
@@ -75656,11 +75779,79 @@
             },
             "tax_behavior": "inclusive",
             "lookup_key": "plus_monthly",
+            "credit_grant": null,
             "nickname": "Plus, monthly",
             "metadata": {},
             "created": 1793750400
           }
         ]
+      },
+      "PriceCreditGrant": {
+        "type": "object",
+        "properties": {
+          "credit_type": {
+            "type": "string",
+            "description": "The credit type (`crtyp_…`) it grants."
+          },
+          "amount": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Units granted per unit sold (× the quantity bought)."
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "paid",
+              "promotional"
+            ]
+          },
+          "expires_after": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "interval": {
+                    "type": "string",
+                    "enum": [
+                      "day",
+                      "week",
+                      "month",
+                      "year"
+                    ]
+                  },
+                  "interval_count": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "interval",
+                  "interval_count"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long the granted credits last, from the payment (a recurring price: from its period's start). `null`: a one-time price's never lapse, a recurring price's lapse at the period's end."
+          },
+          "priority": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "The grants' spending priority: the lower is spent first."
+          }
+        },
+        "required": [
+          "credit_type",
+          "amount",
+          "category",
+          "expires_after",
+          "priority"
+        ],
+        "additionalProperties": false
       },
       "PriceCurrencyOption": {
         "type": "object",

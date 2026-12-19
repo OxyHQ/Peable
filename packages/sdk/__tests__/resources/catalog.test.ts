@@ -48,6 +48,7 @@ const PRICE: Price = {
   recurring: { interval: 'month', interval_count: 1, usage_type: 'licensed', meter: null },
   tax_behavior: 'unspecified',
   lookup_key: 'plus_monthly',
+  credit_grant: null,
   nickname: null,
   metadata: {},
   created: 1789776000,

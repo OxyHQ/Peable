@@ -65,6 +65,7 @@ import {
 } from './transitions';
 import { oweInvoiceEmailOnFinalize } from './notices';
 import { reversePrePaymentNotes } from './creditNotes';
+import { grantCreditsForPaidInvoice } from './paidCredits';
 import {
   captureFinalizationInput,
   finalizationConflict,
@@ -388,7 +389,8 @@ export async function finalizeStoredInvoice(
 /**
  * `open`/`uncollectible` → `paid`, with what being paid means: the tax
  * calculation becomes a tax transaction (and every proration credit a
- * reversal of what it credits), and a subscription waiting on this invoice is
+ * reversal of what it credits), the credits its lines' prices carry are
+ * granted (`paidCredits.ts`), and a subscription waiting on this invoice is
  * active again. On the caller's transaction (the payment's own, when a
  * PaymentIntent paid it).
  */
@@ -412,6 +414,8 @@ export async function markInvoicePaid(
     ...(options.countAttempt ? { attemptCount: invoice.attemptCount + 1 } : {}),
   });
   await commitInvoiceTax(tx, paid, now);
+  // The credits its lines' prices grant, with the payment (ADR 0027 D6).
+  await grantCreditsForPaidInvoice(tx, paid, now);
   if (paid.subscriptionId) await activateOnPayment(tx, paid);
   return paid;
 }

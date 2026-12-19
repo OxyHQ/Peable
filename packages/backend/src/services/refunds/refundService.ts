@@ -34,6 +34,7 @@ import {
   type PaymentProvider,
 } from '../providers/provider';
 import { redactProviderMessage } from '../providers/redact';
+import { voidCreditsForRefundedPayment } from '../billingEngine/paidCredits';
 
 /** The payment cannot be refunded from where it stands. */
 export class PaymentNotRefundableError extends Error {
@@ -422,5 +423,8 @@ export async function emitRefundEvents(
     );
     const charge = await findChargeForIntent(tx, intent.id);
     if (charge) await recordChargeEvent(tx, intent, toChargeDTO(charge), 'charge.refunded');
+    // The credits the payment bought go back with it, unconsumed part only
+    // (ADR 0027 D6). Credits are not money: this writes credit grants only.
+    await voidCreditsForRefundedPayment(tx, intent);
   }
 }

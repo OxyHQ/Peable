@@ -72,6 +72,7 @@ export {
   creditGrants,
   creditReservations,
   creditTypes,
+  priceCreditGrants,
 } from './credits';
 export { immediatePerformanceConsents, withdrawals } from './withdrawals';
 export {

@@ -84,9 +84,16 @@ export function toCreditGrantDTO(row: CreditGrantRow): CreditGrant {
     expires_at: toUnixOrNull(row.expiresAt),
     priority: row.priority,
     name: row.name,
-    source: { type: row.sourceType },
+    source: {
+      type: row.sourceType,
+      invoice: row.sourceInvoicePublicId,
+      invoice_line_item: row.sourceInvoiceLineItemPublicId,
+      checkout_session: row.sourceCheckoutSessionPublicId,
+      checkout_session_line_item: row.sourceCheckoutSessionLineItemPublicId,
+    },
     metadata: row.metadata,
     voided_at: toUnixOrNull(row.voidedAt),
+    amount_voided: row.amountVoided,
     created: toUnix(row.createdAt),
     updated: toUnix(row.updatedAt),
   };

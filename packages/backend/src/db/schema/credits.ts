@@ -6,10 +6,15 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   unique,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core';
 import { createdAt, generatedId, inList, timestamptz, updatedAt } from '@oxy.so/db';
+import { invoiceLineItems } from './billingEngine';
+import { prices } from './catalog';
+import { checkoutSessionLineItems } from './checkout';
 import { customers } from './customers';
 import { merchants } from './merchants';
 import {
@@ -18,6 +23,7 @@ import {
   CREDIT_GRANT_PRIORITY,
   CREDIT_GRANT_SOURCE_TYPES,
   CREDIT_RESERVATION_STATUSES,
+  RECURRING_INTERVALS,
 } from './valueSets';
 
 /**
@@ -59,8 +65,11 @@ export const creditTypes = pgTable(
  *
  * `amount` never changes. Spending is recorded against a grant in
  * `credit_balance_transactions`, so a grant that lapses takes only its unspent
- * remainder with it. `source_type` says what created it; the invoice-line and
- * subscription-period sources add their own reference columns beside it.
+ * remainder with it; `amount_voided` is what a refund or credit note of the
+ * payment that created it took back (only ever from the unconsumed rest).
+ * `source_type` says what created it, and a paid line's grant names that line
+ * (`source_invoice_line_item_id` | `source_checkout_session_line_item_id`),
+ * unique: a line grants once.
  */
 export const creditGrants = pgTable(
   'credit_grants',
@@ -77,13 +86,39 @@ export const creditGrants = pgTable(
     priority: integer().notNull().default(CREDIT_GRANT_PRIORITY.default),
     name: text(),
     sourceType: text().notNull(),
+    /** The paid invoice line whose price granted it (`source_type = 'invoice_line_item'`). */
+    sourceInvoiceLineItemId: text(),
+    /** The paid checkout line whose price granted it (`source_type = 'checkout_session_line_item'`). */
+    sourceCheckoutSessionLineItemId: text(),
     metadata: jsonb().$type<Record<string, string>>().notNull().default(emptyMetadata),
     voidedAt: timestamptz(),
+    /** Units a refund or credit note took back from the unconsumed rest; `'0'` when none. */
+    amountVoided: text().notNull().default('0'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (table) => [
     unique('credit_grants_public_id_key').on(table.publicId),
+    // By id alone, as the ledger's grant reference: the service takes the line
+    // from the invoice or session it is granting for, of the same merchant.
+    foreignKey({
+      name: 'credit_grants_source_invoice_line_item_fkey',
+      columns: [table.sourceInvoiceLineItemId],
+      foreignColumns: [invoiceLineItems.id],
+    }).onDelete('restrict'),
+    foreignKey({
+      name: 'credit_grants_source_checkout_session_line_item_fkey',
+      columns: [table.sourceCheckoutSessionLineItemId],
+      foreignColumns: [checkoutSessionLineItems.id],
+    }).onDelete('restrict'),
+    // A paid line grants ONCE: a retried completion or a replayed payment
+    // event meets this and grants nothing.
+    uniqueIndex('credit_grants_source_invoice_line_item_key')
+      .on(table.sourceInvoiceLineItemId)
+      .where(sql`${table.sourceInvoiceLineItemId} is not null`),
+    uniqueIndex('credit_grants_source_checkout_session_line_item_key')
+      .on(table.sourceCheckoutSessionLineItemId)
+      .where(sql`${table.sourceCheckoutSessionLineItemId} is not null`),
     foreignKey({
       name: 'credit_grants_customer_fkey',
       columns: [table.customerId, table.merchantId],
@@ -110,6 +145,20 @@ export const creditGrants = pgTable(
       'credit_grants_source_type_check',
       sql.raw(`source_type in (${inList(CREDIT_GRANT_SOURCE_TYPES)})`),
     ),
+    // Each source type names exactly its own reference.
+    check(
+      'credit_grants_source_check',
+      sql.raw(
+        `(source_type = 'invoice_line_item') = (source_invoice_line_item_id is not null) and (source_type = 'checkout_session_line_item') = (source_checkout_session_line_item_id is not null)`,
+      ),
+    ),
+    // '0' or positive, one spelling, never more than the grant.
+    check(
+      'credit_grants_amount_voided_check',
+      sql.raw(
+        `(amount_voided = '0' or amount_voided ~ '^[1-9][0-9]*$') and amount_voided::numeric <= amount::numeric`,
+      ),
+    ),
     check(
       'credit_grants_priority_check',
       sql.raw(`priority between ${CREDIT_GRANT_PRIORITY.min} and ${CREDIT_GRANT_PRIORITY.max}`),
@@ -119,6 +168,60 @@ export const creditGrants = pgTable(
       sql.raw(`name is null or char_length(name) between 1 and 100`),
     ),
     check('credit_grants_metadata_check', sql`jsonb_typeof(${table.metadata}) = 'object'`),
+  ],
+);
+
+/**
+ * A price's `credit_grant` (ADR 0027 D6, Peable extension): what one unit of it
+ * grants its buyer when paid. One row per price, written only by
+ * `insertPrice` in the transaction that creates the price and never updated —
+ * like the price's amount. A row rather than columns on `prices`, so the
+ * credit type is a composite same-merchant reference and the shape CHECKs
+ * live beside it; the rules a CHECK cannot see (not metered, not tiered) are
+ * the contract validator's.
+ */
+export const priceCreditGrants = pgTable(
+  'price_credit_grants',
+  {
+    priceId: text().notNull(),
+    merchantId: text().notNull(),
+    creditTypeId: text().notNull(),
+    /** Units per unit sold. */
+    amount: text().notNull(),
+    category: text().notNull(),
+    /** How long the granted credits last; both null: see `paidCredits.ts`. */
+    expiresAfterInterval: text(),
+    expiresAfterIntervalCount: integer(),
+    priority: integer().notNull().default(CREDIT_GRANT_PRIORITY.default),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    primaryKey({ name: 'price_credit_grants_pkey', columns: [table.priceId] }),
+    foreignKey({
+      name: 'price_credit_grants_price_fkey',
+      columns: [table.priceId, table.merchantId],
+      foreignColumns: [prices.id, prices.merchantId],
+    }).onDelete('restrict'),
+    foreignKey({
+      name: 'price_credit_grants_credit_type_fkey',
+      columns: [table.creditTypeId, table.merchantId],
+      foreignColumns: [creditTypes.id, creditTypes.merchantId],
+    }).onDelete('restrict'),
+    check('price_credit_grants_amount_check', sql.raw(`amount ~ '^[1-9][0-9]*$'`)),
+    check(
+      'price_credit_grants_category_check',
+      sql.raw(`category in (${inList(CREDIT_GRANT_CATEGORIES)})`),
+    ),
+    check(
+      'price_credit_grants_expires_after_check',
+      sql.raw(
+        `(expires_after_interval is null) = (expires_after_interval_count is null) and (expires_after_interval is null or expires_after_interval in (${inList(RECURRING_INTERVALS)})) and (expires_after_interval_count is null or expires_after_interval_count between 1 and case expires_after_interval when 'day' then 1095 when 'week' then 156 when 'month' then 36 else 3 end)`,
+      ),
+    ),
+    check(
+      'price_credit_grants_priority_check',
+      sql.raw(`priority between ${CREDIT_GRANT_PRIORITY.min} and ${CREDIT_GRANT_PRIORITY.max}`),
+    ),
   ],
 );
 

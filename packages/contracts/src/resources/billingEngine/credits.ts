@@ -71,11 +71,34 @@ export const creditTypeSchema = defineObject(
 );
 export type CreditType = Expand<z.output<typeof creditTypeSchema>>;
 
-/** What created a grant. `api`: a request. More sources come with price credit configs. */
+/**
+ * What created a grant: `api`, a request; `invoice_line_item`, a paid invoice's
+ * line whose price carries a `credit_grant`; `checkout_session_line_item`, a
+ * paid payment-mode Checkout Session's line whose price carries one. The
+ * references name the line and its invoice or session (`null` when another
+ * type).
+ */
 export const creditGrantSourceSchema = z
-  .object({ type: z.enum(CREDIT_GRANT_SOURCE_TYPES) })
+  .object({
+    type: z.enum(CREDIT_GRANT_SOURCE_TYPES),
+    invoice: z.string().nullable().describe('The paid invoice (`in_…`) that granted it.'),
+    invoice_line_item: z
+      .string()
+      .nullable()
+      .describe('Its line (`il_…`) whose price carries the `credit_grant`.'),
+    checkout_session: z
+      .string()
+      .nullable()
+      .describe('The paid payment-mode Checkout Session (`cs_…`) that granted it.'),
+    checkout_session_line_item: z
+      .string()
+      .nullable()
+      .describe('Its line (`li_…`) whose price carries the `credit_grant`.'),
+  })
   .strict()
-  .describe('What created the grant: `api`, a request to this API.');
+  .describe(
+    'What created the grant: `api`, a request to this API, or a paid line whose price grants credits (Peable extension: the references).',
+  );
 
 /**
  * A credit grant (`credgr_…`): an amount of one credit type given to a
@@ -109,6 +132,9 @@ export const creditGrantSchema = defineObject(
       voided_at: unixSeconds
         .nullable()
         .describe('When it was voided: a voided grant no longer counts, ever.'),
+      amount_voided: creditAmount.describe(
+        "Peable extension: the part of `amount` a refund or credit note of what paid for it took back (unconsumed credits only); `'0'` when none. It no longer counts toward the balance. A full refund also sets `voided_at`.",
+      ),
       created: unixSeconds,
       updated: unixSeconds,
     })
@@ -127,9 +153,16 @@ export const creditGrantSchema = defineObject(
         expires_at: 1793836800,
         priority: 50,
         name: 'Daily free credits',
-        source: { type: 'api' },
+        source: {
+          type: 'api',
+          invoice: null,
+          invoice_line_item: null,
+          checkout_session: null,
+          checkout_session_line_item: null,
+        },
         metadata: {},
         voided_at: null,
+        amount_voided: '0',
         created: 1793750400,
         updated: 1793750400,
       },

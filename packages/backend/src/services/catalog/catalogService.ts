@@ -49,7 +49,8 @@ import type { MerchantRow } from '../../db/merchants/merchantRepository';
 import type { MetadataPatch } from '../../db/metadata';
 import { type DatabaseOrTransaction, getDb, type Transaction } from '../../db/postgres';
 import { newId } from '../../lib/ids';
-import { METADATA_LIMIT_MESSAGE } from '@peable.to/contracts';
+import { METADATA_LIMIT_MESSAGE, type ParsedPriceCreditGrant } from '@peable.to/contracts';
+import { findCreditTypeByRefForMerchant } from '../../db/billingEngine/creditRepository';
 import {
   toCouponDTO,
   toPriceDTO,
@@ -318,6 +319,8 @@ export interface NewPrice {
   /** The `prod_…` it prices. */
   readonly product: string;
   readonly shape: PriceShape;
+  /** Its `credit_grant` as the request named it (ADR 0027 D6), resolved here. */
+  readonly creditGrant?: ParsedPriceCreditGrant | undefined;
   readonly active: boolean;
   readonly lookupKey: string | null;
   readonly transferLookupKey: boolean;
@@ -358,6 +361,43 @@ async function withMeter(
 }
 
 /**
+ * Resolve a `credit_grant`'s credit type (ADR 0027 D6): the merchant's own, by
+ * id (`crtyp_…`) or `lookup_key`. A credit type is never deleted or archived,
+ * so being the merchant's is being usable.
+ */
+async function withCreditGrant(
+  tx: DatabaseOrTransaction,
+  merchantId: string,
+  shape: PriceShape,
+  creditGrant: ParsedPriceCreditGrant | undefined,
+): Promise<PriceShape> {
+  if (!creditGrant) return shape;
+  const creditType = await findCreditTypeByRefForMerchant(
+    tx,
+    creditGrant.creditTypeRef,
+    merchantId,
+  );
+  if (!creditType) {
+    throw new CatalogError(
+      'resource_missing',
+      `no such credit type: '${creditGrant.creditTypeRef}'`,
+      'credit_grant[credit_type]',
+    );
+  }
+  return {
+    ...shape,
+    creditGrant: {
+      creditTypeId: creditType.id,
+      creditTypePublicId: creditType.publicId,
+      amount: creditGrant.amount,
+      category: creditGrant.category,
+      expiresAfter: creditGrant.expiresAfter,
+      priority: creditGrant.priority,
+    },
+  };
+}
+
+/**
  * `price.created`, and `price.updated` for the price a transferred lookup key
  * was taken from. The product is LOCKED, so a concurrent delete of it cannot
  * leave the new price pointing at nothing.
@@ -371,7 +411,12 @@ export async function createPriceIn(
   merchant: MerchantRow,
   input: NewPrice,
 ): Promise<PriceRow> {
-  input = { ...input, shape: await withMeter(tx, merchant.id, input.shape, 'recurring[meter]') };
+  const shape = await withMeter(
+    tx,
+    merchant.id,
+    await withCreditGrant(tx, merchant.id, input.shape, input.creditGrant),
+    'recurring[meter]',
+  );
   const found = await findProductForMerchant(tx, input.product, merchant.id);
   const product = found ? await lockProduct(tx, found.id) : null;
   if (!product) {
@@ -381,7 +426,7 @@ export async function createPriceIn(
     publicId: newId('price'),
     merchantId: merchant.id,
     productId: product.id,
-    shape: input.shape,
+    shape,
     active: input.active,
     lookupKey: input.lookupKey,
     transferLookupKey: input.transferLookupKey,
