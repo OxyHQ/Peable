@@ -139,7 +139,8 @@ const { must } = await import('../../__tests__/helpers/must');
 const { exclusiveTaxOf, inclusiveTaxOf } = await import('../../__tests__/helpers/fakeTax');
 const { registerPaymentMethod } = await import('../../db/customers/paymentMethodRepository');
 const { findCustomerForMerchant } = await import('../../db/customers/customerRepository');
-const { createTaxService } = await import('../../services/tax/taxService');
+const { createTaxService, commitTaxTransaction } = await import('../../services/tax/taxService');
+const { duplicateSessionTaxReport } = await import('../../services/tax/duplicateSessionTaxReport');
 const { TaxProviderUnavailableError } = await import('../../services/tax/provider');
 const { MemoryMailer } = await import('../../services/email/mailer');
 const { dispatchCustomerEmails } = await import('../../services/email/dispatcher');
@@ -149,7 +150,7 @@ const { findIntentForMerchant, findIntentById } = await import(
   '../../db/payments/paymentIntentRepository'
 );
 const { transitionIntent } = await import('../../services/intentTransition');
-const { balanceTransactions, taxTransactions } = await import('../../db/schema');
+const { balanceTransactions, checkoutSessions, taxTransactions } = await import('../../db/schema');
 const { eq, sql } = await import('drizzle-orm');
 const { useIdentityKeyResolver } = await import('../../services/socialReceive');
 const { forgetRecentIdentityKeys } = await import('../../services/faircoin/keyBinding');
@@ -1421,6 +1422,35 @@ describe('checkout in subscription mode', () => {
     });
     expect((await payer(cs, '')).json.status).toBe('complete');
     expect(await sentKinds()).toEqual([]);
+    // ONE tax transaction for the ONE charge: the first invoice's. The session
+    // only shows the order's tax; it never records a sale of its own beside
+    // the invoice it wraps, or the tax report counts the sale twice.
+    const recorded = await gatewayDb()
+      .select({ reference: taxTransactions.reference })
+      .from(taxTransactions)
+      .where(eq(taxTransactions.merchantId, merchant.id));
+    expect(recorded.map((row) => row.reference)).toEqual([active.latest_invoice.id]);
+
+    // What sessions recorded before this rule is what the read-only report
+    // counts: a session original beside its invoice's is a duplicate.
+    const [stored] = await gatewayDb()
+      .select({ calculation: checkoutSessions.taxCalculationId })
+      .from(checkoutSessions)
+      .where(eq(checkoutSessions.publicId, cs.id));
+    const before = (await duplicateSessionTaxReport(gatewayDb())).filter(
+      (row) => row.kind === 'duplicate' && !row.livemode,
+    );
+    await commitTaxTransaction(gatewayDb(), {
+      calculationPublicId: must(must(stored).calculation),
+      reference: cs.id,
+      rail: 'card',
+      committedAt: new Date(),
+    });
+    const after = (await duplicateSessionTaxReport(gatewayDb())).filter(
+      (row) => row.kind === 'duplicate' && !row.livemode,
+    );
+    const count = (rows: typeof after) => rows.reduce((sum, row) => sum + row.transactions, 0);
+    expect(count(after)).toBe(count(before) + 1);
   });
 
   test('a line that is not a licensed recurring price is refused at creation', async () => {

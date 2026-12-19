@@ -156,7 +156,14 @@ async function finalizeCompletion(
   if (row.mode === 'payment' && row.paymentStatus === 'paid' && row.customerId !== null) {
     await claimCustomerCurrency(tx, row.customerId, row.currency);
   }
-  if (row.paymentStatus === 'paid') await commitSessionTax(tx, row, rail);
+  // ONE tax transaction per charge. A subscription session's charge IS its
+  // first invoice's payment, and the engine commits that invoice's tax when
+  // it is paid (`commitInvoiceTax`); the session's own calculation only showed
+  // the order's tax, so committing it too counted the sale twice in the tax
+  // report. A payment session's charge has no invoice: the session records it.
+  if (row.paymentStatus === 'paid' && row.mode === 'payment') {
+    await commitSessionTax(tx, row, rail);
+  }
   await recordSessionEvent(tx, row, 'checkout.session.completed', { status: 'open' });
   await enqueueCheckoutConfirmation(tx, row);
   return row;

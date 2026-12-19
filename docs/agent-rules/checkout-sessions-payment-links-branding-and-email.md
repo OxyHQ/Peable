@@ -15,6 +15,13 @@ A Checkout Session is an ORDER (`services/checkout/`): priced lines
 priced with), at most one discount, Peable Tax and the fields to collect. Its
 rules, each of which is easy to undo:
 
+- **One tax transaction per charge.** A PAYMENT session commits its own tax
+  calculation when it completes paid; a SUBSCRIPTION session never does: its
+  charge is its first invoice's payment, and the engine commits that invoice's
+  tax when it is paid (`commitInvoiceTax`). Committing both counted the sale
+  twice in the tax report (fixed 2026-12-19; `bun run --cwd packages/backend
+  tax:duplicate-session-report` counts what sessions recorded before, read-only).
+
 - **An order charges in ONE currency, chosen at create (ADR 0027 D10).**
   `currency` (strict: a catalog price without it is refused by its line), else
   the customer's billing currency when EVERY catalog price carries it (a
