@@ -34,7 +34,6 @@ import { createGateway, type Gateway } from '../../server';
 import { createDashboardRouter } from '../dashboard';
 import { requestIdMiddleware } from '../../lib/requestId';
 import { stubOxyAccess } from '../../__tests__/helpers/oxyAccessStub';
-import type { MerchantRow } from '../../db/merchants/merchantRepository';
 import {
   POSTGRES_TESTS_ENABLED,
   resetGatewayTables,
@@ -112,7 +111,6 @@ let gateway: Gateway | undefined;
 let baseUrl = '';
 let dashboardServer: Server | undefined;
 let dashboardUrl = '';
-let oxyMerchant: MerchantRow;
 
 const stubRequireMerchant: RequestHandler = (req, _res, next) => {
   const caller =
@@ -234,7 +232,7 @@ afterAll(() => {
 describe.skipIf(!POSTGRES_TESTS_ENABLED)('app scopes on the Oxy merchant (ADR 0027 D2)', () => {
   beforeEach(async () => {
     await resetGatewayTables();
-    oxyMerchant = await seedMerchant({
+    await seedMerchant({
       oxyAppId: OXY_MERCHANT_APPLICATION_ID,
       environment: 'development',
       firstParty: true,
