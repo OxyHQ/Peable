@@ -18,7 +18,9 @@
  * stays spent), clearing `voided_at` it set; a voided credit note does the
  * same, and on a lapsed grant the credits come back still lapsed; a lost
  * dispute voids like a refund of the disputed amount and a won one restores
- * it; replays move nothing.
+ * it, whether the network decides it or the merchant accepts it
+ * (`POST /v1/disputes/:id/close`, through the fake's `closeDispute`); replays
+ * move nothing.
  */
 import {
   afterAll,
@@ -99,6 +101,32 @@ function fakeCardProvider(mode: ProviderMode) {
       throw new Error('not used');
     },
     createCustomer: async () => ({ providerObjectId: `cus_fake_${++counter}` }),
+    // Answering a dispute (`DisputeHandlingProvider`): the merchant accepting
+    // it is a money path, so the fake implements it like the network does.
+    closeDispute: async (request: { providerObjectId: string; idempotencyKey: string }) => {
+      providerCalls.push(
+        `${mode}:closeDispute:${request.providerObjectId}:${request.idempotencyKey}`,
+      );
+      return disputeSnapshot('lost');
+    },
+    getDispute: async () => disputeSnapshot('needs_response'),
+    updateDisputeEvidence: async () => {
+      throw new Error('not used');
+    },
+    uploadDisputeEvidenceFile: async () => {
+      throw new Error('not used');
+    },
+  };
+}
+
+/** What the network reads back for a dispute: no evidence staged. */
+function disputeSnapshot(status: 'lost' | 'needs_response') {
+  return {
+    status,
+    hasEvidence: false,
+    submissionCount: 0,
+    isChargeRefundable: false,
+    evidence: {},
   };
 }
 
@@ -928,6 +956,53 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('credits follow the money back (ADR 002
       ['billing.credit_grant.created', null],
       ['billing.credit_grant.updated', { amount_voided: '0' }],
       ['billing.credit_grant.updated', { amount_voided: '400' }],
+    ]);
+  });
+
+  test('a dispute the merchant accepts (POST /v1/disputes/:id/close) voids like a lost one, in the same transaction; a second close is refused and moves nothing', async () => {
+    const { type, buyer, intent, grant } = await boughtPack('1000', '1000');
+    await consume(buyer.id, type.id, '100');
+    const providerDispute = `dp_fake_${++counter}`;
+    await disputeEvent(intent, {
+      type: 'charge.dispute.created',
+      dispute: providerDispute,
+      amount: 250,
+      status: 'needs_response',
+    });
+    const [dispute] = (await ok('GET', `/v1/payment_intents/${intent.publicId}/disputes`))
+      .data as Json[];
+    expect(dispute).toMatchObject({ status: 'needs_response' });
+    expect(await balance(buyer.id, type.id)).toEqual(['900', '900']);
+
+    // Accepted: Peable asks the network first, then the row turns lost and the
+    // credits the disputed 250 bought are voided — floor(1000 × 250 / 1000).
+    const closed = await ok('POST', `/v1/disputes/${must(dispute).id}/close`, {});
+    expect(closed.status).toBe('lost');
+    expect(providerCalls.filter((entry) => entry.includes(':closeDispute:'))).toEqual([
+      `test:closeDispute:${providerDispute}:dpclose:${must(dispute).id}`,
+    ]);
+    expect(await balance(buyer.id, type.id)).toEqual(['650', '650']);
+    expect((await grantNow(grant.id)).amount_voided).toBe('250');
+    expect(await voidRows()).toEqual([
+      { sourceType: 'dispute', amount: '250', voidsGrant: false, restored: null },
+    ]);
+
+    // Closing again: a lost dispute cannot be accepted twice; nothing moves.
+    const again = await call('POST', `/v1/disputes/${must(dispute).id}/close`, {});
+    expect(again.status).toBe(409);
+    expect(again.json.error.code).toBe('dispute_not_answerable');
+    // The network's own `closed` event landing afterwards is a replay too.
+    await disputeEvent(intent, {
+      type: 'charge.dispute.closed',
+      dispute: providerDispute,
+      amount: 250,
+      status: 'lost',
+    });
+    expect((await grantNow(grant.id)).amount_voided).toBe('250');
+    expect(providerCalls.filter((entry) => entry.includes(':closeDispute:'))).toHaveLength(1);
+    expect((await grantEvents()).map((event) => [event.type, event.previous])).toEqual([
+      ['billing.credit_grant.created', null],
+      ['billing.credit_grant.updated', { amount_voided: '0' }],
     ]);
   });
 });
