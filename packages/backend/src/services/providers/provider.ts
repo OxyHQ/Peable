@@ -765,6 +765,33 @@ export function isMoneyMirroringProvider(
 }
 
 /**
+ * A provider that can answer "did you already make THIS refund?" by the
+ * gateway's own refund id (`peable_refund_id` in the refund's metadata).
+ *
+ * The refund retrier asks it before every re-send: the provider idempotency
+ * key makes a re-send within the provider's key window (Stripe: 24 hours)
+ * answer the original refund, and this read is what keeps a re-send AFTER
+ * that window from becoming a second one when an earlier attempt that timed
+ * out had in fact been made.
+ */
+export interface RefundLookupProvider extends PaymentProvider {
+  /**
+   * The provider's refund made for `refundId` on the payment
+   * `paymentObjectId`, or `null` when there is none.
+   */
+  findRefund(request: {
+    readonly paymentObjectId: string;
+    readonly refundId: string;
+  }): Promise<ProviderRefundResult | null>;
+}
+
+export function isRefundLookupProvider(
+  provider: PaymentProvider,
+): provider is RefundLookupProvider {
+  return typeof (provider as Partial<RefundLookupProvider>).findRefund === 'function';
+}
+
+/**
  * A merchant's evidence as it crosses to the provider: the text fields in the
  * merchant's own words, and the file fields as the PROVIDER's file ids — the
  * bytes uploaded with `uploadDisputeEvidenceFile` at submission time. An empty

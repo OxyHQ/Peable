@@ -37,6 +37,7 @@ import {
   createStripeConnectedAccountV2,
   createStripePaymentIntent,
   createStripeRefund,
+  listStripeRefunds,
   createStripeTransfer,
   createStripeTransferReversal,
   retrieveStripeAccount,
@@ -652,6 +653,32 @@ export class StripePaymentProvider
       request.idempotencyKey,
     );
     return toRefundResult(refund);
+  }
+
+  /**
+   * The refund made for `refundId` on this payment, by the `peable_refund_id`
+   * every refund this gateway makes carries in its metadata. A payment has few
+   * refunds; the walk pages through all of them.
+   */
+  async findRefund(request: {
+    readonly paymentObjectId: string;
+    readonly refundId: string;
+  }): Promise<ProviderRefundResult | null> {
+    let startingAfter: string | undefined;
+    for (;;) {
+      const page = await listStripeRefunds(this.target, {
+        payment_intent: request.paymentObjectId,
+        limit: 100,
+        ...(startingAfter !== undefined ? { starting_after: startingAfter } : {}),
+      });
+      const found = page.data.find(
+        (refund) => refund.metadata?.peable_refund_id === request.refundId,
+      );
+      if (found) return toRefundResult(found);
+      const last = page.data.at(-1);
+      if (!page.has_more || !last) return null;
+      startingAfter = last.id;
+    }
   }
 
   async cancelRefund(request: {

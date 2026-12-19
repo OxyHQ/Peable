@@ -311,11 +311,13 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('refunds', () => {
   });
 
   /**
-   * A RETRYABLE provider failure is rethrown with the row left `pending`.
-   * Marking it failed would tell the merchant the payer's money is not coming
-   * when the next attempt would have sent it.
+   * A RETRYABLE provider failure leaves the row `pending`, counted and
+   * scheduled for the refund retrier, and is answered as that pending refund:
+   * Peable has committed to it and will send it. Marking it failed would tell
+   * the merchant the payer's money is not coming when the next attempt would
+   * have sent it; answering an error would invite a second refund elsewhere.
    */
-  test('rethrows a retryable provider failure and leaves the refund pending', async () => {
+  test('a retryable provider failure leaves the refund pending and scheduled', async () => {
     const intent = await settledIntent('10000');
     refundThrows = new ProviderError({
       provider: 'stripe',
@@ -324,14 +326,20 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('refunds', () => {
       retryable: true,
     });
 
-    await expect(
-      createRefund({
-        merchantId: merchant.id,
-        intent,
-        externalRef: 'order_retryable',
-        amount: '1000',
-      }),
-    ).rejects.toThrow(ProviderError);
+    const before = Date.now();
+    const { refund, created } = await createRefund({
+      merchantId: merchant.id,
+      intent,
+      externalRef: 'order_retryable',
+      amount: '1000',
+    });
+    expect(created).toBe(true);
+    expect(refund.status).toBe('pending');
+    expect(refund.failedAttempts).toBe(1);
+    // The first retry, a minute out.
+    const due = must(refund.nextActionAt).getTime() - before;
+    expect(due).toBeGreaterThanOrEqual(60_000);
+    expect(due).toBeLessThan(70_000);
 
     const rows = await listRefundsForIntent(gatewayDb(), intent.id);
     expect(rows[0]?.status).toBe('pending');
@@ -444,14 +452,13 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('refunds', () => {
       retryable: true,
     });
 
-    await expect(
-      createRefund({
-        merchantId: merchant.id,
-        intent,
-        externalRef: 'order_resume',
-        amount: '3000',
-      }),
-    ).rejects.toThrow(ProviderError);
+    const interrupted = await createRefund({
+      merchantId: merchant.id,
+      intent,
+      externalRef: 'order_resume',
+      amount: '3000',
+    });
+    expect(interrupted.refund.status).toBe('pending');
 
     const [pending] = await listRefundsForIntent(gatewayDb(), intent.id);
     if (!pending) throw new Error('the interrupted attempt left no row to resume');

@@ -198,11 +198,13 @@ export async function recordRefundEvent(
   row: PaymentIntentRow,
   refund: Refund,
   type: 'refund.created' | 'refund.updated' | 'refund.failed',
+  previousAttributes?: Record<string, unknown>,
 ): Promise<void> {
   await recordEvent(tx, {
     merchantId: row.merchantId,
     type,
     object: refund,
+    previousAttributes,
     account: row.connectedAccountPublicId,
     paymentIntentId: row.id,
   });

@@ -20,6 +20,7 @@ import {
   expect,
   mock,
   setDefaultTimeout,
+  spyOn,
   test,
 } from 'bun:test';
 import type { AddressInfo } from 'node:net';
@@ -36,6 +37,10 @@ const payments = new Map<string, ProviderPaymentResult & { amount: string }>();
 /** How the next confirms answer, consumed in order; `succeed` when empty. */
 const confirmPlan: ('succeed' | 'decline' | 'action')[] = [];
 const providerCalls: string[] = [];
+/** Every refund call's provider idempotency key, in order. */
+const refundKeys: string[] = [];
+/** The next refund calls that find the provider down, consumed in order. */
+let refundOutages = 0;
 let counter = 0;
 
 function fakeCardProvider(mode: ProviderMode) {
@@ -98,8 +103,19 @@ function fakeCardProvider(mode: ProviderMode) {
       payments.set(request.providerObjectId, result);
       return result;
     },
-    refund: async (request: { amount: { amount: string } }) => {
+    refund: async (request: { amount: { amount: string }; idempotencyKey: string }) => {
       providerCalls.push(`${mode}:refund:${request.amount.amount}`);
+      refundKeys.push(request.idempotencyKey);
+      if (refundOutages > 0) {
+        refundOutages -= 1;
+        const { ProviderError } = await import('../../services/providers/provider');
+        throw new ProviderError({
+          provider: 'stripe',
+          stage: 'refund',
+          message: 'the acquirer is down',
+          retryable: true,
+        });
+      }
       return { providerObjectId: `re_fake_${++counter}`, state: 'succeeded' as const };
     },
     getStatus: async (id: string) => {
@@ -590,6 +606,54 @@ describe('withdrawing from a subscription', () => {
     expect(withdrawal).toMatchObject({ amount: '1000', immediate_performance: null });
     expect(refundsOf()).toContain('test:refund:1000');
     expect((await ok('GET', `/v1/subscriptions/${sub.id}`)).status).toBe('canceled');
+  });
+
+  /**
+   * The provider is down when the withdrawal commits: the subscription is
+   * cancelled, the credit note issued and the withdrawal answered, and its
+   * refund waits `pending` — then the refund retrier sends it, under the same
+   * provider key, and the withdrawal is complete with nobody asking again.
+   */
+  test('a refund that failed transiently completes by itself on the retry', async () => {
+    const tc = await clock();
+    const buyer = await customer(tc.id);
+    const plan = await monthly('1000');
+    const sub = await ok('POST', '/v1/subscriptions', {
+      customer: buyer.id,
+      items: [{ price: plan.id }],
+    });
+    await advance(tc.id, T0 + 2 * DAY);
+    const before = refundsOf().length;
+    refundOutages = 1;
+    const errors = spyOn(console, 'warn').mockImplementation(() => undefined);
+    let withdrawal: Json;
+    try {
+      withdrawal = await ok('POST', `/v1/subscriptions/${sub.id}/withdraw`, {});
+    } finally {
+      errors.mockRestore();
+    }
+    expect(withdrawal).toMatchObject({ amount: '1000' });
+    expect((await ok('GET', `/v1/subscriptions/${sub.id}`)).status).toBe('canceled');
+    expect(await ok('GET', `/v1/refunds/${withdrawal.refund}`)).toMatchObject({
+      status: 'pending',
+      external_ref: withdrawal.id,
+    });
+
+    // The retrier's pass when the retry falls due (injected time).
+    const { runRefundRetryPass } = await import('../../services/refunds/refundRetrier');
+    expect(await runRefundRetryPass({ now: new Date(Date.now() + 2 * 60_000) })).toBe(1);
+
+    expect(await ok('GET', `/v1/refunds/${withdrawal.refund}`)).toMatchObject({
+      status: 'succeeded',
+      amount: '1000',
+    });
+    expect(refundsOf().slice(before)).toEqual(['test:refund:1000', 'test:refund:1000']);
+    const keys = refundKeys.slice(-2);
+    expect(keys[0]).toBe(keys[1]);
+    expect(await eventTypes()).toContain('charge.refunded');
+    // A repeat answers the same withdrawal and sends nothing more.
+    expect(await ok('POST', `/v1/subscriptions/${sub.id}/withdraw`, {})).toEqual(withdrawal);
+    expect(refundsOf().slice(before)).toHaveLength(2);
   });
 
   test('after 14 days it is refused and nothing changes', async () => {

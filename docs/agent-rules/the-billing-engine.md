@@ -112,9 +112,13 @@ never an under-grant.
   `external_ref` the withdrawal's `wdr_…`) and writes the `withdrawals` row,
   every event with it. The provider half runs after the commit through
   `createRefund`, which finds that row and resumes it: a repeated withdraw
-  answers the same withdrawal and can never move the money twice. Never
-  refund a withdrawal through `createCreditNote` (its refund is a separate
-  operation that voids the note on failure).
+  answers the same withdrawal and can never move the money twice. A provider
+  that cannot be reached leaves the refund `pending` and the withdrawal
+  answered; the refund retrier (`services/refunds/refundRetrier.ts`, see the
+  card rail's rules) sends it under the same key, so the withdrawal completes
+  by itself. Never refund a withdrawal through `createCreditNote` (its refund
+  is a separate operation that voids the note when the refund was never
+  reserved).
 - **The window** runs from the first paid period invoice's later of
   `period_start` and `paid_at`, on the customer's clock (`engineNow`), for
   14 days; after it, 409 `withdrawal_window_closed` and nothing changes.

@@ -78261,7 +78261,7 @@
             ]
           },
           "failure_code": {
-            "description": "The provider's machine-readable reason, when it failed.",
+            "description": "The provider's machine-readable reason, when it failed. On a `pending` refund, `provider_unavailable`: Peable could not reach the provider for five attempts and keeps retrying it under the same idempotency key; cleared when the provider answers.",
             "type": [
               "string",
               "null"

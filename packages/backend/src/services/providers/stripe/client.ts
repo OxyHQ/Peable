@@ -145,13 +145,18 @@ export function toProviderError(error: unknown, stage: ProviderStage): ProviderE
   if (error instanceof ProviderError) return error;
 
   if (error instanceof Stripe.errors.StripeError) {
+    // `idempotency_key_in_use` (409): another request with this key is still
+    // in flight. Stripe says to retry it, and it is the answer a re-send gets
+    // while the attempt it repeats has not finished — reading it as permanent
+    // would fail a refund the other request is making.
     const permanent =
-      error instanceof Stripe.errors.StripeCardError ||
-      error instanceof Stripe.errors.StripeInvalidRequestError ||
-      error instanceof Stripe.errors.StripeAuthenticationError ||
-      error instanceof Stripe.errors.StripePermissionError ||
-      error instanceof Stripe.errors.StripeSignatureVerificationError ||
-      error instanceof Stripe.errors.StripeIdempotencyError;
+      error.code !== 'idempotency_key_in_use' &&
+      (error instanceof Stripe.errors.StripeCardError ||
+        error instanceof Stripe.errors.StripeInvalidRequestError ||
+        error instanceof Stripe.errors.StripeAuthenticationError ||
+        error instanceof Stripe.errors.StripePermissionError ||
+        error instanceof Stripe.errors.StripeSignatureVerificationError ||
+        error instanceof Stripe.errors.StripeIdempotencyError);
     return new ProviderError({
       provider: 'stripe',
       stage,
@@ -332,6 +337,14 @@ export function createStripeRefund(
   idempotencyKey: string,
 ): Promise<Stripe.Refund> {
   return call(mode, 'refund', (stripe) => stripe.refunds.create(params, { idempotencyKey }));
+}
+
+/** One page of a payment's refunds, newest first. */
+export function listStripeRefunds(
+  mode: StripeTarget,
+  params: Stripe.RefundListParams,
+): Promise<Stripe.ApiList<Stripe.Refund>> {
+  return call(mode, 'refund', (stripe) => stripe.refunds.list(params));
 }
 
 export function retrieveStripeRefund(mode: StripeTarget, id: string): Promise<Stripe.Refund> {

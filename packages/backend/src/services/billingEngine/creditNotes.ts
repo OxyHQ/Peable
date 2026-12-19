@@ -41,6 +41,7 @@ import { type DatabaseOrTransaction, getDb, type Transaction } from '../../db/po
 import { newId } from '../../lib/ids';
 import { toUnix, toUnixOrNull } from '../../lib/time';
 import { createRefund } from '../refunds/refundService';
+import { findRefundByExternalRef } from '../../db/refunds/refundRepository';
 import { voidCreditsPaidBackOnInvoice } from './paidCredits';
 import { reverseTaxTransaction } from '../tax/taxService';
 import { kickWebhookOutbox } from '../webhookOutbox';
@@ -568,7 +569,17 @@ export async function createCreditNote(
       });
       await setCreditNoteRefund(db, note.id, refund.id);
     } catch (error) {
-      // The money did not move: the note is voided so nothing claims it did.
+      // A refund row that exists and is not over is one Peable will still
+      // send (the retrier has it scheduled): the note names it and stays.
+      // Voiding it would leave money going back against a void note, and the
+      // merchant's next note would refund the payer a second time.
+      const reserved = await findRefundByExternalRef(db, merchant.id, note.publicId);
+      if (reserved && reserved.status !== 'failed' && reserved.status !== 'canceled') {
+        await setCreditNoteRefund(db, note.id, reserved.id);
+        throw error;
+      }
+      // The money did not move and never will: the note is voided so nothing
+      // claims it did.
       await voidCreditNote(merchant, note.publicId, { allowRefunded: true });
       throw error;
     }

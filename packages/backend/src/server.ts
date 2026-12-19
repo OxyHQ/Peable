@@ -106,6 +106,7 @@ import { startRecipientKeySweeper, stopRecipientKeySweeper } from './services/fa
 import { startIdempotencySweeper, stopIdempotencySweeper } from './services/idempotencySweeper';
 import { startEventSweeper, stopEventSweeper } from './services/eventSweeper';
 import { startJudgeSweeper, stopJudgeSweeper } from './services/radar/judgeSweeper';
+import { startRefundRetrier, stopRefundRetrier } from './services/refunds/refundRetrier';
 import { startRequestLogSweeper, stopRequestLogSweeper } from './services/requestLogSweeper';
 import { startProviderEventDrain, stopProviderEventDrain } from './services/providerEventDrain';
 import { startAccountSync, stopAccountSync } from './services/accountSync';
@@ -499,6 +500,7 @@ export async function start(
     stopReportRunWorker();
     stopReportScheduler();
     stopBillingEngine();
+    stopRefundRetrier();
     stopProviderEventDrain();
     stopAccountSync();
     stopReferenceSync();
@@ -545,6 +547,9 @@ export async function start(
   startReportScheduler();
   // The billing engine's scheduler (ADR 0018 §5): leased, per process.
   startBillingEngine();
+  // Refunds whose provider call failed transiently (or never ran): the same
+  // leased pattern, the same provider idempotency key on every attempt.
+  startRefundRetrier();
   // Started unconditionally, including where the card rail is off: a deployment
   // that had Stripe configured and then had it removed still has stored events
   // that have to be finished, and a drain gated on a mode's card rail would

@@ -20,6 +20,11 @@
  * written in that transaction: the provider half runs after the commit
  * through `createRefund`, which finds the row and resumes it, so a repeated
  * withdraw answers the same withdrawal and can never move the money twice.
+ * A provider that cannot be reached then leaves the refund `pending` and the
+ * withdrawal answered: the refund retrier (`refunds/refundRetrier.ts`) sends
+ * it on its backoff under the same provider key, so the withdrawal completes
+ * by itself — and so does one whose task died between the commit and the
+ * call, the row being written with its first retry scheduled.
  * Peable treats every sale as a consumer's (it cannot tell a business from a
  * consumer; tax compliance counts every sale as B2C for the same reason) — an
  * over-grant, never an under-grant. FairCoin is never held by Peable, so a
@@ -156,7 +161,8 @@ async function stillOwed(
 /**
  * The provider half of the reserved refund, after the commit. A refund that
  * already reached the provider is answered as it is, so a repeated withdraw
- * is cheap and moves nothing twice.
+ * is cheap and moves nothing twice; one the provider could not be reached
+ * for stays `pending` for the retrier and does not fail the withdrawal.
  */
 async function finishRefund(row: WithdrawalRow): Promise<WithdrawalRow> {
   if (row.refundId === null) return row;

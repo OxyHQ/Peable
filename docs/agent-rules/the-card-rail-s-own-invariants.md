@@ -2,7 +2,7 @@
 
 # The card rail's own invariants
 
-Five, and each one exists because its absence was a defect:
+Six, and each one exists because its absence was a defect:
 
 - **A card payment is TWO things** — a row here, and a PaymentIntent at the
   acquirer that stays confirmable. Ending it locally (`POST …/cancel`, the expiry
@@ -23,6 +23,35 @@ Five, and each one exists because its absence was a defect:
   answers, and a bank can reject a refund days later (`refund.failed`): the row
   moves `succeeded → failed` and `amount_refunded`, being their sum, drops with
   it — no payment transition is needed, because a refund was never one.
+- **A refund Peable committed to is sent until the provider answers about
+  it.** Every refund row this gateway writes carries its first retry
+  (`next_action_at`, one minute out) BEFORE the provider call, so a task that
+  dies between the commit and the call is covered. A TRANSIENT failure (an
+  outage, a timeout, a 5xx, Stripe's `idempotency_key_in_use`) leaves it
+  `pending`, counted on the row (`failed_attempts`), and answered as that
+  pending refund — never as an error, because the money will go; a DEFINITIVE
+  refusal ends it `failed` (`refund.failed`). `services/refunds/refundRetrier.ts`
+  claims due rows (`FOR UPDATE SKIP LOCKED` and a lease, the billing engine's
+  pattern; the inline attempt claims the same lease) and re-sends the SAME
+  request — amount, reason, flags from the row — under the SAME key
+  `re:<re_…>`, after asking the provider whether it already holds a refund
+  carrying this row's `peable_refund_id` (`findRefund`: Stripe's key window is
+  24 hours, the schedule three days). Backoff `REFUND_RETRY_DELAYS_MS`: 1 min,
+  5 min, 30 min, 2 h, 6 h, then every 12 h within three days (eleven
+  attempts). After `REFUND_RETRY_ALERT_AFTER` (5) failures the row carries
+  `failure_code: 'provider_unavailable'` with a `refund.updated` and one
+  `console.error` JSON line with the marker `peable_refund_retry_alert`
+  (`stage: 'alert'`); when the schedule is spent another (`stage:
+  'exhausted'`), and the refund stays `pending` with nothing scheduled — a
+  merchant repeating its `external_ref` (or the withdrawal asked again) sends
+  it once more. Never mark such a refund `failed` without the provider's word:
+  a timed-out attempt may have been made, and a `failed` row frees the budget
+  for a second refund. The provider-event drain matches a refund event to the
+  row by that `peable_refund_id` (kept by redaction) before importing, so a
+  timed-out refund is settled, never imported beside its row. Every write is a
+  compare-and-swap on the row still being unsent. A credit note whose refund is
+  scheduled keeps it and is never voided. FairCoin refunds are merchant-sent
+  and never reach any of this.
 - **A declined attempt is not terminal on the card rail.** It returns the
   payment to `requires_payment_method` with `last_payment_error`, confirmable
   again; an `underpaid` chain payment is `canceled`, and the rail argument of
