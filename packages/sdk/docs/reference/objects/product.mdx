@@ -29,6 +29,7 @@ Object type: `product`.
 | `url` | string \| null |  |
 | `statement_descriptor` | string \| null | What appears on a card statement; at most 22 characters. |
 | `marketing_features` | array of [ProductMarketingFeature](/reference/objects/product-marketing-feature) |  |
+| `app` | string \| null | The app scope that owns it on the Oxy merchant (ADR 0027 D2): set from the creating first-party app's verified registry declaration, or by Orbit; never from a request body, and it never changes. `null` for every other merchant's and the Oxy merchant's own. |
 | `created` | integer | Unix seconds. |
 | `updated` | integer | Unix seconds. |
 
@@ -60,6 +61,7 @@ Each is an id unless you ask for the object with `expand[]`; expansion resolves 
       "name": "Longer posts"
     }
   ],
+  "app": "mention",
   "created": 1793750400,
   "updated": 1793750400
 }

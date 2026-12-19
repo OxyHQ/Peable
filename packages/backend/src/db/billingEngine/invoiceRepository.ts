@@ -26,6 +26,8 @@ import type {
 import { invoiceItems, invoiceLineItems, invoices, testClocks } from '../schema';
 import type { DatabaseOrTransaction, Transaction } from '../postgres';
 import { keyset, type CreatedRange, type KeysetPage } from '../keyset';
+import { invoicesInScope } from '../appScope';
+import type { AppScope } from '../../lib/appScope';
 import { merchantLivemodeOf } from '../merchants/merchantLivemode';
 import { mergedMetadata, metadataWithinLimit, type MetadataPatch } from '../metadata';
 import type { InvoiceLineType } from '../schema/valueSets';
@@ -393,6 +395,8 @@ export interface InvoiceListScope {
   readonly dueDate?: CreatedRange | undefined;
   /** A compiled search predicate (`GET /v1/invoices/search`). */
   readonly search?: SQL | undefined;
+  /** The app scope the caller is confined to (ADR 0027 D2); absent or `null`: all. */
+  readonly appScope?: AppScope | undefined;
 }
 
 export interface InvoiceListFilters extends InvoiceListScope {
@@ -415,6 +419,7 @@ function invoiceListWhere(filters: InvoiceListScope): SQL | undefined {
     if (range.lte !== undefined) conditions.push(lt(invoices.dueDate, at(range.lte + 1)));
   }
   conditions.push(filters.search);
+  conditions.push(invoicesInScope(filters.appScope ?? null));
   return and(...conditions);
 }
 

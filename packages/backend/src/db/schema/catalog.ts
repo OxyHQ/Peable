@@ -15,6 +15,7 @@ import {
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
 import { createdAt, generatedId, inList, timestamptz, updatedAt } from '@oxy.so/db';
+import { APP_SCOPE_SOURCE } from '@peable.to/contracts/vocabulary';
 import {
   CATALOG_CHANGE_KINDS,
   CATALOG_CHANGE_STATUSES,
@@ -85,6 +86,13 @@ export const products = pgTable(
       .$type<ProductMarketingFeature[]>()
       .notNull()
       .default(sql`'[]'::jsonb`),
+    /**
+     * The app scope that owns the product on the Oxy merchant (ADR 0027 D2):
+     * the verified `commerce.app` of the first-party app that created it, or
+     * the scope Orbit named. NULL for the merchant's own products. Never
+     * changes. See CONVENTIONS.md §App scopes.
+     */
+    app: text(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -94,6 +102,11 @@ export const products = pgTable(
     unique('products_id_merchant_id_key').on(table.id, table.merchantId),
     /** `GET /v1/products`: one merchant's products, walked by primary key. */
     index('products_merchant_id_id_idx').on(table.merchantId, table.id),
+    /** A scope's products: its lists and every scope predicate (`db/appScope.ts`). */
+    index('products_merchant_id_app_idx')
+      .on(table.merchantId, table.app, table.id)
+      .where(sql`${table.app} is not null`),
+    check('products_app_check', sql.raw(`app is null or app ~ '${APP_SCOPE_SOURCE}'`)),
     foreignKey({
       name: 'products_default_price_fkey',
       columns: [table.defaultPriceId, table.id],

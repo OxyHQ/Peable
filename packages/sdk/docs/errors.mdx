@@ -41,7 +41,7 @@ Too many requests (429). Back off and retry.
 
 ## All codes
 
-135 codes, alphabetically. A `card_error` can also carry the card network's own decline code, which is not listed here.
+136 codes, alphabetically. A `card_error` can also carry the card network's own decline code, which is not listed here.
 
 ### `account_invalid`
 
@@ -66,6 +66,10 @@ The seller already confirmed FairCoin payments into their Peable wallet.
 ### `amount_not_representable`
 
 The amount does not fit the currency or the rail.
+
+### `app_scope_forbidden`
+
+A first-party app works only inside its own app scope on the Oxy merchant: its products, prices, credit types and checkouts, read-only customers, and its subscriptions, invoices and entitlements. Everything else on the merchant (connected accounts, payouts, tax and billing settings, webhook endpoints, the catalog review) is Orbit's.
 
 ### `application_membership_required`
 

@@ -10,25 +10,47 @@
 import { Router } from 'express';
 import type { RequestHandler } from 'express';
 import { SEARCHABLE_RESOURCES } from '@peable.to/shared-types';
-import { requireAuthenticated, wrap, requireScope } from '../lib/http';
+import {
+  requireAuthenticated,
+  requireAuthenticatedInAppScope,
+  wrap,
+  requireScope,
+} from '../lib/http';
 import { answerGlobalSearch, answerSearch } from '../lib/search/answer';
 import { SEARCH_RESOURCES } from '../lib/search/resources';
-import { resolveMerchant } from './paymentIntents';
+import { resolveMerchant, resolveScopedMerchant } from './paymentIntents';
 import type { DashboardGate } from './dashboardAccess';
 
 export function createSearchRouter(deps: { requireMerchant: RequestHandler }): Router {
   const router = Router();
   for (const name of SEARCHABLE_RESOURCES) {
     const resource = SEARCH_RESOURCES[name];
+    const { appScope } = resource;
+    if (appScope === 'refused') {
+      router.get(
+        `/v1/${name}/search`,
+        deps.requireMerchant,
+        requireAuthenticated,
+        requireScope('payments:read'),
+        wrap(async (req, res) => {
+          const merchant = await resolveMerchant(req, res);
+          if (!merchant) return;
+          await answerSearch(req, res, merchant.id, resource, 'api');
+        }),
+      );
+      continue;
+    }
+    // A first-party app searches only what its scope sees (ADR 0027 D2).
     router.get(
       `/v1/${name}/search`,
       deps.requireMerchant,
-      requireAuthenticated,
+      requireAuthenticatedInAppScope,
       requireScope('payments:read'),
       wrap(async (req, res) => {
-        const merchant = await resolveMerchant(req, res);
-        if (!merchant) return;
-        await answerSearch(req, res, merchant.id, resource, 'api');
+        const resolved = await resolveScopedMerchant(req, res);
+        if (!resolved) return;
+        const { merchant, scope } = resolved;
+        await answerSearch(req, res, merchant.id, resource, 'api', appScope(scope));
       }),
     );
   }

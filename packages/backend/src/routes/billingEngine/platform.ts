@@ -455,7 +455,9 @@ const entitlementRoutes: CatalogRoute[] = [
   {
     method: 'get',
     path: '/entitlements/active_entitlements',
-    core: async (req, res, merchant, surface) => {
+    // An app reads the entitlements its own products grant (ADR 0027 D2).
+    appScope: 'confined',
+    core: async (req, res, merchant, surface, _actor, scope) => {
       const query = parseQuery(req, res, activeQuery[surface]);
       if (!query) return;
       // A complete, bounded set (one row per feature): never paged.
@@ -463,6 +465,7 @@ const entitlementRoutes: CatalogRoute[] = [
         customer: query.customer,
         oxyAccount: query.oxy_account,
         lookupKey: query.lookup_key,
+        appScope: scope,
       });
       res
         .status(200)

@@ -364,6 +364,8 @@ export interface SeedPriceValues {
   readonly tiersMode?: 'graduated' | 'volume';
   /** Stripe's `currency_options` (ADR 0027 D10): `{ EUR: '459' }`. */
   readonly currencyOptions?: Partial<Record<FiatCurrencyCode, string>>;
+  /** The product's app scope on the Oxy merchant (ADR 0027 D2). */
+  readonly app?: string;
 }
 
 /** A product and one price of it, through the catalog's own repositories. */
@@ -385,6 +387,7 @@ export async function seedPrice(
       url: null,
       statementDescriptor: null,
       marketingFeatures: [],
+      app: values.app ?? null,
     });
     const tiered = values.tiers !== undefined;
     const written = await insertPrice(tx, {

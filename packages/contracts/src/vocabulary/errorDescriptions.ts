@@ -102,6 +102,9 @@ export const ERROR_CODE_DESCRIPTIONS: Readonly<Record<ErrorCode, string>> = {
   rule_set_version_unavailable: 'The tax rule set version is not available.',
   subscription_line_invalid: 'A subscription line item is not valid for Checkout.',
   tax_behavior_locked: "The price's `tax_behavior` cannot change once set.",
+  // App scopes (ADR 0027 D2): a first-party app works inside its own scope on the Oxy merchant.
+  app_scope_forbidden:
+    "A first-party app works only inside its own app scope on the Oxy merchant: its products, prices, credit types and checkouts, read-only customers, and its subscriptions, invoices and entitlements. Everything else on the merchant (connected accounts, payouts, tax and billing settings, webhook endpoints, the catalog review) is Orbit's.",
   // Catalog review (ADR 0027 D11): a second person approves price changes.
   catalog_review_required:
     'The merchant requires a second person to approve this catalog change in Orbit; an API credential cannot make it.',

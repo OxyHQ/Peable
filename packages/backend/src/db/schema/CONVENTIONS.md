@@ -1296,6 +1296,37 @@ otherwise undo:
 - **Migration `0134`** (pre): column, partial unique index and CHECK together;
   `customers` is not a hot table and every existing row is NULL.
 
+## App scopes (ADR 0027 D2)
+
+`products.app` and `credit_types.app`: the app scope that owns the row on the
+Oxy merchant (`commerce.app` of the first-party app that created it, or the
+scope Orbit named). Decisions a reader would otherwise undo:
+
+- **Two columns, not one per table.** Only products and credit types carry a
+  scope; everything else is derived in SQL (`db/appScope.ts`): a price is its
+  product's, a grant or reservation its credit type's, a checkout session,
+  subscription or invoice its lines' products', an entitlement its attached
+  products'. A copied column would need keeping in step with a reference that
+  already says it, and could disagree with it.
+- **Nullable, no default, no foreign key.** NULL is the merchant's own (and
+  every other merchant's every row). The scope is oxy's registry name, not a
+  Peable row, so there is nothing to reference; `products_app_check` /
+  `credit_types_app_check` hold oxy's slug (`APP_SCOPE_SOURCE`,
+  `^[a-z][a-z0-9_]{1,31}$`).
+- **Written at create, never updated.** No update path names the column, so a
+  scope check made before a write cannot go stale under it.
+- **Partial indexes** `products_merchant_id_app_idx` /
+  `credit_types_merchant_id_app_idx` on `(merchant_id, app, id) where app is not
+  null`: a scope's lists and the predicates' subqueries; the merchant's own rows
+  stay out of them.
+- **A mixed object is no scope's.** A subscription, invoice or checkout session
+  with a line of another scope (or, for a session, a line with no catalog
+  product) is invisible to every scope; the merchant's own credential and Orbit
+  see it.
+- **Migration `0149`** (pre): both columns, their CHECKs and indexes. Neither
+  table is hot and every existing row is NULL, so the CHECK scans are trivial
+  (the `0134` reasoning).
+
 ## Catalog change proposals (ADR 0027 D11)
 
 `catalog_change_proposals` (`schema/catalog.ts`, `ccp_…`) and

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import type { z } from 'zod';
 import type { Request, RequestHandler, Response } from 'express';
 import { verifySecret } from '@oxy.so/core/server';
 import {
@@ -33,7 +34,12 @@ import { findLinkForMerchant } from '../db/payments/paymentLinkRepository';
 import { getDb } from '../db/postgres';
 import { createCheckoutSessionPayerLimit } from '../lib/checkoutSessionPayerLimit';
 import { expandObjects, parseExpand } from '../lib/expand';
-import { sendError, sendValidationError, wrap } from '../lib/http';
+import { sendAppScopeForbidden, sendError, sendValidationError, wrap } from '../lib/http';
+import { type AppScope, inScope } from '../lib/appScope';
+import { checkoutSessionsInScope, pricesInScope, rowInScope } from '../db/appScope';
+import { checkoutSessions, prices } from '../db/schema';
+import { findPriceForMerchant } from '../db/catalog/priceRepository';
+import { findProductForMerchant } from '../db/catalog/productRepository';
 import { answerList, dashboardQuery, parseQuery, resolveListReference } from '../lib/list';
 import { toPayerPaymentIntentDTO } from '../lib/serialize';
 import {
@@ -98,10 +104,80 @@ async function answerSession(
   res.status(status).json(dto);
 }
 
-async function sessionOr404(id: string, merchant: MerchantRow): Promise<CheckoutSessionRow> {
-  const row = await findSessionForMerchant(getDb(), id, merchant.id);
-  if (!row) throw new CheckoutError(404, 'resource_missing', 'checkout session not found');
+async function sessionOr404(
+  id: string,
+  merchant: MerchantRow,
+  scope: AppScope = null,
+): Promise<CheckoutSessionRow> {
+  const db = getDb();
+  const row = await findSessionForMerchant(db, id, merchant.id);
+  // An app scope sees a session only when every line is one of its products
+  // (ADR 0027 D2, `checkoutSessionsInScope`); any other is an unknown id.
+  const predicate = checkoutSessionsInScope(scope);
+  if (!row || !(await rowInScope(db, checkoutSessions, checkoutSessions.id, row.id, predicate))) {
+    throw new CheckoutError(404, 'resource_missing', 'checkout session not found');
+  }
   return row;
+}
+
+/** What a create carries, as the contract parsed it. */
+type CreateCheckoutSessionBody = z.output<typeof createCheckoutSessionParams>;
+
+/**
+ * A first-party app checks out only its own catalog (ADR 0027 D2): every line
+ * a price of one of its products, or `price_data` naming one; nothing the
+ * scope does not see — an inline `product_data`, a seller, a coupon. A line
+ * outside the scope answers what an unknown price or product answers.
+ * Returns whether it answered.
+ */
+async function refusedOutsideScope(
+  res: Response,
+  merchant: MerchantRow,
+  body: CreateCheckoutSessionBody,
+  scope: AppScope,
+): Promise<boolean> {
+  if (scope === null) return false;
+  const outside = (param: string) => {
+    sendAppScopeForbidden(
+      res,
+      "a first-party app's checkout sells only its own products, without sellers or coupons",
+      param,
+    );
+    return true;
+  };
+  if (body.connected_account !== undefined) return outside('connected_account');
+  if (body.discounts !== undefined) return outside('discounts');
+  const lines = body.line_items ?? [];
+  if (lines.length === 0) return outside('line_items');
+  const db = getDb();
+  for (const [index, line] of lines.entries()) {
+    const param = `line_items[${index}]`;
+    if (line.connected_account !== undefined) return outside(`${param}[connected_account]`);
+    if (line.price !== undefined) {
+      const price = await findPriceForMerchant(db, line.price, merchant.id);
+      if (!price || !(await rowInScope(db, prices, prices.id, price.id, pricesInScope(scope)))) {
+        throw new CheckoutError(
+          400,
+          'resource_missing',
+          `no such price: '${line.price}'`,
+          `${param}[price]`,
+        );
+      }
+      continue;
+    }
+    const product = line.price_data?.product;
+    if (product === undefined) return outside(`${param}[price_data][product_data]`);
+    const found = await findProductForMerchant(db, product, merchant.id);
+    if (!found || !inScope(found.app, scope)) {
+      throw new CheckoutError(
+        400,
+        'resource_missing',
+        `no such product: '${product}'`,
+        `${param}[price_data][product]`,
+      );
+    }
+  }
+  return false;
 }
 
 /** The merchant's session routes, as data — mounted on the API and on Orbit's dashboard. */
@@ -110,12 +186,14 @@ export function checkoutSessionRoutes(deps: CheckoutDeps): CatalogRoute[] {
     {
       method: 'post',
       path: '/checkout_sessions',
-      core: async (req, res, merchant) => {
+      appScope: 'confined',
+      core: async (req, res, merchant, _surface, _actor, scope) => {
         const parsed = createCheckoutSessionParams.safeParse(req.body ?? {});
         if (!parsed.success) {
           sendValidationError(res, parsed.error);
           return;
         }
+        if (await refusedOutsideScope(res, merchant, parsed.data, scope)) return;
         if (!refuseUnknownTaxCodes(res, parsed.data)) return;
         if (!parseExpand(res, 'checkout_session', parsed.data.expand, { list: false })) return;
         const row = await createCheckoutSession(merchant, parsed.data, deps);
@@ -172,13 +250,14 @@ export function checkoutSessionRoutes(deps: CheckoutDeps): CatalogRoute[] {
     {
       method: 'get',
       path: '/checkout_sessions/:id',
-      core: async (req, res, merchant, surface) => {
+      appScope: 'confined',
+      core: async (req, res, merchant, surface, _actor, scope) => {
         const id = idParam(req, res);
         if (!id) return;
         const query = parseQuery(req, res, retrieveSessionQuery[surface]);
         if (!query) return;
         if (!parseExpand(res, 'checkout_session', query.expand, { list: false })) return;
-        await answerSession(res, merchant, await sessionOr404(id, merchant), query.expand);
+        await answerSession(res, merchant, await sessionOr404(id, merchant, scope), query.expand);
       },
     },
     {
@@ -209,7 +288,8 @@ export function checkoutSessionRoutes(deps: CheckoutDeps): CatalogRoute[] {
     {
       method: 'post',
       path: '/checkout_sessions/:id/expire',
-      core: async (req, res, merchant) => {
+      appScope: 'confined',
+      core: async (req, res, merchant, _surface, _actor, scope) => {
         const id = idParam(req, res);
         if (!id) return;
         const parsed = expireCheckoutSessionParams.safeParse(req.body ?? {});
@@ -217,7 +297,7 @@ export function checkoutSessionRoutes(deps: CheckoutDeps): CatalogRoute[] {
           sendValidationError(res, parsed.error);
           return;
         }
-        const row = await expireSessionForMerchant(await sessionOr404(id, merchant));
+        const row = await expireSessionForMerchant(await sessionOr404(id, merchant, scope));
         await answerSession(res, merchant, row, parsed.data.expand);
       },
     },

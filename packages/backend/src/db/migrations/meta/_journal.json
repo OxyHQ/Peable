@@ -1044,6 +1044,13 @@
       "when": 1797649257229,
       "tag": "0148_refund_retry",
       "breakpoints": true
+    },
+    {
+      "idx": 149,
+      "version": "7",
+      "when": 1797650535650,
+      "tag": "0149_app_scopes",
+      "breakpoints": true
     }
   ]
 }

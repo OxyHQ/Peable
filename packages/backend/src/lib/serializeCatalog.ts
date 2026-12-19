@@ -36,6 +36,7 @@ export function toProductDTO(row: ProductRow): Product {
     url: row.url,
     statement_descriptor: row.statementDescriptor,
     marketing_features: row.marketingFeatures,
+    app: row.app,
     created: toUnix(row.createdAt),
     updated: toUnix(row.updatedAt),
   };

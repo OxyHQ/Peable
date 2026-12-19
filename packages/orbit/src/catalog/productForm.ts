@@ -9,6 +9,7 @@ import type {
   RecurringInterval,
   UpdateProductParams,
 } from '@peable.to/shared-types';
+import { APP_SCOPE_PATTERN } from '@peable.to/contracts/vocabulary/identity';
 import { formatAmount, ORBIT_CURRENCY_DECIMALS } from '../format/money';
 import { labelFor, t } from '../i18n';
 
@@ -54,6 +55,12 @@ export interface ProductForm {
   description: string;
   unitLabel: string;
   statementDescriptor: string;
+  /**
+   * The app scope the product belongs to on the Oxy merchant (ADR 0027 D2),
+   * as typed; empty for the merchant's own. Asked only there, and only at
+   * create: a product's scope never changes.
+   */
+  app: string;
 }
 
 export const EMPTY_PRODUCT_FORM: ProductForm = {
@@ -61,6 +68,7 @@ export const EMPTY_PRODUCT_FORM: ProductForm = {
   description: '',
   unitLabel: '',
   statementDescriptor: '',
+  app: '',
 };
 
 /** A product's current values as the form edits them. */
@@ -70,8 +78,12 @@ export function productFormOf(product: Product): ProductForm {
     description: product.description ?? '',
     unitLabel: product.unit_label ?? '',
     statementDescriptor: product.statement_descriptor ?? '',
+    app: product.app ?? '',
   };
 }
+
+/** Orbit's create body: the contract's, plus the app scope only the dashboard names. */
+export type DashboardCreateProductParams = CreateProductParams & { app?: string };
 
 export interface PriceForm {
   currency: CurrencyCode;
@@ -94,7 +106,7 @@ export const EMPTY_PRICE_FORM: PriceForm = {
 };
 
 export type PriceFormError = 'amount' | 'intervalCount';
-export type ProductFormError = 'name' | PriceFormError;
+export type ProductFormError = 'name' | 'app' | PriceFormError;
 
 export type FormResult<T, E> = { ok: true; body: T } | { ok: false; error: E };
 
@@ -131,10 +143,15 @@ export function buildCreatePriceBody(
 export function buildCreateProductBody(
   form: ProductForm,
   price: PriceForm | null,
-): FormResult<CreateProductParams, ProductFormError> {
+): FormResult<DashboardCreateProductParams, ProductFormError> {
   const name = form.name.trim();
   if (!name) return { ok: false, error: 'name' };
-  const body: CreateProductParams = { name };
+  const body: DashboardCreateProductParams = { name };
+  const app = form.app.trim();
+  if (app) {
+    if (!APP_SCOPE_PATTERN.test(app)) return { ok: false, error: 'app' };
+    body.app = app;
+  }
   const description = form.description.trim();
   if (description) body.description = description;
   const unitLabel = form.unitLabel.trim();

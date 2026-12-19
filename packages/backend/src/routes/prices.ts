@@ -18,7 +18,11 @@ import {
   type PriceRow,
 } from '../db/catalog/priceRepository';
 import { findProductForMerchant } from '../db/catalog/productRepository';
-import { notFound } from '../services/catalog/catalogService';
+import { findCreditTypeByRefForMerchant } from '../db/billingEngine/creditRepository';
+import { CatalogError, notFound } from '../services/catalog/catalogService';
+import { pricesInScope, rowInScope } from '../db/appScope';
+import { prices } from '../db/schema';
+import { type AppScope, inScope } from '../lib/appScope';
 import {
   type CatalogActor,
   changeRequestOf,
@@ -82,12 +86,27 @@ async function answerSubmitted(
   await answerPrice(res, merchant, submitted.applied, expand);
 }
 
+/** One of the scope's prices (its product's scope), by public id, or the 404 of an unknown one. */
+async function scopedPriceOr404(
+  merchant: MerchantRow,
+  publicId: string,
+  scope: AppScope,
+): Promise<PriceRow> {
+  const db = getDb();
+  const price = await findPriceForMerchant(db, publicId, merchant.id);
+  if (!price || !(await rowInScope(db, prices, prices.id, price.id, pricesInScope(scope)))) {
+    throw notFound('price');
+  }
+  return price;
+}
+
 async function create(
   req: Request,
   res: Response,
   merchant: MerchantRow,
   _surface: QuerySurface,
   actor: CatalogActor,
+  scope: AppScope,
 ): Promise<void> {
   const parsed = createPriceParams.safeParse(req.body ?? {});
   if (!parsed.success) {
@@ -96,6 +115,26 @@ async function create(
   }
   const body = parsed.data;
   if (!parseExpand(res, 'price', body.expand, { list: false })) return;
+  // A scope prices only its own products; the merchant's review (ADR 0027
+  // D11) then judges the write as for any credential.
+  if (scope !== null) {
+    const product = await findProductForMerchant(getDb(), body.product, merchant.id);
+    if (!product || !inScope(product.app, scope)) {
+      throw new CatalogError('resource_missing', `no such product: '${body.product}'`, 'product');
+    }
+    // A price grants only the scope's own credits (ADR 0027 D6).
+    const grant = body.creditGrant;
+    if (grant) {
+      const type = await findCreditTypeByRefForMerchant(getDb(), grant.creditTypeRef, merchant.id);
+      if (!type || !inScope(type.app, scope)) {
+        throw new CatalogError(
+          'resource_missing',
+          `no such credit type: '${grant.creditTypeRef}'`,
+          'credit_grant[credit_type]',
+        );
+      }
+    }
+  }
   const submitted = await submitCatalogChange(merchant, actor, {
     kind: 'create_price',
     target: body.product,
@@ -109,14 +148,15 @@ async function retrieve(
   res: Response,
   merchant: MerchantRow,
   surface: QuerySurface,
+  _actor: CatalogActor,
+  scope: AppScope,
 ): Promise<void> {
   const id = idParam(req, res);
   if (!id) return;
   const query = parseQuery(req, res, retrieveQuery[surface]);
   if (!query) return;
   if (!parseExpand(res, 'price', query.expand, { list: false })) return;
-  const price = await findPriceForMerchant(getDb(), id, merchant.id);
-  if (!price) throw notFound('price');
+  const price = await scopedPriceOr404(merchant, id, scope);
   await answerPrice(res, merchant, price, query.expand);
 }
 
@@ -126,6 +166,7 @@ async function update(
   merchant: MerchantRow,
   _surface: QuerySurface,
   actor: CatalogActor,
+  scope: AppScope,
 ): Promise<void> {
   const id = idParam(req, res);
   if (!id) return;
@@ -136,6 +177,8 @@ async function update(
   }
   const body = parsed.data;
   if (!parseExpand(res, 'price', body.expand, { list: false })) return;
+  // A price's product, and so its scope, never changes.
+  await scopedPriceOr404(merchant, id, scope);
   const submitted = await submitCatalogChange(merchant, actor, {
     kind: 'update_price',
     target: id,
@@ -149,6 +192,8 @@ async function list(
   res: Response,
   merchant: MerchantRow,
   surface: QuerySurface,
+  _actor: CatalogActor,
+  scope: AppScope,
 ): Promise<void> {
   const query = parseQuery(req, res, listQuery[surface]);
   if (!query) return;
@@ -176,14 +221,17 @@ async function list(
         lookupKeys: query.lookup_keys,
         recurringInterval: query.recurring?.interval,
         recurringUsageType: query.recurring?.usage_type,
+        appScope: scope,
       }),
     serialize: toPriceDTO,
   });
 }
 
 export const PRICE_ROUTES: readonly CatalogRoute[] = [
-  { method: 'post', path: '/prices', core: create },
-  { method: 'get', path: '/prices', core: list },
-  { method: 'get', path: '/prices/:id', core: retrieve },
-  { method: 'post', path: '/prices/:id', core: update },
+  // A first-party app prices only its own products (ADR 0027 D2); on the Oxy
+  // merchant the catalog review still refuses an API write (D11).
+  { method: 'post', path: '/prices', core: create, appScope: 'confined' },
+  { method: 'get', path: '/prices', core: list, appScope: 'confined' },
+  { method: 'get', path: '/prices/:id', core: retrieve, appScope: 'confined' },
+  { method: 'post', path: '/prices/:id', core: update, appScope: 'confined' },
 ];

@@ -91,6 +91,10 @@ import {
 import { upcomingInvoice } from '../../services/billingEngine/upcoming';
 import { invoicePdf } from '../../services/billingEngine/invoicePdf';
 import type { CatalogRoute } from '../catalogRoutes';
+import type { CatalogActor } from '../../services/catalog/catalogReview';
+import { invoicesInScope, rowInScope } from '../../db/appScope';
+import { invoices } from '../../db/schema';
+import type { AppScope } from '../../lib/appScope';
 import { answerObject, cleared, idParam, parseBody } from './helpers';
 
 /**
@@ -139,11 +143,32 @@ async function create(req: Request, res: Response, merchant: MerchantRow) {
   await answer(res, merchant, row.publicId, body.expand);
 }
 
-async function retrieve(req: Request, res: Response, merchant: MerchantRow, surface: QuerySurface) {
+/**
+ * An app scope sees an invoice only when its priced lines are the scope's
+ * products' (ADR 0027 D2, `invoicesInScope`); any other is an unknown id.
+ */
+async function invoiceInScopeOr404(merchant: MerchantRow, publicId: string, scope: AppScope) {
+  if (scope === null) return;
+  const db = getDb();
+  const row = await findInvoiceForMerchant(db, publicId, merchant.id);
+  if (!row || !(await rowInScope(db, invoices, invoices.id, row.id, invoicesInScope(scope)))) {
+    throw missing('invoice');
+  }
+}
+
+async function retrieve(
+  req: Request,
+  res: Response,
+  merchant: MerchantRow,
+  surface: QuerySurface,
+  _actor: CatalogActor,
+  scope: AppScope,
+) {
   const id = idParam(req, res);
   if (!id) return;
   const query = parseQuery(req, res, invoiceRetrieveQuery[surface]);
   if (!query) return;
+  await invoiceInScopeOr404(merchant, id, scope);
   if (!query.include_finalization_revision) {
     await answer(res, merchant, id, query.expand);
     return;
@@ -217,7 +242,14 @@ async function remove(req: Request, res: Response, merchant: MerchantRow) {
   res.status(200).json({ id: row.publicId, object: 'invoice', deleted: true });
 }
 
-async function list(req: Request, res: Response, merchant: MerchantRow, surface: QuerySurface) {
+async function list(
+  req: Request,
+  res: Response,
+  merchant: MerchantRow,
+  surface: QuerySurface,
+  _actor: CatalogActor,
+  scope: AppScope,
+) {
   const query = parseQuery(req, res, listQuery[surface]);
   if (!query) return;
   const db = getDb();
@@ -250,6 +282,7 @@ async function list(req: Request, res: Response, merchant: MerchantRow, surface:
         status: query.status,
         collectionMethod: query.collection_method,
         dueDate: query.due_date,
+        appScope: scope,
       }),
     serializeAll: (rows) => renderInvoices(db, rows),
   });
@@ -675,10 +708,11 @@ async function listBalance(
 
 export const INVOICE_ROUTES: readonly CatalogRoute[] = [
   { method: 'post', path: '/invoices', core: create },
-  { method: 'get', path: '/invoices', core: list },
+  // An app reads its own invoices (ADR 0027 D2); it writes none.
+  { method: 'get', path: '/invoices', core: list, appScope: 'confined' },
   // Before `/invoices/:id`, which would otherwise read `upcoming` as an id.
   { method: 'get', path: '/invoices/upcoming', core: upcoming },
-  { method: 'get', path: '/invoices/:id', core: retrieve },
+  { method: 'get', path: '/invoices/:id', core: retrieve, appScope: 'confined' },
   { method: 'post', path: '/invoices/:id', core: update },
   { method: 'delete', path: '/invoices/:id', core: remove },
   {

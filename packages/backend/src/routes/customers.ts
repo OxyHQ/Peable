@@ -37,6 +37,7 @@ import {
 import { toCustomerDTO, toDeletedCustomerDTO } from '../lib/serialize';
 import {
   requireAuthenticated,
+  requireAuthenticatedInAppScope,
   sendError,
   sendValidationError,
   wrap,
@@ -45,7 +46,7 @@ import {
 import { idempotent } from '../lib/idempotency';
 import { expandObjects, parseExpand } from '../lib/expand';
 import { answerList, parseQuery } from '../lib/list';
-import { resolveMerchant } from './paymentIntents';
+import { resolveMerchant, resolveScopedMerchant } from './paymentIntents';
 
 function clear<T>(value: T | '' | undefined): T | null | undefined {
   if (value === undefined) return undefined;
@@ -240,11 +241,14 @@ export function createCustomersRouter(deps: { requireMerchant: RequestHandler })
   router.get(
     '/v1/customers',
     requireMerchant,
-    requireAuthenticated,
+    // Customers are shared on the merchant (one per Oxy account, ADR 0027
+    // D4): an app scope reads them, and writes none (D2).
+    requireAuthenticatedInAppScope,
     requireScope('payments:read'),
     wrap(async (req, res) => {
-      const merchant = await resolveMerchant(req, res);
-      if (!merchant) return;
+      const resolved = await resolveScopedMerchant(req, res);
+      if (!resolved) return;
+      const { merchant } = resolved;
       const query = parseQuery(req, res, listCustomersQuery);
       if (!query) return;
       const db = getDb();
@@ -271,11 +275,14 @@ export function createCustomersRouter(deps: { requireMerchant: RequestHandler })
   router.get(
     '/v1/customers/:id',
     requireMerchant,
-    requireAuthenticated,
+    // Customers are shared on the merchant (one per Oxy account, ADR 0027
+    // D4): an app scope reads them, and writes none (D2).
+    requireAuthenticatedInAppScope,
     requireScope('payments:read'),
     wrap(async (req, res) => {
-      const merchant = await resolveMerchant(req, res);
-      if (!merchant) return;
+      const resolved = await resolveScopedMerchant(req, res);
+      if (!resolved) return;
+      const { merchant } = resolved;
       const { id } = req.params;
       if (!id) {
         sendError(res, 400, 'invalid_request_error', 'id is required');

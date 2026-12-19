@@ -42,6 +42,7 @@ export const ERROR_CODES = [
   'account_not_ready',
   'already_registered',
   'amount_not_representable',
+  'app_scope_forbidden',
   'application_membership_required',
   'approval_incomplete',
   'approval_requires_provider',

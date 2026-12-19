@@ -1,5 +1,5 @@
 import type { Request, Response } from 'express';
-import { sql } from 'drizzle-orm';
+import { and, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { OXY_SERVICE_ENVIRONMENTS } from '@oxy.so/core/server';
 import { SEARCH_QUERY_MAX_LENGTH, searchQuery } from '@peable.to/contracts';
@@ -76,6 +76,8 @@ export async function answerSearch(
   merchantId: string,
   resource: SearchResource,
   surface: QuerySurface,
+  /** What the request's app scope sees (ADR 0027 D2); absent: the whole merchant. */
+  inScope?: SQL | undefined,
 ): Promise<void> {
   const params = parseQuery(req, res, searchQuerySchema[surface]);
   if (!params) return;
@@ -88,8 +90,9 @@ export async function answerSearch(
     { list: true },
   );
   if (tree === null) return;
-  const search = compileOrRefuse(res, resource, params.query, merchantId);
-  if (search === null) return;
+  const compiled = compileOrRefuse(res, resource, params.query, merchantId);
+  if (compiled === null) return;
+  const search = inScope === undefined ? compiled : (and(compiled, inScope) as SQL);
   let after: string | undefined;
   if (params.page !== undefined) {
     const decoded = decodeSearchPage(resource.name, params.query, params.page);

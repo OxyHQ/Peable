@@ -90,6 +90,7 @@ import { customers } from '../../db/schema';
 import type { MerchantRow } from '../../db/merchants/merchantRepository';
 import type { MetadataPatch } from '../../db/metadata';
 import { type DatabaseOrTransaction, getDb, type Transaction } from '../../db/postgres';
+import type { AppScope } from '../../lib/appScope';
 import { newId } from '../../lib/ids';
 import { toUnix } from '../../lib/time';
 import { recordEvent } from '../events';
@@ -167,14 +168,25 @@ interface EntitledCustomer {
 export async function activeEntitlements(
   db: DatabaseOrTransaction,
   customer: EntitledCustomer,
+  /**
+   * An app scope reads only the features attached to its own products — a
+   * bundle's included (ADR 0027 D2, `featuresInScope`); `null`: all.
+   */
+  appScope: AppScope = null,
 ): Promise<ActiveEntitlement[]> {
   const now = await engineNow(db, customer.testClockId);
   const entries = await activeFeatureValuesForCustomer(db, customer.id, now);
   const features = await findFeaturesByIds(
     db,
     entries.map((entry) => entry.featureId),
+    appScope,
   );
-  return toActiveEntitlements(customer.publicId, entries, features);
+  const visible = new Set(features.map((feature) => feature.id));
+  return toActiveEntitlements(
+    customer.publicId,
+    entries.filter((entry) => visible.has(entry.featureId)),
+    features,
+  );
 }
 
 /**
@@ -190,12 +202,14 @@ export async function listActiveEntitlements(
     customer?: string | undefined;
     oxyAccount?: string | undefined;
     lookupKey?: string | undefined;
+    /** The app scope the caller is confined to (ADR 0027 D2). */
+    appScope?: AppScope | undefined;
   },
 ): Promise<ActiveEntitlement[]> {
   const db = getDb();
   const customer = await customerNamedBy(db, merchant, input);
   if (!customer) return [];
-  const all = await activeEntitlements(db, customer);
+  const all = await activeEntitlements(db, customer, input.appScope ?? null);
   return input.lookupKey === undefined
     ? all
     : all.filter((entitlement) => entitlement.lookup_key === input.lookupKey);

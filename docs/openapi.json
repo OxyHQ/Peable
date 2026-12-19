@@ -70431,6 +70431,13 @@
             },
             "description": "Your own key/value pairs: at most 50 keys, keys ≤ 40 characters, values ≤ 500."
           },
+          "app": {
+            "description": "The app scope that owns it on the Oxy merchant (ADR 0027 D2): set from the creating first-party app's verified registry declaration, or by Orbit; never from a request body, and it never changes. `null` for every other merchant's and the Oxy merchant's own.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "created": {
             "type": "integer",
             "minimum": 0,
@@ -70445,6 +70452,7 @@
           "lookup_key",
           "name",
           "metadata",
+          "app",
           "created"
         ],
         "additionalProperties": false,
@@ -70456,6 +70464,7 @@
             "lookup_key": "gemies_credit",
             "name": "Gemies credits",
             "metadata": {},
+            "app": "gemies",
             "created": 1793750400
           }
         ]
@@ -71767,7 +71776,7 @@
               },
               "code": {
                 "type": "string",
-                "description": "The machine-readable reason (one of 135 documented at https://oxy.so/developers/docs/peable/errors/, or a card network's decline code on a `card_error`)."
+                "description": "The machine-readable reason (one of 136 documented at https://oxy.so/developers/docs/peable/errors/, or a card network's decline code on a `card_error`)."
               },
               "decline_code": {
                 "type": "string",
@@ -76190,6 +76199,13 @@
               "$ref": "#/components/schemas/ProductMarketingFeature"
             }
           },
+          "app": {
+            "description": "The app scope that owns it on the Oxy merchant (ADR 0027 D2): set from the creating first-party app's verified registry declaration, or by Orbit; never from a request body, and it never changes. `null` for every other merchant's and the Oxy merchant's own.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "created": {
             "type": "integer",
             "minimum": 0,
@@ -76218,6 +76234,7 @@
           "url",
           "statement_descriptor",
           "marketing_features",
+          "app",
           "created",
           "updated"
         ],
@@ -76243,6 +76260,7 @@
                 "name": "Longer posts"
               }
             ],
+            "app": "mention",
             "created": 1793750400,
             "updated": 1793750400
           }

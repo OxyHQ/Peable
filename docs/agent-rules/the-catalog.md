@@ -57,3 +57,15 @@ otherwise, or after 14 days, the proposal EXPIRES (`catalog_change_stale`) and
 nothing applies. The proposal, the decision and the applied change's own events
 commit together. `nickname`, `metadata`, a product's other fields and anything that moves
 nothing are not reviewed and apply at once.
+
+**App scopes (ADR 0027 D2).** On the Oxy merchant each first-party app owns
+the products and credit types whose `app` names it (`products.app`,
+`credit_types.app`): set from the verified caller's scope at create — never
+from an API body — or named by a person in Orbit (the dashboard's create takes
+`app`, and only on the Oxy merchant; Orbit asks for it there). It never
+changes. A scoped request sees and writes only its own: prices only on its
+products, checkouts only of its catalog (no `product_data`, sellers or
+coupons), and a product or price of another scope is an unknown id. The
+catalog review still judges a scoped price write exactly as any credential's
+(403 `catalog_review_required` on the Oxy merchant). The full rule and its
+enforcement points are in [auth](auth.md).

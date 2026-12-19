@@ -16,6 +16,8 @@ import { priceCreditGrants, priceCurrencyOptions, prices } from '../schema';
 import type { StoredPriceTier } from '../schema/catalog';
 import type { DatabaseOrTransaction, Transaction } from '../postgres';
 import { keyset, type KeysetPage } from '../keyset';
+import { pricesInScope } from '../appScope';
+import type { AppScope } from '../../lib/appScope';
 import { merchantLivemodeOf } from '../merchants/merchantLivemode';
 import { mergedMetadata, metadataWithinLimit, type MetadataPatch } from '../metadata';
 
@@ -452,6 +454,8 @@ export interface PriceListFilters {
   readonly recurringUsageType?: RecurringUsageType | undefined;
   /** A predicate compiled by `lib/search` over this table's fields — never caller text. */
   readonly search?: SQL | undefined;
+  /** The app scope the caller is confined to (ADR 0027 D2); absent or `null`: all. */
+  readonly appScope?: AppScope | undefined;
 }
 
 function priceListWhere(filters: Omit<PriceListFilters, 'page'>): SQL | undefined {
@@ -471,6 +475,7 @@ function priceListWhere(filters: Omit<PriceListFilters, 'page'>): SQL | undefine
       ? undefined
       : eq(prices.recurringUsageType, filters.recurringUsageType),
     filters.search,
+    pricesInScope(filters.appScope ?? null),
   );
 }
 

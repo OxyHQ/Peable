@@ -13,6 +13,8 @@ import {
 } from '../schema';
 import type { DatabaseOrTransaction } from '../postgres';
 import { keyset, type KeysetPage } from '../keyset';
+import { creditReservationsInScope } from '../appScope';
+import type { AppScope } from '../../lib/appScope';
 import { merchantLivemodeOf } from '../merchants/merchantLivemode';
 import { newId } from '../../lib/ids';
 import { nowMs, orderedId, requiredPublicIdOf } from './columns';
@@ -255,6 +257,8 @@ export async function listCreditReservations(
     readonly customerId?: string | undefined;
     readonly creditTypeId?: string | undefined;
     readonly status?: CreditReservationStatus | undefined;
+    /** The app scope the caller is confined to (ADR 0027 D2); absent or `null`: all. */
+    readonly appScope?: AppScope | undefined;
   },
 ): Promise<{ data: CreditReservationRow[]; hasMore: boolean }> {
   const walk = keyset(creditReservations.id, creditReservations.createdAt, filters.page);
@@ -271,6 +275,7 @@ export async function listCreditReservations(
           ? eq(creditReservations.creditTypeId, filters.creditTypeId)
           : undefined,
         filters.status !== undefined ? eq(creditReservations.status, filters.status) : undefined,
+        creditReservationsInScope(filters.appScope ?? null),
         walk.where,
       ),
     )
