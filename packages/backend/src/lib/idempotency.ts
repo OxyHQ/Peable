@@ -3,6 +3,7 @@ import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import type { OxyAuthRequest } from '@oxy.so/core/server';
 import { getDb } from '../db/postgres';
 import { findMerchantByAppEnvironment } from '../db/merchants/merchantRepository';
+import { merchantApplicationOf, scopedIdempotencyKey } from './appScope';
 import {
   claimIdempotencyKey,
   completeIdempotencyKey,
@@ -176,8 +177,16 @@ async function handle(req: Request, res: Response, next: NextFunction): Promise<
     next();
     return;
   }
+  // A caller in an app scope (ADR 0027 D2, checked by the route's
+  // authentication before this runs) works on the Oxy merchant, in a key
+  // namespace of its own: every scope shares that merchant.
+  const appScope = serviceApp.commerce?.app;
   const db = getDb();
-  const merchant = await findMerchantByAppEnvironment(db, serviceApp.appId, serviceApp.environment);
+  const merchant = await findMerchantByAppEnvironment(
+    db,
+    merchantApplicationOf({ appId: serviceApp.appId, appScope }),
+    serviceApp.environment,
+  );
   // No merchant: the handler answers its own 403, and there is no scope to
   // store anything under.
   if (!merchant) {
@@ -186,7 +195,14 @@ async function handle(req: Request, res: Response, next: NextFunction): Promise<
   }
   // The request log reads it at the end instead of looking it up again.
   res.locals.merchant = merchant;
-  await claimAndRun(req, res, merchant.id, key, next);
+  await claimAndRun(
+    req,
+    res,
+    merchant.id,
+    key,
+    next,
+    appScope === undefined ? key : scopedIdempotencyKey(appScope, key),
+  );
 }
 
 /**
@@ -200,12 +216,14 @@ async function claimAndRun(
   merchantId: string,
   key: string,
   next: () => void,
+  /** What the key is stored under: the key itself, or a scope's namespace of it. */
+  storedKey = key,
 ): Promise<void> {
   const db = getDb();
   const account = req.header('Peable-Account');
   const request: IdempotentRequest = {
     merchantId,
-    key,
+    key: storedKey,
     method: req.method,
     path: req.originalUrl.split('?')[0] ?? req.path,
     requestHash: requestHashOf(account === undefined ? req.body : { account, body: req.body }),
@@ -221,7 +239,7 @@ async function claimAndRun(
       return;
     }
 
-    const existing = await findIdempotencyKey(db, merchantId, key);
+    const existing = await findIdempotencyKey(db, merchantId, storedKey);
     // Released (a 5xx) or expired between the claim and this read: claim again.
     if (!existing) continue;
 

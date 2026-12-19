@@ -4,6 +4,13 @@ import type { SearchableResource } from '@peable.to/shared-types';
 import type { DatabaseOrTransaction } from '../../db/postgres';
 import type { KeysetPage } from '../../db/keyset';
 import {
+  invoicesInScope,
+  pricesInScope,
+  productsInScope,
+  subscriptionsInScope,
+} from '../../db/appScope';
+import type { AppScope } from '../appScope';
+import {
   charges,
   customers,
   invoices,
@@ -81,6 +88,13 @@ export interface SearchResource {
   readonly publicId: AnyPgColumn;
   /** The fields the dashboard's free-text box matches, in order of usefulness. */
   readonly textFields: readonly string[];
+  /**
+   * What a first-party app's scope sees of this resource on the Oxy merchant
+   * (ADR 0027 D2): its family's predicate (`db/appScope.ts`), ANDed into the
+   * search, or `'refused'` for a resource no scope reaches (403
+   * `app_scope_forbidden`).
+   */
+  readonly appScope: ((scope: AppScope) => SQL | undefined) | 'refused';
   run(
     db: DatabaseOrTransaction,
     args: { readonly merchantId: string; readonly search: SQL; readonly page: KeysetPage },
@@ -99,6 +113,7 @@ function entry<Row extends { readonly id: string }>(definition: {
   readonly idPrefix: string;
   readonly publicId: AnyPgColumn;
   readonly textFields: readonly string[];
+  readonly appScope: SearchResource['appScope'];
   readonly list: (
     db: DatabaseOrTransaction,
     merchantId: string,
@@ -123,6 +138,7 @@ function entry<Row extends { readonly id: string }>(definition: {
     idPrefix: definition.idPrefix,
     publicId: definition.publicId,
     textFields: definition.textFields,
+    appScope: definition.appScope,
     async run(db, { merchantId, search, page }) {
       const result = await definition.list(db, merchantId, search, page);
       const objects =
@@ -139,6 +155,7 @@ function entry<Row extends { readonly id: string }>(definition: {
 export const SEARCH_RESOURCES: Readonly<Record<SearchableResource, SearchResource>> = {
   payment_intents: entry({
     name: 'payment_intents',
+    appScope: 'refused',
     object: 'payment_intent',
     fields: PAYMENT_INTENT_SEARCH_FIELDS,
     idPrefix: 'pi',
@@ -151,6 +168,7 @@ export const SEARCH_RESOURCES: Readonly<Record<SearchableResource, SearchResourc
   }),
   charges: entry({
     name: 'charges',
+    appScope: 'refused',
     object: 'charge',
     fields: CHARGE_SEARCH_FIELDS,
     idPrefix: 'ch',
@@ -167,6 +185,8 @@ export const SEARCH_RESOURCES: Readonly<Record<SearchableResource, SearchResourc
   }),
   customers: entry({
     name: 'customers',
+    // Shared on the merchant: one customer per Oxy account (ADR 0027 D4).
+    appScope: () => undefined,
     object: 'customer',
     fields: CUSTOMER_SEARCH_FIELDS,
     idPrefix: 'cus',
@@ -179,6 +199,7 @@ export const SEARCH_RESOURCES: Readonly<Record<SearchableResource, SearchResourc
   }),
   products: entry({
     name: 'products',
+    appScope: productsInScope,
     object: 'product',
     fields: PRODUCT_SEARCH_FIELDS,
     idPrefix: 'prod',
@@ -191,6 +212,7 @@ export const SEARCH_RESOURCES: Readonly<Record<SearchableResource, SearchResourc
   }),
   prices: entry({
     name: 'prices',
+    appScope: pricesInScope,
     object: 'price',
     fields: PRICE_SEARCH_FIELDS,
     idPrefix: 'price',
@@ -202,6 +224,7 @@ export const SEARCH_RESOURCES: Readonly<Record<SearchableResource, SearchResourc
   }),
   refunds: entry({
     name: 'refunds',
+    appScope: 'refused',
     object: 'refund',
     fields: REFUND_SEARCH_FIELDS,
     idPrefix: 're',
@@ -216,6 +239,7 @@ export const SEARCH_RESOURCES: Readonly<Record<SearchableResource, SearchResourc
   // list's default of hiding canceled subscriptions is not a search's.
   subscriptions: entry({
     name: 'subscriptions',
+    appScope: subscriptionsInScope,
     object: 'subscription',
     fields: SUBSCRIPTION_SEARCH_FIELDS,
     idPrefix: 'sub',
@@ -229,6 +253,7 @@ export const SEARCH_RESOURCES: Readonly<Record<SearchableResource, SearchResourc
   }),
   invoices: entry({
     name: 'invoices',
+    appScope: invoicesInScope,
     object: 'invoice',
     fields: INVOICE_SEARCH_FIELDS,
     idPrefix: 'in',

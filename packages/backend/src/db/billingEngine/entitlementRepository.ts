@@ -3,6 +3,8 @@ import { uuidv7 } from '@oxy.so/db';
 import { customerEntitlementSummaries, entitlementFeatures, productFeatures } from '../schema';
 import type { DatabaseOrTransaction, Transaction } from '../postgres';
 import { keyset, type KeysetPage } from '../keyset';
+import { featuresInScope } from '../appScope';
+import type { AppScope } from '../../lib/appScope';
 import { merchantLivemodeOf } from '../merchants/merchantLivemode';
 import { mergedMetadata, metadataWithinLimit, type MetadataPatch } from '../metadata';
 import { nowMs, requiredPublicIdOf } from './columns';
@@ -239,12 +241,14 @@ export async function productGrants(
 export async function findFeaturesByIds(
   db: DatabaseOrTransaction,
   ids: readonly string[],
+  /** Only the features an app scope sees (ADR 0027 D2); absent or `null`: all. */
+  appScope: AppScope = null,
 ): Promise<FeatureRow[]> {
   if (ids.length === 0) return [];
   return db
     .select(FEATURE_COLUMNS)
     .from(entitlementFeatures)
-    .where(inArray(entitlementFeatures.id, [...ids]))
+    .where(and(inArray(entitlementFeatures.id, [...ids]), featuresInScope(appScope)))
     .orderBy(asc(entitlementFeatures.lookupKey));
 }
 

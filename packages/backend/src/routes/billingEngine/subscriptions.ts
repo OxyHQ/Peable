@@ -47,6 +47,10 @@ import {
   updateSubscription,
 } from '../../services/billingEngine/subscriptions';
 import type { CatalogRoute } from '../catalogRoutes';
+import type { CatalogActor } from '../../services/catalog/catalogReview';
+import { rowInScope, subscriptionsInScope } from '../../db/appScope';
+import { subscriptions } from '../../db/schema';
+import type { AppScope } from '../../lib/appScope';
 import { answerObject, cleared, idParam, parseBody } from './helpers';
 
 /**
@@ -114,11 +118,28 @@ async function create(req: Request, res: Response, merchant: MerchantRow) {
   await answer(res, merchant, row.publicId, body.expand);
 }
 
-async function retrieve(req: Request, res: Response, merchant: MerchantRow, surface: QuerySurface) {
+async function retrieve(
+  req: Request,
+  res: Response,
+  merchant: MerchantRow,
+  surface: QuerySurface,
+  _actor: CatalogActor,
+  scope: AppScope,
+) {
   const id = idParam(req, res);
   if (!id) return;
   const query = parseQuery(req, res, retrieveQuery[surface]);
   if (!query) return;
+  // An app scope sees a subscription only when its items are the scope's
+  // products' (ADR 0027 D2, `subscriptionsInScope`); any other is unknown.
+  if (scope !== null) {
+    const db = getDb();
+    const row = await findSubscriptionForMerchant(db, id, merchant.id);
+    const predicate = subscriptionsInScope(scope);
+    if (!row || !(await rowInScope(db, subscriptions, subscriptions.id, row.id, predicate))) {
+      throw missing('subscription');
+    }
+  }
   await answer(res, merchant, id, query.expand);
 }
 
@@ -199,7 +220,14 @@ async function resume(req: Request, res: Response, merchant: MerchantRow) {
   await answer(res, merchant, row.publicId, body.expand);
 }
 
-async function list(req: Request, res: Response, merchant: MerchantRow, surface: QuerySurface) {
+async function list(
+  req: Request,
+  res: Response,
+  merchant: MerchantRow,
+  surface: QuerySurface,
+  _actor: CatalogActor,
+  scope: AppScope,
+) {
   const query = parseQuery(req, res, listQuery[surface]);
   if (!query) return;
   const db = getDb();
@@ -239,6 +267,7 @@ async function list(req: Request, res: Response, merchant: MerchantRow, surface:
         status: query.status,
         testClockId: clock.id,
         currentPeriodEnd: query.current_period_end,
+        appScope: scope,
       }),
     serializeAll: (rows) => renderSubscriptions(db, rows),
   });
@@ -374,8 +403,9 @@ async function listItems(
 
 export const SUBSCRIPTION_ROUTES: readonly CatalogRoute[] = [
   { method: 'post', path: '/subscriptions', core: create },
-  { method: 'get', path: '/subscriptions', core: list },
-  { method: 'get', path: '/subscriptions/:id', core: retrieve },
+  // An app reads its own subscriptions (ADR 0027 D2); it writes none.
+  { method: 'get', path: '/subscriptions', core: list, appScope: 'confined' },
+  { method: 'get', path: '/subscriptions/:id', core: retrieve, appScope: 'confined' },
   { method: 'post', path: '/subscriptions/:id', core: update },
   { method: 'delete', path: '/subscriptions/:id', core: cancel },
   { method: 'post', path: '/subscriptions/:id/resume', core: resume },

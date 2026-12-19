@@ -11,6 +11,8 @@ import type {
 import { subscriptionItems, subscriptions, testClocks } from '../schema';
 import type { DatabaseOrTransaction, Transaction } from '../postgres';
 import { keyset, type CreatedRange, type KeysetPage } from '../keyset';
+import { subscriptionsInScope } from '../appScope';
+import type { AppScope } from '../../lib/appScope';
 import { merchantLivemodeOf } from '../merchants/merchantLivemode';
 import { mergedMetadata, metadataWithinLimit, type MetadataPatch } from '../metadata';
 import { nowMs, publicIdOf, requiredPublicIdOf } from './columns';
@@ -300,6 +302,8 @@ export interface SubscriptionListScope {
   readonly currentPeriodEnd?: CreatedRange | undefined;
   /** A compiled search predicate (`GET /v1/subscriptions/search`). */
   readonly search?: SQL | undefined;
+  /** The app scope the caller is confined to (ADR 0027 D2); absent or `null`: all. */
+  readonly appScope?: AppScope | undefined;
 }
 
 export interface SubscriptionListFilters extends SubscriptionListScope {
@@ -333,6 +337,7 @@ function subscriptionListWhere(filters: SubscriptionListScope): SQL | undefined 
       conditions.push(lt(subscriptions.currentPeriodEnd, at(range.lte + 1)));
   }
   conditions.push(filters.search);
+  conditions.push(subscriptionsInScope(filters.appScope ?? null));
   return and(...conditions);
 }
 

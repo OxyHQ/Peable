@@ -21,8 +21,22 @@ import {
   updateCreditTypeParams,
 } from '@peable.to/contracts';
 import type { OxyAuthRequest } from '@oxy.so/core/server';
+import { z } from 'zod';
+import {
+  APP_SCOPE_PATTERN,
+  OXY_MERCHANT_APPLICATION_ID,
+} from '@peable.to/contracts/vocabulary';
+import {
+  creditGrantsInScope,
+  creditReservationsInScope,
+  rowInScope,
+} from '../../db/appScope';
+import { creditGrants, creditReservations } from '../../db/schema';
+import type { MerchantRow } from '../../db/merchants/merchantRepository';
+import { type AppScope, inScope } from '../../lib/appScope';
 import {
   findCreditGrantForMerchant,
+  findCreditTypeByRefForMerchant,
   findCreditTypeForMerchant,
   listCreditGrants,
   listCreditTypes,
@@ -59,7 +73,7 @@ import {
   toCreditBalanceTransactionDTO,
   toCreditReservationDTO,
 } from '../../services/billingEngine/creditReservations';
-import { missing } from '../../services/billingEngine/errors';
+import { invalid, missing } from '../../services/billingEngine/errors';
 import type { CatalogRoute } from '../catalogRoutes';
 import { answerObject, cleared, idParam, parseBody } from './helpers';
 
@@ -70,17 +84,76 @@ const balanceQuery = surfaceQuery(creditBalanceSummaryQuery);
 const reservationsQuery = surfaceQuery(listCreditReservationsQuery);
 const ledgerQuery = surfaceQuery(listCreditBalanceTransactionsQuery);
 
+/**
+ * A first-party app spends only its own credit types (ADR 0027 D2): each
+ * guard answers what an unknown id answers when the object is outside the
+ * request's app scope, and does nothing for a caller with none.
+ */
+async function creditTypeInScopeOr404(merchant: MerchantRow, publicId: string, scope: AppScope) {
+  if (scope === null) return;
+  const row = await findCreditTypeForMerchant(getDb(), publicId, merchant.id);
+  if (!row || !inScope(row.app, scope)) throw missing('credit type');
+}
+
+/** The credit type a create names (`crtyp_…` or its `lookup_key`), in the scope. */
+async function namedCreditTypeInScope(merchant: MerchantRow, ref: string, scope: AppScope) {
+  if (scope === null) return;
+  const row = await findCreditTypeByRefForMerchant(getDb(), ref, merchant.id);
+  if (!row || !inScope(row.app, scope)) throw missing('credit type', 'credit_type');
+}
+
+async function creditGrantInScopeOr404(merchant: MerchantRow, publicId: string, scope: AppScope) {
+  if (scope === null) return;
+  const db = getDb();
+  const row = await findCreditGrantForMerchant(db, publicId, merchant.id);
+  if (
+    !row ||
+    !(await rowInScope(db, creditGrants, creditGrants.id, row.id, creditGrantsInScope(scope)))
+  ) {
+    throw missing('credit grant');
+  }
+}
+
+async function creditReservationInScopeOr404(
+  merchant: MerchantRow,
+  publicId: string,
+  scope: AppScope,
+) {
+  if (scope === null) return;
+  const db = getDb();
+  const row = await findCreditReservationForMerchant(db, publicId, merchant.id);
+  const predicate = creditReservationsInScope(scope);
+  if (!row || !(await rowInScope(db, creditReservations, creditReservations.id, row.id, predicate))) {
+    throw missing('credit reservation');
+  }
+}
+
+/** Orbit names the app scope a credit type belongs to on the Oxy merchant; the API never does. */
+const dashboardCreateCreditTypeParams = createCreditTypeParams.extend({
+  app: z.string().regex(APP_SCOPE_PATTERN).optional(),
+});
+
 const creditTypeRoutes: CatalogRoute[] = [
   {
     method: 'post',
     path: '/billing/credit_types',
-    core: async (req, res, merchant) => {
-      const body = parseBody(req, res, createCreditTypeParams);
+    appScope: 'confined',
+    core: async (req, res, merchant, surface, _actor, scope) => {
+      // The API's body is the dashboard's without `app`.
+      const body: z.output<typeof dashboardCreateCreditTypeParams> | null =
+        surface === 'dashboard'
+          ? parseBody(req, res, dashboardCreateCreditTypeParams)
+          : parseBody(req, res, createCreditTypeParams);
       if (!body) return;
+      const named = body.app;
+      if (named !== undefined && merchant.oxyAppId !== OXY_MERCHANT_APPLICATION_ID) {
+        throw invalid('app scopes exist only on the Oxy merchant', 'app');
+      }
       const row = await createCreditType(merchant, {
         lookupKey: body.lookup_key,
         name: body.name,
         metadata: body.metadata ?? {},
+        app: scope ?? named ?? null,
       });
       res.status(200).json(toCreditTypeDTO(row));
     },
@@ -88,7 +161,8 @@ const creditTypeRoutes: CatalogRoute[] = [
   {
     method: 'get',
     path: '/billing/credit_types',
-    core: async (req, res, merchant, surface) => {
+    appScope: 'confined',
+    core: async (req, res, merchant, surface, _actor, scope) => {
       const query = parseQuery(req, res, typesQuery[surface]);
       if (!query) return;
       const db = getDb();
@@ -99,7 +173,12 @@ const creditTypeRoutes: CatalogRoute[] = [
         cursor: async (publicId) =>
           (await findCreditTypeForMerchant(db, publicId, merchant.id))?.id ?? null,
         fetch: (page) =>
-          listCreditTypes(db, { merchantId: merchant.id, page, lookupKey: query.lookup_key }),
+          listCreditTypes(db, {
+            merchantId: merchant.id,
+            page,
+            lookupKey: query.lookup_key,
+            appScope: scope,
+          }),
         serialize: toCreditTypeDTO,
       });
     },
@@ -107,19 +186,23 @@ const creditTypeRoutes: CatalogRoute[] = [
   {
     method: 'get',
     path: '/billing/credit_types/:id',
-    core: async (req, res, merchant, surface) => {
+    appScope: 'confined',
+    core: async (req, res, merchant, surface, _actor, scope) => {
       const id = idParam(req, res);
       if (!id || !parseQuery(req, res, retrieveExpandQuery[surface])) return;
+      await creditTypeInScopeOr404(merchant, id, scope);
       res.status(200).json(toCreditTypeDTO(await retrieveCreditType(merchant, id)));
     },
   },
   {
     method: 'post',
     path: '/billing/credit_types/:id',
-    core: async (req, res, merchant) => {
+    appScope: 'confined',
+    core: async (req, res, merchant, _surface, _actor, scope) => {
       const id = idParam(req, res);
       const body = id ? parseBody(req, res, updateCreditTypeParams) : null;
       if (!id || !body) return;
+      await creditTypeInScopeOr404(merchant, id, scope);
       const row = await changeCreditType(merchant, id, {
         ...(body.name ? { name: body.name } : {}),
         ...(body.metadata ? { metadata: body.metadata } : {}),
@@ -133,9 +216,11 @@ const creditGrantRoutes: CatalogRoute[] = [
   {
     method: 'post',
     path: '/billing/credit_grants',
-    core: async (req, res, merchant) => {
+    appScope: 'confined',
+    core: async (req, res, merchant, _surface, _actor, scope) => {
       const body = parseBody(req, res, createCreditGrantParams);
       if (!body) return;
+      await namedCreditTypeInScope(merchant, body.credit_type, scope);
       const row = await createCreditGrant(merchant, {
         customer: body.customer,
         creditType: body.credit_type,
@@ -153,7 +238,8 @@ const creditGrantRoutes: CatalogRoute[] = [
   {
     method: 'get',
     path: '/billing/credit_grants',
-    core: async (req, res, merchant, surface) => {
+    appScope: 'confined',
+    core: async (req, res, merchant, surface, _actor, scope) => {
       const query = parseQuery(req, res, grantsQuery[surface]);
       if (!query) return;
       const db = getDb();
@@ -183,6 +269,7 @@ const creditGrantRoutes: CatalogRoute[] = [
             page,
             customerId: customer.id,
             creditTypeId: creditType.id,
+            appScope: scope,
           }),
         serialize: toCreditGrantDTO,
       });
@@ -191,10 +278,12 @@ const creditGrantRoutes: CatalogRoute[] = [
   {
     method: 'get',
     path: '/billing/credit_grants/:id',
-    core: async (req, res, merchant, surface) => {
+    appScope: 'confined',
+    core: async (req, res, merchant, surface, _actor, scope) => {
       const id = idParam(req, res);
       const query = id ? parseQuery(req, res, retrieveExpandQuery[surface]) : null;
       if (!id || !query) return;
+      await creditGrantInScopeOr404(merchant, id, scope);
       const row = await retrieveCreditGrant(merchant, id);
       await answerObject(
         res,
@@ -208,10 +297,12 @@ const creditGrantRoutes: CatalogRoute[] = [
   {
     method: 'post',
     path: '/billing/credit_grants/:id',
-    core: async (req, res, merchant) => {
+    appScope: 'confined',
+    core: async (req, res, merchant, _surface, _actor, scope) => {
       const id = idParam(req, res);
       const body = id ? parseBody(req, res, updateCreditGrantParams) : null;
       if (!id || !body) return;
+      await creditGrantInScopeOr404(merchant, id, scope);
       const row = await changeCreditGrant(merchant, id, {
         expiresAt: cleared(body.expires_at),
         metadata: body.metadata,
@@ -222,10 +313,12 @@ const creditGrantRoutes: CatalogRoute[] = [
   {
     method: 'post',
     path: '/billing/credit_grants/:id/expire',
-    core: async (req, res, merchant) => {
+    appScope: 'confined',
+    core: async (req, res, merchant, _surface, _actor, scope) => {
       const id = idParam(req, res);
       const body = id ? parseBody(req, res, creditGrantActionParams) : null;
       if (!id || !body) return;
+      await creditGrantInScopeOr404(merchant, id, scope);
       const row = await expireCreditGrant(merchant, id);
       await answerObject(res, merchant, 'billing.credit_grant', toCreditGrantDTO(row), body.expand);
     },
@@ -233,10 +326,12 @@ const creditGrantRoutes: CatalogRoute[] = [
   {
     method: 'post',
     path: '/billing/credit_grants/:id/void',
-    core: async (req, res, merchant) => {
+    appScope: 'confined',
+    core: async (req, res, merchant, _surface, _actor, scope) => {
       const id = idParam(req, res);
       const body = id ? parseBody(req, res, creditGrantActionParams) : null;
       if (!id || !body) return;
+      await creditGrantInScopeOr404(merchant, id, scope);
       const row = await voidCreditGrant(merchant, id);
       await answerObject(res, merchant, 'billing.credit_grant', toCreditGrantDTO(row), body.expand);
     },
@@ -244,7 +339,8 @@ const creditGrantRoutes: CatalogRoute[] = [
   {
     method: 'get',
     path: '/billing/credit_balance_summary',
-    core: async (req, res, merchant, surface) => {
+    appScope: 'confined',
+    core: async (req, res, merchant, surface, _actor, scope) => {
       const query = parseQuery(req, res, balanceQuery[surface]);
       if (!query) return;
       res.status(200).json(
@@ -252,6 +348,7 @@ const creditGrantRoutes: CatalogRoute[] = [
           customer: query.customer,
           oxyAccount: query.oxy_account,
           creditType: query.credit_type,
+          appScope: scope,
         }),
       );
     },
@@ -262,7 +359,8 @@ const creditReservationRoutes: CatalogRoute[] = [
   {
     method: 'post',
     path: '/billing/credit_reservations',
-    core: async (req, res, merchant) => {
+    appScope: 'confined',
+    core: async (req, res, merchant, _surface, _actor, scope) => {
       const body = parseBody(req, res, createCreditReservationParams);
       if (!body) return;
       // Spending a person's credits by their Oxy account needs the request to
@@ -284,6 +382,7 @@ const creditReservationRoutes: CatalogRoute[] = [
           return;
         }
       }
+      await namedCreditTypeInScope(merchant, body.credit_type, scope);
       const row = await createCreditReservation(merchant, {
         customer: body.customer,
         oxyAccount: body.oxy_account,
@@ -305,7 +404,8 @@ const creditReservationRoutes: CatalogRoute[] = [
   {
     method: 'get',
     path: '/billing/credit_reservations',
-    core: async (req, res, merchant, surface) => {
+    appScope: 'confined',
+    core: async (req, res, merchant, surface, _actor, scope) => {
       const query = parseQuery(req, res, reservationsQuery[surface]);
       if (!query) return;
       const db = getDb();
@@ -336,6 +436,7 @@ const creditReservationRoutes: CatalogRoute[] = [
             customerId: customer.id,
             creditTypeId: creditType.id,
             status: query.status,
+            appScope: scope,
           }),
         serialize: toCreditReservationDTO,
       });
@@ -344,10 +445,12 @@ const creditReservationRoutes: CatalogRoute[] = [
   {
     method: 'get',
     path: '/billing/credit_reservations/:id',
-    core: async (req, res, merchant, surface) => {
+    appScope: 'confined',
+    core: async (req, res, merchant, surface, _actor, scope) => {
       const id = idParam(req, res);
       const query = id ? parseQuery(req, res, retrieveExpandQuery[surface]) : null;
       if (!id || !query) return;
+      await creditReservationInScopeOr404(merchant, id, scope);
       const row = await retrieveCreditReservation(merchant, id);
       await answerObject(
         res,
@@ -361,10 +464,12 @@ const creditReservationRoutes: CatalogRoute[] = [
   {
     method: 'post',
     path: '/billing/credit_reservations/:id/settle',
-    core: async (req, res, merchant) => {
+    appScope: 'confined',
+    core: async (req, res, merchant, _surface, _actor, scope) => {
       const id = idParam(req, res);
       const body = id ? parseBody(req, res, settleCreditReservationParams) : null;
       if (!id || !body) return;
+      await creditReservationInScopeOr404(merchant, id, scope);
       const row = await settleCreditReservation(merchant, id, { amount: body.amount });
       await answerObject(
         res,
@@ -378,10 +483,12 @@ const creditReservationRoutes: CatalogRoute[] = [
   {
     method: 'post',
     path: '/billing/credit_reservations/:id/extend',
-    core: async (req, res, merchant) => {
+    appScope: 'confined',
+    core: async (req, res, merchant, _surface, _actor, scope) => {
       const id = idParam(req, res);
       const body = id ? parseBody(req, res, extendCreditReservationParams) : null;
       if (!id || !body) return;
+      await creditReservationInScopeOr404(merchant, id, scope);
       const row = await extendCreditReservation(merchant, id, { expiresAt: body.expires_at });
       await answerObject(
         res,
@@ -395,10 +502,12 @@ const creditReservationRoutes: CatalogRoute[] = [
   {
     method: 'post',
     path: '/billing/credit_reservations/:id/release',
-    core: async (req, res, merchant) => {
+    appScope: 'confined',
+    core: async (req, res, merchant, _surface, _actor, scope) => {
       const id = idParam(req, res);
       const body = id ? parseBody(req, res, releaseCreditReservationParams) : null;
       if (!id || !body) return;
+      await creditReservationInScopeOr404(merchant, id, scope);
       const row = await releaseCreditReservation(merchant, id);
       await answerObject(
         res,

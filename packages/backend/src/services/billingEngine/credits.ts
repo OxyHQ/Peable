@@ -49,6 +49,7 @@ import type { MetadataPatch } from '../../db/metadata';
 import { type DatabaseOrTransaction, getDb, type Transaction } from '../../db/postgres';
 import { CREDIT_GRANT_PRIORITY } from '../../db/schema/valueSets';
 import { newId } from '../../lib/ids';
+import { type AppScope, inScope } from '../../lib/appScope';
 import { fromUnix, toUnix, toUnixOrNull } from '../../lib/time';
 import { previousAttributes } from '../catalog/catalogService';
 import { recordEvent } from '../events';
@@ -67,6 +68,7 @@ export function toCreditTypeDTO(row: CreditTypeRow): CreditType {
     lookup_key: row.lookupKey,
     name: row.name,
     metadata: row.metadata,
+    app: row.app,
     created: toUnix(row.createdAt),
   };
 }
@@ -96,7 +98,13 @@ export function toCreditGrantDTO(row: CreditGrantRow): CreditGrant {
 
 export async function createCreditType(
   merchant: MerchantRow,
-  input: { lookupKey: string; name: string; metadata: Record<string, string> },
+  input: {
+    lookupKey: string;
+    name: string;
+    metadata: Record<string, string>;
+    /** The creating caller's app scope (ADR 0027 D2), or Orbit's choice; `null`: the merchant's own. */
+    app: string | null;
+  },
 ): Promise<CreditTypeRow> {
   const row = await insertCreditType(getDb(), {
     publicId: newId('crtyp'),
@@ -329,6 +337,8 @@ export async function creditBalanceSummary(
     customer?: string | undefined;
     oxyAccount?: string | undefined;
     creditType?: string | undefined;
+    /** The app scope the caller is confined to (ADR 0027 D2): only its credit types. */
+    appScope?: AppScope | undefined;
   },
 ): Promise<CreditBalanceSummary> {
   const db = getDb();
@@ -336,7 +346,9 @@ export async function creditBalanceSummary(
   let creditType: CreditTypeRow | undefined;
   if (input.creditType !== undefined) {
     const found = await findCreditTypeByRefForMerchant(db, input.creditType, merchant.id);
-    if (!found) throw missing('credit type', 'credit_type');
+    if (!found || !inScope(found.app, input.appScope ?? null)) {
+      throw missing('credit type', 'credit_type');
+    }
     creditType = found;
   }
   if (!customer) {
@@ -355,6 +367,7 @@ export async function creditBalanceSummary(
     customerId: customer.id,
     creditTypeId: creditType?.id,
     now,
+    appScope: input.appScope,
   });
   return {
     object: 'billing.credit_balance_summary',

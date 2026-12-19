@@ -4,7 +4,14 @@ import type { MerchantRow } from '../db/merchants/merchantRepository';
 import { CatalogError } from '../services/catalog/catalogService';
 import type { CatalogActor } from '../services/catalog/catalogReview';
 import { CheckoutError, sendCheckoutError } from '../services/checkout/errors';
-import { requireAuthenticated, sendError, wrap, requireScope } from '../lib/http';
+import {
+  requireAuthenticated,
+  requireAuthenticatedInAppScope,
+  sendError,
+  wrap,
+  requireScope,
+} from '../lib/http';
+import type { AppScope } from '../lib/appScope';
 import { requestIdOf } from '../lib/requestId';
 import { BillingEngineError } from '../services/billingEngine/errors';
 import { StaleTransitionError } from '../services/billingEngine/transitions';
@@ -12,7 +19,7 @@ import { RadarError } from '../services/radar/errors';
 import { idempotent } from '../lib/idempotency';
 import type { QuerySurface } from '../lib/list';
 import { requestContextMiddleware } from '../lib/requestContext';
-import { resolveMerchant } from './paymentIntents';
+import { resolveMerchant, resolveScopedMerchant } from './paymentIntents';
 import type { DashboardAction } from '@peable.to/contracts/vocabulary';
 import type { DashboardGate } from './dashboardAccess';
 
@@ -35,6 +42,12 @@ export type CatalogCore = (
   merchant: MerchantRow,
   surface: QuerySurface,
   actor: CatalogActor,
+  /**
+   * The app scope the request is confined to (ADR 0027 D2, `lib/appScope.ts`):
+   * non-null only on a route marked {@link CatalogRoute.appScope}, for a
+   * first-party app's request on the Oxy merchant. `null` on the dashboard.
+   */
+  scope: AppScope,
 ) => Promise<void>;
 
 export interface CatalogRoute {
@@ -42,6 +55,13 @@ export interface CatalogRoute {
   /** Relative to `/v1` (service) or the dashboard base: `/products/:id`. */
   readonly path: string;
   readonly core: CatalogCore;
+  /**
+   * `'confined'`: the core confines a caller in an app scope to it (ADR 0027
+   * D2) — it reads `scope` and shows or touches nothing outside. Absent, a
+   * scoped caller is refused (403 `app_scope_forbidden`) before the core runs.
+   * `appScopeCoverage.test.ts` lists every confined route and how.
+   */
+  readonly appScope?: 'confined';
 }
 
 /**
@@ -101,9 +121,10 @@ async function run(
   merchant: MerchantRow,
   surface: QuerySurface,
   actor: CatalogActor,
+  scope: AppScope,
 ): Promise<void> {
   try {
-    await core(req, res, merchant, surface, actor);
+    await core(req, res, merchant, surface, actor, scope);
   } catch (error) {
     sendCatalogError(res, error);
   }
@@ -122,16 +143,25 @@ export function createCatalogApiRouter(
   deps: { requireMerchant: RequestHandler },
 ): Router {
   const router = Router();
-  const auth = (scope: 'payments:read' | 'payments:write') => [
-    deps.requireMerchant,
-    requireAuthenticated,
-    requireScope(scope),
-  ];
   for (const route of routes) {
+    const confined = route.appScope === 'confined';
+    // A route that does not confine a scope refuses a scoped caller in its
+    // authentication, before anything else runs.
+    const auth = (scope: 'payments:read' | 'payments:write') => [
+      deps.requireMerchant,
+      confined ? requireAuthenticatedInAppScope : requireAuthenticated,
+      requireScope(scope),
+    ];
     const handler = wrap(async (req, res) => {
-      const merchant = await resolveMerchant(req, res);
-      if (!merchant) return;
-      await run(route.core, req, res, merchant, 'api', API_ACTOR);
+      if (!confined) {
+        const merchant = await resolveMerchant(req, res);
+        if (!merchant) return;
+        await run(route.core, req, res, merchant, 'api', API_ACTOR, null);
+        return;
+      }
+      const resolved = await resolveScopedMerchant(req, res);
+      if (!resolved) return;
+      await run(route.core, req, res, resolved.merchant, 'api', API_ACTOR, resolved.scope);
     });
     const path = `/v1${route.path}`;
     if (route.method === 'get') router.get(path, ...auth('payments:read'), handler);
@@ -162,10 +192,15 @@ export function mountCatalogDashboardRoutes(
     const handler = deps.gate(
       route.method === 'get' ? 'read' : deps.write,
       (req, res, merchant, granted) =>
-        run(route.core, req, res, merchant, 'dashboard', {
-          kind: 'person',
-          userId: granted.userId,
-        }),
+        run(
+          route.core,
+          req,
+          res,
+          merchant,
+          'dashboard',
+          { kind: 'person', userId: granted.userId },
+          null,
+        ),
     );
     if (route.method === 'get') router.get(path, deps.requireOxyUser, handler);
     else if (route.method === 'post') {

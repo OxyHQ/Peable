@@ -4,6 +4,8 @@ import type { CreditGrantCategory, CreditGrantSourceType } from '@peable.to/shar
 import { creditGrants, creditTypes } from '../schema';
 import type { DatabaseOrTransaction } from '../postgres';
 import { keyset, type KeysetPage } from '../keyset';
+import { creditGrantsInScope, creditTypesInScope } from '../appScope';
+import type { AppScope } from '../../lib/appScope';
 import { merchantLivemodeOf } from '../merchants/merchantLivemode';
 import { mergedMetadata, metadataWithinLimit, type MetadataPatch } from '../metadata';
 import { nowMs, requiredPublicIdOf } from './columns';
@@ -24,6 +26,8 @@ export interface CreditTypeRow {
   readonly lookupKey: string;
   readonly name: string;
   readonly metadata: Record<string, string>;
+  /** The app scope that owns it on the Oxy merchant (ADR 0027 D2); never changes. */
+  readonly app: string | null;
   readonly createdAt: Date;
 }
 
@@ -35,6 +39,7 @@ const CREDIT_TYPE_COLUMNS = {
   lookupKey: creditTypes.lookupKey,
   name: creditTypes.name,
   metadata: creditTypes.metadata,
+  app: creditTypes.app,
   createdAt: creditTypes.createdAt,
 } as const;
 
@@ -47,6 +52,8 @@ export async function insertCreditType(
     readonly lookupKey: string;
     readonly name: string;
     readonly metadata: Record<string, string>;
+    /** The creating caller's app scope; `null` for the merchant's own. */
+    readonly app: string | null;
   },
 ): Promise<CreditTypeRow | 'lookup_key_taken'> {
   const [row] = await db
@@ -96,6 +103,8 @@ export async function listCreditTypes(
     readonly merchantId: string;
     readonly page: KeysetPage;
     readonly lookupKey?: string | undefined;
+    /** The app scope the caller is confined to (ADR 0027 D2); absent or `null`: all. */
+    readonly appScope?: AppScope | undefined;
   },
 ): Promise<{ data: CreditTypeRow[]; hasMore: boolean }> {
   const walk = keyset(creditTypes.id, creditTypes.createdAt, filters.page);
@@ -106,6 +115,7 @@ export async function listCreditTypes(
       and(
         eq(creditTypes.merchantId, filters.merchantId),
         filters.lookupKey !== undefined ? eq(creditTypes.lookupKey, filters.lookupKey) : undefined,
+        creditTypesInScope(filters.appScope ?? null),
         walk.where,
       ),
     )
@@ -241,6 +251,8 @@ export async function listCreditGrants(
     readonly page: KeysetPage;
     readonly customerId?: string | undefined;
     readonly creditTypeId?: string | undefined;
+    /** The app scope the caller is confined to (ADR 0027 D2); absent or `null`: all. */
+    readonly appScope?: AppScope | undefined;
   },
 ): Promise<{ data: CreditGrantRow[]; hasMore: boolean }> {
   const walk = keyset(creditGrants.id, creditGrants.createdAt, filters.page);
@@ -256,6 +268,7 @@ export async function listCreditGrants(
         filters.creditTypeId !== undefined
           ? eq(creditGrants.creditTypeId, filters.creditTypeId)
           : undefined,
+        creditGrantsInScope(filters.appScope ?? null),
         walk.where,
       ),
     )
@@ -296,6 +309,8 @@ export async function liveCreditBalances(
     readonly customerId: string;
     readonly creditTypeId?: string | undefined;
     readonly now: Date;
+    /** The app scope the caller is confined to (ADR 0027 D2): only its credit types. */
+    readonly appScope?: AppScope | undefined;
   },
 ): Promise<CreditTypeBalance[]> {
   const live = and(
@@ -323,6 +338,7 @@ export async function liveCreditBalances(
       and(
         eq(creditTypes.merchantId, params.merchantId),
         params.creditTypeId !== undefined ? eq(creditTypes.id, params.creditTypeId) : granted,
+        creditTypesInScope(params.appScope ?? null),
       ),
     )
     .orderBy(asc(creditTypes.lookupKey));

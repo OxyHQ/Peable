@@ -4,6 +4,8 @@ import { uuidv7 } from '@oxy.so/db';
 import { couponProducts, prices, products } from '../schema';
 import type { DatabaseOrTransaction } from '../postgres';
 import { keyset, type KeysetPage } from '../keyset';
+import { productsInScope } from '../appScope';
+import type { AppScope } from '../../lib/appScope';
 import { merchantLivemodeOf } from '../merchants/merchantLivemode';
 import { mergedMetadata, metadataWithinLimit, type MetadataPatch } from '../metadata';
 
@@ -33,6 +35,8 @@ export interface ProductRow {
   readonly url: string | null;
   readonly statementDescriptor: string | null;
   readonly marketingFeatures: ProductMarketingFeature[];
+  /** The app scope that owns it on the Oxy merchant (ADR 0027 D2); never changes. */
+  readonly app: string | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }
@@ -62,6 +66,7 @@ const PRODUCT_COLUMNS = {
   url: products.url,
   statementDescriptor: products.statementDescriptor,
   marketingFeatures: products.marketingFeatures,
+  app: products.app,
   createdAt: products.createdAt,
   updatedAt: products.updatedAt,
 } as const;
@@ -79,6 +84,8 @@ export interface InsertProductParams {
   readonly url: string | null;
   readonly statementDescriptor: string | null;
   readonly marketingFeatures: readonly ProductMarketingFeature[];
+  /** The creating caller's app scope, or the one Orbit named; `null` for the merchant's own. */
+  readonly app: string | null;
 }
 
 export async function insertProduct(
@@ -101,6 +108,7 @@ export async function insertProduct(
       url: params.url,
       statementDescriptor: params.statementDescriptor,
       marketingFeatures: [...params.marketingFeatures],
+      app: params.app,
     })
     .returning(PRODUCT_COLUMNS);
   if (!row) throw new Error('product insert returned no row');
@@ -166,11 +174,14 @@ export interface ProductListFilters {
   readonly ids?: readonly string[] | undefined;
   /** A predicate compiled by `lib/search` over this table's fields — never caller text. */
   readonly search?: SQL | undefined;
+  /** The app scope the caller is confined to (ADR 0027 D2); absent or `null`: all. */
+  readonly appScope?: AppScope | undefined;
 }
 
 function productListWhere(filters: Omit<ProductListFilters, 'page'>): SQL | undefined {
   return and(
     eq(products.merchantId, filters.merchantId),
+    productsInScope(filters.appScope ?? null),
     filters.active === undefined ? undefined : eq(products.active, filters.active),
     filters.ids === undefined ? undefined : inArray(products.publicId, [...filters.ids]),
     filters.search,

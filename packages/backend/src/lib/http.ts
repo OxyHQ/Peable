@@ -5,7 +5,13 @@ import {
   type OxyServiceEnvironment,
 } from '@oxy.so/core/server';
 import type { ProviderError } from '../services/providers/provider';
-import { type ErrorCode, type ErrorType, errorDocUrl } from '@peable.to/contracts/vocabulary';
+import {
+  APP_SCOPE_PATTERN,
+  type ErrorCode,
+  type ErrorType,
+  errorDocUrl,
+  OXY_COMMERCE_MERCHANT,
+} from '@peable.to/contracts/vocabulary';
 import { oxy } from '../oxy';
 import { redactProviderMessage } from '../services/providers/redact';
 import { requestIdOf } from './requestId';
@@ -149,26 +155,102 @@ export interface ResolvedServiceApp {
    * whose Peable wallet receives the merchant's FairCoin (ADR 0021 D5).
    */
   ownerAccountId: string | undefined;
+  /**
+   * The app scope the caller works in on the Oxy merchant (ADR 0027 D2): its
+   * registry `commerce.app`, as Oxy's live introspection answered it for THIS
+   * request (oxy ADR 0076). `undefined` for every caller that declares none,
+   * which resolves to its own merchant exactly as before.
+   */
+  appScope: string | undefined;
 }
+
+/**
+ * Answer 403 `app_scope_forbidden`: a first-party app's scope does not reach
+ * this route, or its declaration is not one Peable accepts.
+ */
+export function sendAppScopeForbidden(res: Response, message: string, param?: string): void {
+  sendError(res, 403, 'permission_error', message, 'app_scope_forbidden', param);
+}
+
+/**
+ * Read the authenticated service app — the ONE reader of `req.serviceApp`'s
+ * identity and its commerce declaration. Writes the refusal and returns null
+ * when the caller is unauthenticated (401) or carries a declaration Peable does
+ * not accept (403).
+ *
+ * The declaration is never a header or a claim: `@oxy.so/core` sets it only
+ * from Oxy's live introspection of a first-party workload, and refuses a
+ * malformed one. It is asserted again here, because the merchant and the scope
+ * it selects are the whole authority of the request: only a first-party
+ * principal, only the `oxy` merchant, only a slug.
+ */
+function readServiceApp(req: Request, res: Response): ResolvedServiceApp | null {
+  const { serviceApp } = req as OxyAuthRequest;
+  if (!serviceApp?.appId || !serviceApp.environment) {
+    sendError(res, 401, 'authentication_error', 'missing service app credentials');
+    return null;
+  }
+  const firstParty = serviceApp.authority === 'first_party';
+  const commerce: unknown = serviceApp.commerce;
+  let appScope: string | undefined;
+  if (commerce !== undefined) {
+    const declared = commerce as { merchant?: unknown; app?: unknown } | null;
+    if (
+      !firstParty ||
+      declared === null ||
+      typeof declared !== 'object' ||
+      declared.merchant !== OXY_COMMERCE_MERCHANT ||
+      typeof declared.app !== 'string' ||
+      !APP_SCOPE_PATTERN.test(declared.app)
+    ) {
+      sendAppScopeForbidden(
+        res,
+        "the caller's commerce declaration is not one Peable accepts: only a first-party application selling on the 'oxy' merchant has one",
+      );
+      return null;
+    }
+    appScope = declared.app;
+  }
+  return {
+    appId: serviceApp.appId,
+    environment: serviceApp.environment,
+    firstParty,
+    ownerAccountId: serviceApp.ownerAccountId || undefined,
+    appScope,
+  };
+}
+
+/** What a scoped caller is told on a route its scope does not reach. */
+const OUTSIDE_APP_SCOPE =
+  "this is not part of a first-party app's scope on the Oxy merchant; Orbit manages it";
 
 /**
  * Extract the authenticated service app's identity + environment from
  * `req.serviceApp` (populated by `oxy.middleware.service()` or the optional
  * variant). Returns null AND writes a 401 when absent, so callers just
  * `if (!serviceApp) return`.
+ *
+ * A caller in an app scope (ADR 0027 D2) is REFUSED here with 403
+ * `app_scope_forbidden`: every route that does not say it handles a scope is
+ * outside every scope. Only {@link requireScopedServiceApp} admits one.
  */
 export function requireServiceApp(req: Request, res: Response): ResolvedServiceApp | null {
-  const { serviceApp } = req as OxyAuthRequest;
-  if (!serviceApp?.appId || !serviceApp.environment) {
-    sendError(res, 401, 'authentication_error', 'missing service app credentials');
+  const serviceApp = readServiceApp(req, res);
+  if (!serviceApp) return null;
+  if (serviceApp.appScope !== undefined) {
+    sendAppScopeForbidden(res, OUTSIDE_APP_SCOPE);
     return null;
   }
-  return {
-    appId: serviceApp.appId,
-    environment: serviceApp.environment,
-    firstParty: serviceApp.authority === 'first_party',
-    ownerAccountId: serviceApp.ownerAccountId || undefined,
-  };
+  return serviceApp;
+}
+
+/**
+ * {@link requireServiceApp} for a route that confines a scoped caller to its
+ * app scope itself (`resolveScopedMerchant`, `routes/paymentIntents.ts`). The
+ * route is named in `appScopeCoverage.test.ts`, with how it confines.
+ */
+export function requireScopedServiceApp(req: Request, res: Response): ResolvedServiceApp | null {
+  return readServiceApp(req, res);
 }
 
 /**
@@ -179,9 +261,22 @@ export function requireServiceApp(req: Request, res: Response): ResolvedServiceA
  * presence FIRST so a fully unauthenticated caller gets 401 like every other
  * route in this gateway, and requireScope's 403 is reserved for
  * "authenticated but missing the required scope".
+ *
+ * It refuses a caller in an app scope (ADR 0027 D2) before anything runs: a
+ * route reaches a scope only by mounting {@link requireAuthenticatedInAppScope}
+ * instead, which `appScopeCoverage.test.ts` holds to a reviewed list.
  */
 export const requireAuthenticated: RequestHandler = (req, res, next) => {
   if (!requireServiceApp(req, res)) return;
+  next();
+};
+
+/**
+ * {@link requireAuthenticated} for a route that confines a scoped caller to
+ * its app scope (ADR 0027 D2). Admits one; the route's core does the rest.
+ */
+export const requireAuthenticatedInAppScope: RequestHandler = (req, res, next) => {
+  if (!requireScopedServiceApp(req, res)) return;
   next();
 };
 

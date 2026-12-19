@@ -82,13 +82,16 @@ import {
   sendError,
   sendProviderError,
   wrap,
+  requireScopedServiceApp,
   requireServiceApp,
+  type ResolvedServiceApp,
   requireAuthenticated,
   sendValidationError,
   hasScope,
   requireScope,
 } from '../lib/http';
 import { sendMoneyRefusal } from '../lib/moneyHttp';
+import { type AppScope, merchantApplicationOf } from '../lib/appScope';
 import { idempotencyKeyOf, idempotent } from '../lib/idempotency';
 import { requestIdOf } from '../lib/requestId';
 import { expandObjects, parseExpand } from '../lib/expand';
@@ -231,25 +234,72 @@ function findMerchantByAppEnv(
  * caller is unauthenticated (401) or the app has no merchant registered for
  * this specific environment (403), so callers just `if (!merchant) return`.
  *
+ * A caller in an app scope (ADR 0027 D2) is refused here (403
+ * `app_scope_forbidden`, `requireServiceApp`): this is every route that does
+ * not confine a scope itself. Those call {@link resolveScopedMerchant}.
+ *
  * Exported: `routes/merchants.ts` reuses this unchanged for the merchant-authed
  * GET/POST `/v1/merchants/me` routes.
  */
 export async function resolveMerchant(req: Request, res: Response): Promise<MerchantRow | null> {
   const serviceApp = requireServiceApp(req, res);
   if (!serviceApp) return null;
-  const merchant = await findMerchantByAppEnv(serviceApp.appId, serviceApp.environment);
+  return merchantOf(serviceApp, res);
+}
+
+/** A merchant and the app scope a request on it is confined to. */
+export interface ScopedMerchant {
+  readonly merchant: MerchantRow;
+  /** `null`: the whole merchant (the caller declares no scope). */
+  readonly scope: AppScope;
+}
+
+/**
+ * {@link resolveMerchant} for a route that confines a scoped caller itself
+ * (`appScopeCoverage.test.ts` names each with how). A caller whose verified
+ * commerce declaration names an app scope resolves to THE Oxy merchant — the
+ * merchant of `OXY_MERCHANT_APPLICATION_ID` in the caller's own environment —
+ * with that scope; any other caller resolves exactly as `resolveMerchant`,
+ * with no scope.
+ */
+export async function resolveScopedMerchant(
+  req: Request,
+  res: Response,
+): Promise<ScopedMerchant | null> {
+  const serviceApp = requireScopedServiceApp(req, res);
+  if (!serviceApp) return null;
+  const merchant = await merchantOf(serviceApp, res);
+  if (!merchant) return null;
+  return { merchant, scope: serviceApp.appScope ?? null };
+}
+
+async function merchantOf(
+  serviceApp: ResolvedServiceApp,
+  res: Response,
+): Promise<MerchantRow | null> {
+  const merchant = await findMerchantByAppEnv(
+    merchantApplicationOf(serviceApp),
+    serviceApp.environment,
+  );
   if (!merchant) {
     sendError(res, 403, 'permission_error', 'no merchant registered for this app');
     return null;
   }
-  // The credential's VERIFIED authority (Oxy ADR 0049) decides whether this is
-  // one of Oxy's own products (ADR 0015 §2) and which account owns it — whose
-  // Peable wallet receives its FairCoin (ADR 0021 D5); the row mirrors both
-  // for the paths that carry no credential (payers, the dashboard, the drain).
-  const synced = await syncMerchantAuthority(getDb(), merchant, {
-    firstParty: serviceApp.firstParty,
-    ownerAccountId: serviceApp.ownerAccountId,
-  });
+  // A scoped caller is one of the apps selling on the Oxy merchant, not the
+  // application that owns it: its authority says nothing about the merchant
+  // row, which keeps what the Oxy application's own credential mirrored.
+  const synced =
+    serviceApp.appScope === undefined
+      ? // The credential's VERIFIED authority (Oxy ADR 0049) decides whether this
+        // is one of Oxy's own products (ADR 0015 §2) and which account owns it —
+        // whose Peable wallet receives its FairCoin (ADR 0021 D5); the row
+        // mirrors both for the paths that carry no credential (payers, the
+        // dashboard, the drain).
+        await syncMerchantAuthority(getDb(), merchant, {
+          firstParty: serviceApp.firstParty,
+          ownerAccountId: serviceApp.ownerAccountId,
+        })
+      : merchant;
   // The request log (`lib/requestLog.ts`) records the request under it.
   res.locals.merchant = synced;
   return synced;

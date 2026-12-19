@@ -41,6 +41,7 @@ import { customers } from '../../db/schema';
 import type { MerchantRow } from '../../db/merchants/merchantRepository';
 import type { MetadataPatch } from '../../db/metadata';
 import { type DatabaseOrTransaction, getDb, type Transaction } from '../../db/postgres';
+import type { AppScope } from '../../lib/appScope';
 import { newId } from '../../lib/ids';
 import { toUnix } from '../../lib/time';
 import { recordEvent } from '../events';
@@ -92,9 +93,14 @@ function toActiveEntitlement(customerPublicId: string, feature: FeatureRow): Act
 export async function activeEntitlements(
   db: DatabaseOrTransaction,
   customer: { readonly id: string; readonly publicId: string },
+  /**
+   * An app scope reads only the features attached to its own products — a
+   * bundle's included (ADR 0027 D2, `featuresInScope`); `null`: all.
+   */
+  appScope: AppScope = null,
 ): Promise<ActiveEntitlement[]> {
   const ids = await activeFeatureIdsForCustomer(db, customer.id);
-  const features = await findFeaturesByIds(db, ids);
+  const features = await findFeaturesByIds(db, ids, appScope);
   return features.map((feature) => toActiveEntitlement(customer.publicId, feature));
 }
 

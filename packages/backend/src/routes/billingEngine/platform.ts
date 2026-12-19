@@ -454,7 +454,9 @@ const entitlementRoutes: CatalogRoute[] = [
   {
     method: 'get',
     path: '/entitlements/active_entitlements',
-    core: async (req, res, merchant, surface) => {
+    // An app reads the entitlements its own products grant (ADR 0027 D2).
+    appScope: 'confined',
+    core: async (req, res, merchant, surface, _actor, scope) => {
       const query = parseQuery(req, res, activeQuery[surface]);
       if (!query) return;
       const customer = await findLiveCustomerForMerchant(getDb(), query.customer, merchant.id);
@@ -465,7 +467,7 @@ const entitlementRoutes: CatalogRoute[] = [
           'customer',
         );
       // A complete, bounded set (one row per feature): never paged.
-      const data = await activeEntitlements(getDb(), customer);
+      const data = await activeEntitlements(getDb(), customer, scope);
       res
         .status(200)
         .json({ object: 'list', data, has_more: false, url: req.originalUrl.split('?')[0] });

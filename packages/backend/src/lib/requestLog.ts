@@ -3,6 +3,7 @@ import type { OxyAuthRequest } from '@oxy.so/core/server';
 import { REQUEST_LOG_METHODS, type RequestLogMethod } from '@peable.to/shared-types';
 import { getDb, PostgresNotConnectedError } from '../db/postgres';
 import { findMerchantByAppEnvironment, type MerchantRow } from '../db/merchants/merchantRepository';
+import { merchantApplicationOf } from './appScope';
 import { insertRequestLog } from '../db/requestLogs/requestLogRepository';
 import { LIVE_TAIL_CHANNELS, notifyLiveTail } from '../services/liveTail';
 import { IDEMPOTENCY_KEY_HEADER, IDEMPOTENCY_KEY_PATTERN } from './idempotency';
@@ -51,7 +52,13 @@ async function merchantOf(req: Request, res: Response): Promise<MerchantRow | nu
   if (resolved) return resolved as MerchantRow;
   const { serviceApp } = req as OxyAuthRequest;
   if (!serviceApp?.appId || !serviceApp.environment) return null;
-  return findMerchantByAppEnvironment(getDb(), serviceApp.appId, serviceApp.environment);
+  // A caller in an app scope (ADR 0027 D2) is a request to the Oxy merchant,
+  // refused or not.
+  const appId = merchantApplicationOf({
+    appId: serviceApp.appId,
+    appScope: serviceApp.commerce?.app,
+  });
+  return findMerchantByAppEnvironment(getDb(), appId, serviceApp.environment);
 }
 
 async function record(req: Request, res: Response, startedAt: number): Promise<void> {
