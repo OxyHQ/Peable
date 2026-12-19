@@ -59,9 +59,18 @@ from a `first_party` principal naming `oxy` and a slug, else 403
   `rowInScope`: products and credit types by their `app` column (set from the
   caller's scope at create, never changed), prices by their product, grants and
   reservations by their credit type, checkout sessions, subscriptions and
-  invoices by all their lines' products, entitlements by the features attached
-  to the scope's products (a bundle's feature included). Outside the scope is
-  an unknown id (404 / `resource_missing`), never a distinct refusal.
+  invoices by all their lines' products, the credit ledger by its credit type,
+  entitlements by the features attached to the scope's products (a bundle's
+  feature included). Outside the scope is an unknown id (404 /
+  `resource_missing`), never a distinct refusal.
+- **A scope cancels and withdraws its own subscriptions and orders** (DELETE
+  `/subscriptions/:id`, `…/withdraw`, `/checkout_sessions/:id/withdraw`), with
+  the same predicate as its reads; no other subscription write.
+- **A scope's order takes only coupons limited to its products**
+  (`services/checkout/scopedDiscounts.ts`): a checkout whose products are all
+  one scope's refuses a merchant-wide coupon, or one naming another scope's
+  product, at create (`coupon_not_applicable`) and when the payer types a code
+  (`promotion_code_invalid`, the answer an unknown code gets).
 - **Customers are shared** (one per Oxy account, ADR 0027 D4): a scope reads
   them and writes none. Connected accounts, payouts, balances, tax and billing
   settings, webhook endpoints (until D8), coupons, features, the catalog review

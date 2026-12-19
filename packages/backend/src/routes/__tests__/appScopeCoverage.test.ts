@@ -50,6 +50,10 @@ const CONFINED: Readonly<Record<string, string>> = {
   'POST /v1/billing/credit_grants/:id/expire': 'another scope grant is a 404',
   'POST /v1/billing/credit_grants/:id/void': 'another scope grant is a 404',
   'GET /v1/billing/credit_balance_summary': 'only the scope credit types',
+  'GET /v1/billing/credit_balance_transactions':
+    'lists with creditBalanceTransactionsInScope (its credit types)',
+  'GET /v1/billing/credit_balance_transactions/:id':
+    'a ledger row of another scope credit type is a 404',
   'POST /v1/billing/credit_reservations': 'only on a credit type of the scope',
   'GET /v1/billing/credit_reservations': 'lists with creditReservationsInScope',
   'GET /v1/billing/credit_reservations/:id': 'another scope reservation is a 404',
@@ -60,6 +64,7 @@ const CONFINED: Readonly<Record<string, string>> = {
     'every line a price or price_data product of the scope; no product_data, seller or coupon',
   'GET /v1/checkout_sessions/:id': 'a session with a line outside the scope is a 404',
   'POST /v1/checkout_sessions/:id/expire': 'a session with a line outside the scope is a 404',
+  'POST /v1/checkout_sessions/:id/withdraw': 'a session with a line outside the scope is a 404',
   'GET /v1/entitlements/active_entitlements':
     'only features attached to a product of the scope (featuresInScope)',
   'GET /v1/customers': 'shared on the merchant (ADR 0027 D4): read-only',
@@ -67,6 +72,8 @@ const CONFINED: Readonly<Record<string, string>> = {
   'GET /v1/customers/search': 'shared on the merchant (ADR 0027 D4): read-only',
   'GET /v1/subscriptions': 'lists with subscriptionsInScope',
   'GET /v1/subscriptions/:id': 'a subscription with an item outside the scope is a 404',
+  'DELETE /v1/subscriptions/:id': 'a subscription with an item outside the scope is a 404',
+  'POST /v1/subscriptions/:id/withdraw': 'a subscription with an item outside the scope is a 404',
   'GET /v1/subscriptions/search': 'searches with subscriptionsInScope',
   'GET /v1/invoices': 'lists with invoicesInScope',
   'GET /v1/invoices/:id': 'an invoice with a priced line outside the scope is a 404',

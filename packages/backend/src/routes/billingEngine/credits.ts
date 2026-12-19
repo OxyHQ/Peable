@@ -23,8 +23,13 @@ import {
 import type { OxyAuthRequest } from '@oxy.so/core/server';
 import { z } from 'zod';
 import { APP_SCOPE_PATTERN, OXY_MERCHANT_APPLICATION_ID } from '@peable.to/contracts/vocabulary';
-import { creditGrantsInScope, creditReservationsInScope, rowInScope } from '../../db/appScope';
-import { creditGrants, creditReservations } from '../../db/schema';
+import {
+  creditBalanceTransactionsInScope,
+  creditGrantsInScope,
+  creditReservationsInScope,
+  rowInScope,
+} from '../../db/appScope';
+import { creditBalanceTransactions, creditGrants, creditReservations } from '../../db/schema';
 import type { MerchantRow } from '../../db/merchants/merchantRepository';
 import { type AppScope, inScope } from '../../lib/appScope';
 import {
@@ -520,7 +525,9 @@ const creditLedgerRoutes: CatalogRoute[] = [
   {
     method: 'get',
     path: '/billing/credit_balance_transactions',
-    core: async (req, res, merchant, surface) => {
+    // An app reads its own part of the ledger: its credit types' (ADR 0027 D2).
+    appScope: 'confined',
+    core: async (req, res, merchant, surface, _actor, scope) => {
       const query = parseQuery(req, res, ledgerQuery[surface]);
       if (!query) return;
       const db = getDb();
@@ -566,6 +573,7 @@ const creditLedgerRoutes: CatalogRoute[] = [
             creditTypeId: creditType.id,
             creditGrantId: creditGrant.id,
             creditReservationId: creditReservation.id,
+            scope: creditBalanceTransactionsInScope(scope),
           }),
         serialize: toCreditBalanceTransactionDTO,
       });
@@ -574,12 +582,25 @@ const creditLedgerRoutes: CatalogRoute[] = [
   {
     method: 'get',
     path: '/billing/credit_balance_transactions/:id',
-    core: async (req, res, merchant, surface) => {
+    appScope: 'confined',
+    core: async (req, res, merchant, surface, _actor, scope) => {
       const id = idParam(req, res);
       const query = id ? parseQuery(req, res, retrieveExpandQuery[surface]) : null;
       if (!id || !query) return;
-      const row = await findCreditBalanceTransactionForMerchant(getDb(), id, merchant.id);
-      if (!row) throw missing('credit balance transaction');
+      const db = getDb();
+      const row = await findCreditBalanceTransactionForMerchant(db, id, merchant.id);
+      if (
+        !row ||
+        !(await rowInScope(
+          db,
+          creditBalanceTransactions,
+          creditBalanceTransactions.id,
+          row.id,
+          creditBalanceTransactionsInScope(scope),
+        ))
+      ) {
+        throw missing('credit balance transaction');
+      }
       await answerObject(
         res,
         merchant,

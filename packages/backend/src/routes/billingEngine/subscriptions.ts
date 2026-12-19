@@ -197,9 +197,33 @@ async function update(req: Request, res: Response, merchant: MerchantRow) {
   await answer(res, merchant, row.publicId, body.expand);
 }
 
-async function cancel(req: Request, res: Response, merchant: MerchantRow) {
+/**
+ * A subscription the scope may act on: one whose items are all the scope's
+ * products' (`subscriptionsInScope`); any other is unknown to it (ADR 0027 D2).
+ */
+async function assertSubscriptionInScope(merchant: MerchantRow, id: string, scope: AppScope) {
+  if (scope === null) return;
+  const db = getDb();
+  const row = await findSubscriptionForMerchant(db, id, merchant.id);
+  if (
+    !row ||
+    !(await rowInScope(db, subscriptions, subscriptions.id, row.id, subscriptionsInScope(scope)))
+  ) {
+    throw missing('subscription');
+  }
+}
+
+async function cancel(
+  req: Request,
+  res: Response,
+  merchant: MerchantRow,
+  _surface: QuerySurface,
+  _actor: CatalogActor,
+  scope: AppScope,
+) {
   const id = idParam(req, res);
   if (!id) return;
+  await assertSubscriptionInScope(merchant, id, scope);
   const body = parseBody(req, res, cancelSubscriptionParams);
   if (!body) return;
   const row = await cancelSubscriptionNow(merchant, id, {
@@ -223,9 +247,17 @@ async function resume(req: Request, res: Response, merchant: MerchantRow) {
 }
 
 /** The EU right of withdrawal (ADR 0027 D9): cancel now, refund, credit note. */
-async function withdraw(req: Request, res: Response, merchant: MerchantRow) {
+async function withdraw(
+  req: Request,
+  res: Response,
+  merchant: MerchantRow,
+  _surface: QuerySurface,
+  _actor: CatalogActor,
+  scope: AppScope,
+) {
   const id = idParam(req, res);
   if (!id) return;
+  await assertSubscriptionInScope(merchant, id, scope);
   if (!parseBody(req, res, withdrawParams)) return;
   res.status(200).json(toWithdrawalDTO(await withdrawSubscription(merchant, id)));
 }
@@ -413,13 +445,14 @@ async function listItems(
 
 export const SUBSCRIPTION_ROUTES: readonly CatalogRoute[] = [
   { method: 'post', path: '/subscriptions', core: create },
-  // An app reads its own subscriptions (ADR 0027 D2); it writes none.
+  // An app reads its own subscriptions, and cancels or withdraws them (ADR
+  // 0027 D2; coordinator decision, 2026-12-19); it changes no other way.
   { method: 'get', path: '/subscriptions', core: list, appScope: 'confined' },
   { method: 'get', path: '/subscriptions/:id', core: retrieve, appScope: 'confined' },
   { method: 'post', path: '/subscriptions/:id', core: update },
-  { method: 'delete', path: '/subscriptions/:id', core: cancel },
+  { method: 'delete', path: '/subscriptions/:id', core: cancel, appScope: 'confined' },
   { method: 'post', path: '/subscriptions/:id/resume', core: resume },
-  { method: 'post', path: '/subscriptions/:id/withdraw', core: withdraw },
+  { method: 'post', path: '/subscriptions/:id/withdraw', core: withdraw, appScope: 'confined' },
   { method: 'post', path: '/subscription_items', core: createItem },
   { method: 'get', path: '/subscription_items', core: listItems },
   { method: 'get', path: '/subscription_items/:id', core: retrieveItem },

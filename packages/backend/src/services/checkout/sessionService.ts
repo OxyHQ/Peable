@@ -132,6 +132,7 @@ import {
   sessionLineOfLink,
   toNewLineItems,
 } from './lineItems';
+import { assertCouponFitsScope, checkoutScopeOf } from './scopedDiscounts';
 import {
   type CreateSessionBody,
   DEFAULT_COLLECTION,
@@ -396,6 +397,7 @@ export async function faircoinAvailabilityOf(
 async function resolveCreateDiscount(
   merchant: MerchantRow,
   discounts: CreateSessionBody['discounts'],
+  scope: string | null,
 ): Promise<{
   couponId: string | null;
   promotionCodeId: string | null;
@@ -412,6 +414,7 @@ async function resolveCreateDiscount(
         `no such coupon: '${first.coupon}'`,
         'discounts[0][coupon]',
       );
+    await assertCouponFitsScope(db, scope, coupon, 'discounts[0][coupon]', 'coupon_not_applicable');
     return {
       couponId: coupon.id,
       promotionCodeId: null,
@@ -428,6 +431,13 @@ async function resolveCreateDiscount(
   }
   const coupon = await findCouponById(db, code.couponId);
   if (!coupon) throw new Error(`promotion code ${code.publicId} names an unreadable coupon`);
+  await assertCouponFitsScope(
+    db,
+    scope,
+    coupon,
+    'discounts[0][promotion_code]',
+    'promotion_code_invalid',
+  );
   return {
     couponId: coupon.id,
     promotionCodeId: code.id,
@@ -625,6 +635,10 @@ export async function createCheckoutSession(
   const { couponId, promotionCodeId, discount } = await resolveCreateDiscount(
     merchant,
     body.discounts,
+    await checkoutScopeOf(
+      db,
+      lines.map((line) => line.productId),
+    ),
   );
   const context = await totalsContext(merchant, { customerId: customer?.id ?? null, email }, now);
   const totals = priceAtCreate(
@@ -1087,6 +1101,16 @@ export async function updateSessionAsPayer(
       const coupon = await findCouponById(db, code.couponId);
       if (!coupon)
         throw invalid('promotion_code_invalid', 'this code is not valid', 'promotion_code');
+      await assertCouponFitsScope(
+        db,
+        await checkoutScopeOf(
+          db,
+          lines.map((line) => line.productId),
+        ),
+        coupon,
+        'promotion_code',
+        'promotion_code_invalid',
+      );
       couponId = coupon.id;
       promotionCodeId = code.id;
       discount = { coupon: pricingCouponOf(coupon), promotionCode: pricingPromotionCodeOf(code) };
