@@ -1,5 +1,5 @@
 {
-  "id": "fbb78f4b-5a1b-41ab-bd78-5488998ec70d",
+  "id": "7a2271e6-79b0-4930-a57f-9bd51444df11",
   "prevId": "26628c13-5484-4f90-ba99-5473d68203e8",
   "version": "7",
   "dialect": "postgresql",
@@ -5176,12 +5176,6 @@
           "notNull": true,
           "default": "'{}'::jsonb"
         },
-        "app": {
-          "name": "app",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -5215,34 +5209,6 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "credit_types_merchant_id_app_idx": {
-          "name": "credit_types_merchant_id_app_idx",
-          "columns": [
-            {
-              "expression": "merchant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "app",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"credit_types\".\"app\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -5291,10 +5257,6 @@
       },
       "policies": {},
       "checkConstraints": {
-        "credit_types_app_check": {
-          "name": "credit_types_app_check",
-          "value": "app is null or app ~ '^[a-z][a-z0-9_]{1,31}$'"
-        },
         "credit_types_lookup_key_check": {
           "name": "credit_types_lookup_key_check",
           "value": "lookup_key ~ '^[A-Za-z0-9_.:-]{1,80}$'"
@@ -13318,12 +13280,6 @@
           "notNull": true,
           "default": "'[]'::jsonb"
         },
-        "app": {
-          "name": "app",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -13357,34 +13313,6 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "products_merchant_id_app_idx": {
-          "name": "products_merchant_id_app_idx",
-          "columns": [
-            {
-              "expression": "merchant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "app",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"products\".\"app\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -13440,10 +13368,6 @@
       },
       "policies": {},
       "checkConstraints": {
-        "products_app_check": {
-          "name": "products_app_check",
-          "value": "app is null or app ~ '^[a-z][a-z0-9_]{1,31}$'"
-        },
         "products_name_check": {
           "name": "products_name_check",
           "value": "char_length(name) between 1 and 250"
@@ -15072,6 +14996,25 @@
           "notNull": true,
           "default": false
         },
+        "next_action_at": {
+          "name": "next_action_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "lease_expires_at": {
+          "name": "lease_expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "failed_attempts": {
+          "name": "failed_attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -15142,6 +15085,22 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "refunds_next_action_at_idx": {
+          "name": "refunds_next_action_at_idx",
+          "columns": [
+            {
+              "expression": "next_action_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"refunds\".\"next_action_at\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}

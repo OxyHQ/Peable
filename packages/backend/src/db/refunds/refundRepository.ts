@@ -68,6 +68,13 @@ export interface RefundRow {
   /** The destination-charge reversal flags this refund was asked for (ADR 0015 §3). */
   readonly refundApplicationFee: boolean;
   readonly reverseTransfer: boolean;
+  /**
+   * When the refund retrier next sends this refund (internal; never on the
+   * wire). NULL once the provider answered, refused, or the schedule is spent.
+   */
+  readonly nextActionAt: Date | null;
+  /** Provider attempts that failed transiently (internal; never on the wire). */
+  readonly failedAttempts: number;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }
@@ -91,9 +98,18 @@ const REFUND_COLUMNS = {
   metadata: refunds.metadata,
   refundApplicationFee: refunds.refundApplicationFee,
   reverseTransfer: refunds.reverseTransfer,
+  nextActionAt: refunds.nextActionAt,
+  failedAttempts: refunds.failedAttempts,
   createdAt: refunds.createdAt,
   updatedAt: refunds.updatedAt,
 } as const;
+
+/**
+ * What every write that settles a refund also writes: nothing is left to send.
+ * The provider has answered about it (it has a `provider_object_id`), refused
+ * it, or it was canceled — a retry of any of those would be a second refund.
+ */
+const SETTLED = { nextActionAt: null, leaseExpiresAt: null } as const;
 
 function toRow(row: Record<string, unknown>): RefundRow {
   return row as unknown as RefundRow;
@@ -111,6 +127,12 @@ export interface InsertRefundParams {
   readonly metadata?: Record<string, string>;
   readonly refundApplicationFee?: boolean;
   readonly reverseTransfer?: boolean;
+  /**
+   * When the refund retrier picks it up if nothing settles it first — the
+   * safety net under the provider call that follows the insert. The refund
+   * service always sets it; a row seeded without it is never retried.
+   */
+  readonly nextActionAt?: Date | null;
 }
 
 /**
@@ -141,6 +163,7 @@ export async function insertRefund(
         metadata: params.metadata ?? {},
         refundApplicationFee: params.refundApplicationFee ?? false,
         reverseTransfer: params.reverseTransfer ?? false,
+        nextActionAt: params.nextActionAt ?? null,
       })
       .returning(REFUND_COLUMNS);
     return row ? toRow(row) : null;
@@ -164,7 +187,7 @@ export async function markRefundSucceeded(
 ): Promise<RefundRow | null> {
   const [row] = await db
     .update(refunds)
-    .set({ providerObjectId, status: 'succeeded', failureCode: null })
+    .set({ providerObjectId, status: 'succeeded', failureCode: null, ...SETTLED })
     .where(and(eq(refunds.id, refundId), isNull(refunds.providerObjectId)))
     .returning(REFUND_COLUMNS);
   return row ? toRow(row) : null;
@@ -195,7 +218,9 @@ export async function linkRefundObject(
 ): Promise<RefundRow | null> {
   const [row] = await db
     .update(refunds)
-    .set({ providerObjectId })
+    // The provider holds it now: the retrier's code for an unreachable
+    // provider (`REFUND_PROVIDER_UNAVAILABLE`) no longer describes it.
+    .set({ providerObjectId, failureCode: null, ...SETTLED })
     .where(and(eq(refunds.id, refundId), isNull(refunds.providerObjectId)))
     .returning(REFUND_COLUMNS);
   return row ? toRow(row) : null;
@@ -233,7 +258,7 @@ export async function applyRefundState(
 ): Promise<RefundRow | null> {
   const [row] = await db
     .update(refunds)
-    .set({ status, failureCode })
+    .set({ status, failureCode, ...SETTLED })
     .where(
       and(
         eq(refunds.id, refundId),
@@ -314,9 +339,13 @@ export async function markRefundFailed(
     .set({
       status: 'failed',
       failureCode,
+      ...SETTLED,
       ...(providerObjectId === undefined ? {} : { providerObjectId }),
     })
-    .where(eq(refunds.id, refundId))
+    // Compare-and-swap on `pending`: only the provider's answer to the
+    // attempt moves an unsettled refund here; a succeeded one fails through
+    // `applyRefundState` (the bank's later rejection), never this.
+    .where(and(eq(refunds.id, refundId), eq(refunds.status, 'pending')))
     .returning(REFUND_COLUMNS);
   return row ? toRow(row) : null;
 }
@@ -414,9 +443,133 @@ export async function markRefundCanceled(
 ): Promise<RefundRow | null> {
   const [row] = await db
     .update(refunds)
-    .set({ status: 'canceled' })
+    .set({ status: 'canceled', ...SETTLED })
     .where(and(eq(refunds.id, refundId), eq(refunds.status, 'pending')))
     .returning(REFUND_COLUMNS);
+  return row ? toRow(row) : null;
+}
+
+// ---- The refund retrier (ADR 0018 §7's scheduler pattern) ---------------------
+
+/**
+ * The predicate of a refund still owed to the provider: this gateway's own,
+ * `pending`, with no provider object behind it. Every claim and every
+ * transient-failure write carries it, so a row the provider has answered
+ * about meanwhile (the event drain linked it) is never sent again.
+ */
+const UNSENT = sql`${refunds.status} = 'pending' and ${refunds.providerObjectId} is null and ${refunds.origin} = 'merchant'`;
+
+/**
+ * Claim ONE refund to send it now (the inline attempt of `createRefund` and a
+ * merchant's resume): a lease, compare-and-swap on the row being unsent and
+ * unleased. `null` when another task holds it or there is nothing to send.
+ */
+export async function claimRefundAttempt(
+  db: DatabaseOrTransaction,
+  refundId: string,
+  options: { readonly now: Date; readonly leaseSeconds: number },
+): Promise<RefundRow | null> {
+  const [row] = await db
+    .update(refunds)
+    .set({ leaseExpiresAt: new Date(options.now.getTime() + options.leaseSeconds * 1000) })
+    .where(
+      and(
+        eq(refunds.id, refundId),
+        UNSENT,
+        sql`(${refunds.leaseExpiresAt} is null or ${refunds.leaseExpiresAt} < ${options.now.toISOString()}::timestamptz)`,
+      ),
+    )
+    .returning(REFUND_COLUMNS);
+  return row ? toRow(row) : null;
+}
+
+/**
+ * Claim the refunds due a provider attempt, oldest due first: `FOR UPDATE
+ * SKIP LOCKED` and a lease, so N tasks share them without a leader and one
+ * refund is sent by one task at a time. The lease only avoids duplicate work;
+ * the provider idempotency key (`re:<re_…>`) is what makes two sends one
+ * refund.
+ */
+export async function claimDueRefunds(
+  db: DatabaseOrTransaction,
+  options: { readonly now: Date; readonly limit: number; readonly leaseSeconds: number },
+): Promise<string[]> {
+  const now = options.now.toISOString();
+  const leaseUntil = new Date(options.now.getTime() + options.leaseSeconds * 1000).toISOString();
+  const rows = await db.execute<{ id: string }>(sql`
+    update ${refunds} set lease_expires_at = ${leaseUntil}::timestamptz
+    where ${refunds.id} in (
+      select r.id from ${refunds} r
+      where r.next_action_at is not null
+        and r.next_action_at <= ${now}::timestamptz
+        and r.status = 'pending'
+        and r.provider_object_id is null
+        and r.origin = 'merchant'
+        and (r.lease_expires_at is null or r.lease_expires_at < ${now}::timestamptz)
+      order by r.next_action_at
+      limit ${options.limit}
+      for update of r skip locked
+    )
+    returning ${refunds.id} as id`);
+  return [...rows].map((row) => row.id);
+}
+
+/**
+ * Count one TRANSIENT failure and schedule the next attempt (`null`: the
+ * schedule is spent). Compare-and-swap on the attempt count the caller read,
+ * so two tasks that both failed (a lease that ran out mid-call) count once.
+ * `failureCode` is written only when given — the retrier's alert code.
+ */
+export async function recordRefundAttemptFailure(
+  db: DatabaseOrTransaction,
+  refundId: string,
+  input: {
+    readonly seenAttempts: number;
+    readonly nextActionAt: Date | null;
+    readonly failureCode?: string;
+  },
+): Promise<RefundRow | null> {
+  const [row] = await db
+    .update(refunds)
+    .set({
+      failedAttempts: input.seenAttempts + 1,
+      nextActionAt: input.nextActionAt,
+      leaseExpiresAt: null,
+      ...(input.failureCode === undefined ? {} : { failureCode: input.failureCode }),
+    })
+    .where(and(eq(refunds.id, refundId), UNSENT, eq(refunds.failedAttempts, input.seenAttempts)))
+    .returning(REFUND_COLUMNS);
+  return row ? toRow(row) : null;
+}
+
+/** Let go of a claim without recording anything (a step that threw). */
+export async function releaseRefundLease(
+  db: DatabaseOrTransaction,
+  refundId: string,
+): Promise<void> {
+  await db.update(refunds).set({ leaseExpiresAt: null }).where(eq(refunds.id, refundId));
+}
+
+/** By primary key — the retrier's read of a row it claimed. */
+export async function findRefundById(
+  db: DatabaseOrTransaction,
+  refundId: string,
+): Promise<RefundRow | null> {
+  const [row] = await db.select(REFUND_COLUMNS).from(refunds).where(eq(refunds.id, refundId));
+  return row ? toRow(row) : null;
+}
+
+/**
+ * By `re_…`, NOT merchant-scoped: the provider-event drain's match of a refund
+ * event by the `peable_refund_id` this gateway put in its metadata, for a
+ * provider refund whose create call timed out before its id was stored. The
+ * caller checks the row's payment against the event's.
+ */
+export async function findRefundByPublicIdForProvider(
+  db: DatabaseOrTransaction,
+  publicId: string,
+): Promise<RefundRow | null> {
+  const [row] = await db.select(REFUND_COLUMNS).from(refunds).where(eq(refunds.publicId, publicId));
   return row ? toRow(row) : null;
 }
 

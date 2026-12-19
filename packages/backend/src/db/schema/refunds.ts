@@ -4,13 +4,14 @@ import {
   check,
   foreignKey,
   index,
+  integer,
   jsonb,
   pgTable,
   text,
   unique,
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
-import { createdAt, generatedId, inList, updatedAt } from '@oxy.so/db';
+import { createdAt, generatedId, inList, timestamptz, updatedAt } from '@oxy.so/db';
 import { merchants } from './merchants';
 import { paymentIntents } from './payments';
 import {
@@ -103,6 +104,26 @@ export const refunds = pgTable(
      */
     refundApplicationFee: boolean().notNull().default(false),
     reverseTransfer: boolean().notNull().default(false),
+    /**
+     * When the refund retrier (`services/refunds/refundRetrier.ts`) must next
+     * send this refund to the provider: set on every row this gateway writes
+     * before its provider call (one delay ahead, so a task that dies between
+     * the commit and the call is covered too) and after each TRANSIENT
+     * failure, from `REFUND_RETRY_DELAYS_MS`. NULL once the provider has
+     * answered about the refund (it then has a `provider_object_id`), once it
+     * refused it (`failed`), and once the schedule is spent. Only ever
+     * meaningful on a `pending` row with no provider object; the claim says
+     * so in its own predicate.
+     */
+    nextActionAt: timestamptz(),
+    /** The claim of the one task sending it now (inline or the retrier). */
+    leaseExpiresAt: timestamptz(),
+    /**
+     * Provider attempts that failed TRANSIENTLY (an outage, a timeout, a
+     * 5xx). Counted on the row, so the backoff and the operator alert read
+     * one fact; a definitive refusal ends the refund `failed` instead.
+     */
+    failedAttempts: integer().notNull().default(0),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -131,6 +152,10 @@ export const refunds = pgTable(
     index('refunds_payment_intent_idx').on(table.paymentIntentId),
     /** Every refund list and search walks `merchant_id = … order by id desc`. */
     index('refunds_merchant_id_id_idx').on(table.merchantId, table.id),
+    /** The refund retrier's due-work scan: only rows waiting on a provider attempt. */
+    index('refunds_next_action_at_idx')
+      .on(table.nextActionAt)
+      .where(sql`${table.nextActionAt} is not null`),
     foreignKey({
       name: 'refunds_merchant_id_fkey',
       columns: [table.merchantId],

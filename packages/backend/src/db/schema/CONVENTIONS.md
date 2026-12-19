@@ -368,6 +368,22 @@ and each was checked against every writer first.
   The unique index on `(merchant_id, external_ref)` is PARTIAL for the same
   reason; NULLs are distinct in Postgres so an unpartitioned one would also
   work, and the `WHERE` says what is being promised.
+- **`refunds.next_action_at`, `lease_expires_at`, `failed_attempts`** (`0148`)
+  — the refund retrier's state, the billing engine's scheduler pattern on the
+  refund row itself (no job table). `next_action_at` is written with every row
+  this gateway creates (its first retry, one minute out) and rewritten after
+  each transient failure; every write that settles a refund clears it and the
+  lease (`SETTLED` in `refundRepository.ts`). No CHECK ties it to `pending` with
+  no provider object: the claim's own predicate (`UNSENT`) is what decides, so a
+  stale instant is harmless, and a CHECK on this table would need a `NOT VALID`
+  half and a validate. `failed_attempts` is `integer not null default 0` (a
+  catalog-only add) and counts TRANSIENT failures only. None of the three is on
+  the wire: the retry state shows as `status: 'pending'` plus
+  `failure_code: 'provider_unavailable'` once an operator has been alerted —
+  Stripe's Refund has no attempt or next-retry field, and adding one would be a
+  contract change for an internal schedule. Nothing was backfilled: a refund
+  left unsent before `0148` (a credit note voided over it, for one) is resumed
+  only by its merchant, as before.
 - **`transfer_reversals_*`** — the table exists because an AMOUNT IS NOT AN
   IDENTITY. The reversal service derived its provider idempotency key from
   `trr:<transfer>:<amount>`, so two distinct reversals of one transfer for the
@@ -1307,7 +1323,7 @@ scope Orbit named). Decisions a reader would otherwise undo:
   with a line of another scope (or, for a session, a line with no catalog
   product) is invisible to every scope; the merchant's own credential and Orbit
   see it.
-- **Migration `0148`** (pre): both columns, their CHECKs and indexes. Neither
+- **Migration `0149`** (pre): both columns, their CHECKs and indexes. Neither
   table is hot and every existing row is NULL, so the CHECK scans are trivial
   (the `0134` reasoning).
 
