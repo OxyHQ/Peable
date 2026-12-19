@@ -216,5 +216,7 @@ export default {
     'Peable kann diese Zahlung gerade nicht annehmen. Versuche es in einer Minute erneut.',
   'error.declined': 'Die Karte wurde abgelehnt. Versuche es mit einer anderen Karte.',
   'error.retry': 'Erneut versuchen',
+  'error.taxRegistrationRequired':
+    'Dieser Händler verkauft noch nicht an deinen Standort, daher kann diese Bestellung nicht bezahlt werden. Es wurde nichts belastet.',
   title: '',
 } satisfies CheckoutCatalog;

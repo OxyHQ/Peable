@@ -206,5 +206,7 @@ export default {
   'error.unavailable': 'تعذّر على Peable قبول هذا الدفع الآن. حاول مرة أخرى بعد دقيقة.',
   'error.declined': 'تم رفض البطاقة. جرّب بطاقة أخرى.',
   'error.retry': 'حاول مرة أخرى',
+  'error.taxRegistrationRequired':
+    'لا يبيع هذا التاجر في موقعك بعد، لذا لا يمكن دفع هذا الطلب. لم يُخصم أي مبلغ.',
   title: '',
 } satisfies CheckoutCatalog;

@@ -214,5 +214,7 @@ export default {
     "Peable no pot acceptar aquest pagament ara mateix. Torna-ho a provar d'aquí a un minut.",
   'error.declined': "S'ha rebutjat la targeta. Prova amb una altra targeta.",
   'error.retry': 'Torna-ho a provar',
+  'error.taxRegistrationRequired':
+    'Aquest comerç encara no ven a la teva ubicació, així que aquesta comanda no es pot pagar. No s’ha cobrat res.',
   title: '',
 } satisfies CheckoutCatalog;

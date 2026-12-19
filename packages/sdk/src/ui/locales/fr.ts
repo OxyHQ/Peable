@@ -217,5 +217,7 @@ export default {
     'Peable ne peut pas accepter ce paiement pour le moment. Réessayez dans une minute.',
   'error.declined': 'La carte a été refusée. Essayez une autre carte.',
   'error.retry': 'Réessayer',
+  'error.taxRegistrationRequired':
+    'Ce marchand ne vend pas encore là où vous êtes, la commande ne peut donc pas être payée. Rien n’a été débité.',
   title: '',
 } satisfies CheckoutCatalog;

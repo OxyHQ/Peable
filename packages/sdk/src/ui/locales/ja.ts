@@ -214,5 +214,7 @@ export default {
     '現在 Peable でこの支払いを受け付けられません。しばらくしてからお試しください。',
   'error.declined': 'カードが拒否されました。別のカードをお試しください。',
   'error.retry': 'もう一度試す',
+  'error.taxRegistrationRequired':
+    'この販売者はまだお客様の地域で販売していないため、このご注文はお支払いいただけません。料金は請求されていません。',
   title: '',
 } satisfies CheckoutCatalog;

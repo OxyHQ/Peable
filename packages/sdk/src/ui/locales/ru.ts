@@ -211,5 +211,7 @@ export default {
   'error.unavailable': 'Peable сейчас не может принять этот платёж. Попробуйте через минуту.',
   'error.declined': 'Карта отклонена. Попробуйте другую карту.',
   'error.retry': 'Повторить',
+  'error.taxRegistrationRequired':
+    'Этот продавец пока не продаёт в вашем регионе, поэтому заказ нельзя оплатить. Деньги не списаны.',
   title: '',
 } satisfies CheckoutCatalog;

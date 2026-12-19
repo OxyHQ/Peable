@@ -215,5 +215,7 @@ export default {
     'Al momento Peable non può accettare questo pagamento. Riprova tra un minuto.',
   'error.declined': 'La carta è stata rifiutata. Prova con un’altra carta.',
   'error.retry': 'Riprova',
+  'error.taxRegistrationRequired':
+    'Questo venditore non vende ancora nella tua zona, quindi questo ordine non può essere pagato. Non è stato addebitato nulla.',
   title: '',
 } satisfies CheckoutCatalog;

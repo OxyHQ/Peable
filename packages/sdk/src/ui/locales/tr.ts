@@ -209,5 +209,7 @@ export default {
   'error.unavailable': 'Peable şu anda bu ödemeyi alamıyor. Bir dakika sonra tekrar dene.',
   'error.declined': 'Kart reddedildi. Başka bir kart dene.',
   'error.retry': 'Tekrar dene',
+  'error.taxRegistrationRequired':
+    'Bu satıcı henüz bulunduğun yere satış yapmıyor, bu yüzden bu sipariş ödenemez. Hiçbir ücret alınmadı.',
   title: '',
 } satisfies CheckoutCatalog;

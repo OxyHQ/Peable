@@ -207,5 +207,7 @@ export default {
   'error.unavailable': 'Peable এখন এই পেমেন্ট নিতে পারছে না। এক মিনিট পরে আবার চেষ্টা করুন।',
   'error.declined': 'কার্ডটি প্রত্যাখ্যান করা হয়েছে। অন্য কার্ড দিয়ে চেষ্টা করুন।',
   'error.retry': 'আবার চেষ্টা করুন',
+  'error.taxRegistrationRequired':
+    'এই বিক্রেতা এখনও আপনার অবস্থানে বিক্রি করেন না, তাই এই অর্ডারের পেমেন্ট করা যাবে না। কোনো টাকা কাটা হয়নি।',
   title: '',
 } satisfies CheckoutCatalog;

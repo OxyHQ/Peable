@@ -493,6 +493,10 @@ export function failureMessage(
   if (failure instanceof PeableError) {
     const reason = faircoinRefusal(failure.code);
     if (reason) return t(`faircoin.unavailable.${reason}`, { merchant });
+    // The merchant does not sell where the payer is (ADR 0027 D9): the sheet's
+    // own words in the payer's language, never the gateway's English sentence
+    // on the country field.
+    if (failure.code === 'tax_registration_required') return t('error.taxRegistrationRequired');
     if (failure.type === 'api_connection_error') return t('error.connection');
     if (failure.type === 'rate_limit_error' || failure.statusCode === 429)
       return t('error.rateLimited');
