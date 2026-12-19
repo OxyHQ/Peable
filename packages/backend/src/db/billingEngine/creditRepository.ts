@@ -1,7 +1,8 @@
 import { and, asc, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { uuidv7 } from '@oxy.so/db';
 import type { CreditGrantCategory, CreditGrantSourceType } from '@peable.to/shared-types';
-import { creditGrants, creditTypes, refunds } from '../schema';
+import { creditGrants, creditGrantVoids, creditTypes, disputes, refunds } from '../schema';
+import type { CreditGrantVoidSourceType } from '../schema/valueSets';
 import type { DatabaseOrTransaction } from '../postgres';
 import { keyset, type KeysetPage } from '../keyset';
 import { creditGrantsInScope, creditTypesInScope } from '../appScope';
@@ -297,11 +298,14 @@ export async function unconsumedOfGrants(
   return unconsumed;
 }
 
-/** Take `amountVoided` (the new total) and, on a full refund, `voidedAt`. */
+/**
+ * Take `amountVoided` (the new total) and, when given, `voidedAt`: a date when
+ * all of it was paid back, `null` when that is no longer so (paid-back voids only).
+ */
 export async function setCreditGrantVoided(
   db: DatabaseOrTransaction,
   id: string,
-  patch: { readonly amountVoided: bigint; readonly voidedAt?: Date | undefined },
+  patch: { readonly amountVoided: bigint; readonly voidedAt?: Date | null | undefined },
 ): Promise<CreditGrantRow> {
   const [row] = await db
     .update(creditGrants)
@@ -314,6 +318,112 @@ export async function setCreditGrantVoided(
     .returning(CREDIT_GRANT_COLUMNS);
   if (!row) throw new Error('a locked credit grant vanished');
   return row;
+}
+
+// ---- What each paid-back source voided (`credit_grant_voids`) ---------------------------------
+
+/** A refund, a credit note or a lost dispute: what paid a buyer back. */
+export interface CreditGrantVoidSource {
+  readonly type: CreditGrantVoidSourceType;
+  /** The refund's, note's or dispute's internal id. */
+  readonly id: string;
+}
+
+export interface CreditGrantVoidRow {
+  readonly id: string;
+  readonly creditGrantId: string;
+  readonly source: CreditGrantVoidSource;
+  readonly amount: bigint;
+  readonly voidsGrant: boolean;
+  readonly restoredAt: Date | null;
+}
+
+/** These grants' void rows, restored ones included. Read under the grants' locks. */
+export async function listCreditGrantVoids(
+  db: DatabaseOrTransaction,
+  grantIds: readonly string[],
+): Promise<CreditGrantVoidRow[]> {
+  if (grantIds.length === 0) return [];
+  const rows = await db
+    .select({
+      id: creditGrantVoids.id,
+      creditGrantId: creditGrantVoids.creditGrantId,
+      sourceType: creditGrantVoids.sourceType,
+      refundId: creditGrantVoids.refundId,
+      creditNoteId: creditGrantVoids.creditNoteId,
+      disputeId: creditGrantVoids.disputeId,
+      amount: creditGrantVoids.amount,
+      voidsGrant: creditGrantVoids.voidsGrant,
+      restoredAt: creditGrantVoids.restoredAt,
+    })
+    .from(creditGrantVoids)
+    .where(inArray(creditGrantVoids.creditGrantId, [...grantIds]))
+    .orderBy(asc(creditGrantVoids.id));
+  return rows.map((row) => {
+    const type = row.sourceType as CreditGrantVoidSourceType;
+    const id =
+      type === 'refund' ? row.refundId : type === 'credit_note' ? row.creditNoteId : row.disputeId;
+    if (id === null) throw new Error('a credit grant void without its source');
+    return {
+      id: row.id,
+      creditGrantId: row.creditGrantId,
+      source: { type, id },
+      amount: BigInt(row.amount),
+      voidsGrant: row.voidsGrant,
+      restoredAt: row.restoredAt,
+    };
+  });
+}
+
+/** A source's first void row on a grant (the caller holds the grant's lock and read its rows). */
+export async function insertCreditGrantVoid(
+  db: DatabaseOrTransaction,
+  params: {
+    readonly creditGrantId: string;
+    readonly source: CreditGrantVoidSource;
+    readonly amount: bigint;
+    readonly voidsGrant: boolean;
+  },
+): Promise<void> {
+  await db.insert(creditGrantVoids).values({
+    id: uuidv7(),
+    creditGrantId: params.creditGrantId,
+    sourceType: params.source.type,
+    refundId: params.source.type === 'refund' ? params.source.id : null,
+    creditNoteId: params.source.type === 'credit_note' ? params.source.id : null,
+    disputeId: params.source.type === 'dispute' ? params.source.id : null,
+    amount: params.amount.toString(),
+    voidsGrant: params.voidsGrant,
+  });
+}
+
+/** Move an unrestored void row: its new `amount`, and whether it holds the grant's `voided_at`. */
+export async function updateCreditGrantVoid(
+  db: DatabaseOrTransaction,
+  id: string,
+  patch: { readonly amount?: bigint; readonly voidsGrant?: boolean },
+): Promise<void> {
+  await db
+    .update(creditGrantVoids)
+    .set({
+      ...(patch.amount !== undefined ? { amount: patch.amount.toString() } : {}),
+      ...(patch.voidsGrant !== undefined ? { voidsGrant: patch.voidsGrant } : {}),
+      updatedAt: nowMs,
+    })
+    .where(and(eq(creditGrantVoids.id, id), isNull(creditGrantVoids.restoredAt)));
+}
+
+/** The money did not go back after all: these rows' amounts return to their grant. */
+export async function restoreCreditGrantVoids(
+  db: DatabaseOrTransaction,
+  ids: readonly string[],
+  at: Date,
+): Promise<void> {
+  if (ids.length === 0) return;
+  await db
+    .update(creditGrantVoids)
+    .set({ restoredAt: at, voidsGrant: false, updatedAt: nowMs })
+    .where(and(inArray(creditGrantVoids.id, [...ids]), isNull(creditGrantVoids.restoredAt)));
 }
 
 /** By wire id, inside the merchant; `forUpdate` locks the row for the caller's transaction. */
@@ -497,4 +607,19 @@ export async function succeededRefundsOf(
     .from(refunds)
     .where(and(eq(refunds.paymentIntentId, paymentIntentId), eq(refunds.status, 'succeeded')));
   return rows.map((row) => ({ ...row, amount: BigInt(row.amount) }));
+}
+
+/**
+ * The LOST disputes of a payment: money the network took back from the
+ * merchant, which voids the credits it bought like a refund of that amount.
+ */
+export async function lostDisputesOf(
+  db: DatabaseOrTransaction,
+  paymentIntentId: string,
+): Promise<{ id: string; amount: bigint }[]> {
+  const rows = await db
+    .select({ id: disputes.id, amount: disputes.amount })
+    .from(disputes)
+    .where(and(eq(disputes.paymentIntentId, paymentIntentId), eq(disputes.status, 'lost')));
+  return rows.map((row) => ({ id: row.id, amount: BigInt(row.amount) }));
 }

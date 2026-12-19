@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  boolean,
   check,
   foreignKey,
   index,
@@ -23,6 +24,7 @@ import {
   CREDIT_GRANT_CATEGORIES,
   CREDIT_GRANT_PRIORITY,
   CREDIT_GRANT_SOURCE_TYPES,
+  CREDIT_GRANT_VOID_SOURCE_TYPES,
   CREDIT_RESERVATION_STATUSES,
   RECURRING_INTERVALS,
 } from './valueSets';
@@ -178,6 +180,67 @@ export const creditGrants = pgTable(
       sql.raw(`name is null or char_length(name) between 1 and 100`),
     ),
     check('credit_grants_metadata_check', sql`jsonb_typeof(${table.metadata}) = 'object'`),
+  ],
+);
+
+/**
+ * What ONE paid-back source voided of ONE paid grant (ADR 0027 D6): a refund
+ * of the payment, a credit note on the grant's invoice line, or a lost dispute
+ * of the payment. `amount` is how much of the grant's `amount_voided` this
+ * source took (only ever from the unconsumed rest, so it can be `'0'`), and
+ * `voids_grant` says this source's share completed the grant and set its
+ * `voided_at`. When the money did not go back after all (the refund failed,
+ * the note was voided, the dispute was won) the row is RESTORED
+ * (`restored_at`): its `amount` leaves the grant's `amount_voided`, and a
+ * restored source never voids that grant again. One row per (grant, source),
+ * by a unique index; written only under the grant's row lock by
+ * `paidCredits.ts`. The source ids carry no foreign key (see below). The grant's `amount_voided` is the sum of its unrestored
+ * rows (plus what was voided before this table existed). Internal: not on the
+ * wire, and not the reservation ledger (`credit_balance_transactions`).
+ */
+export const creditGrantVoids = pgTable(
+  'credit_grant_voids',
+  {
+    id: generatedId(),
+    creditGrantId: text().notNull(),
+    sourceType: text().notNull(),
+    refundId: text(),
+    creditNoteId: text(),
+    disputeId: text(),
+    amount: text().notNull(),
+    voidsGrant: boolean().notNull().default(false),
+    restoredAt: timestamptz(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    foreignKey({
+      name: 'credit_grant_voids_credit_grant_fkey',
+      columns: [table.creditGrantId],
+      foreignColumns: [creditGrants.id],
+    }).onDelete('restrict'),
+    // The refund, note or dispute by id with NO foreign key, on purpose: an
+    // insert's key check takes a KEY SHARE lock on the referenced row, and
+    // credit code never takes a money lock (a note being voided holds its row
+    // while it waits for the grants). The service reads each id from its row
+    // in the same transaction.
+    // One row per (grant, source); also the read of a grant's rows (its prefix).
+    unique('credit_grant_voids_grant_source_key')
+      .on(table.creditGrantId, table.refundId, table.creditNoteId, table.disputeId)
+      .nullsNotDistinct(),
+    check(
+      'credit_grant_voids_source_type_check',
+      sql.raw(`source_type in (${inList(CREDIT_GRANT_VOID_SOURCE_TYPES)})`),
+    ),
+    // Each source type names exactly its own reference.
+    check(
+      'credit_grant_voids_source_check',
+      sql.raw(
+        `(source_type = 'refund') = (refund_id is not null) and (source_type = 'credit_note') = (credit_note_id is not null) and (source_type = 'dispute') = (dispute_id is not null)`,
+      ),
+    ),
+    // '0' or positive, one spelling (not the money pattern: credits are not money).
+    check('credit_grant_voids_amount_check', sql.raw(`amount = '0' or amount ~ '^[1-9][0-9]*$'`)),
   ],
 );
 

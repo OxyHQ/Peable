@@ -41,7 +41,7 @@ import {
   type ProviderRefundResult,
 } from '../providers/provider';
 import { redactProviderMessage } from '../providers/redact';
-import { voidCreditsForRefundedPayment } from '../billingEngine/paidCredits';
+import { followMoneyOnPayment } from '../billingEngine/paidCredits';
 
 /** The payment cannot be refunded from where it stands. */
 export class PaymentNotRefundableError extends Error {
@@ -593,6 +593,10 @@ export async function cancelRefund(
  *                                      charge's total drops with it)
  *  - anything else                  → `refund.updated` when the status moved
  *
+ * The credits the payment bought follow the refund (`followMoneyOnPayment`,
+ * ADR 0027 D6): a refund that succeeds voids their unconsumed part, one that
+ * fails or is canceled brings back exactly what it voided.
+ *
  * Shared with the provider-event drain, which records refunds this gateway did
  * not make.
  */
@@ -623,9 +627,17 @@ export async function emitRefundEvents(
         ['refunded', 'refunded_as_fraud'],
       );
     }
+    // The money did not go back: what this refund voided of the credits the
+    // payment bought comes back (ADR 0027 D6). Credits only.
+    await followMoneyOnPayment(tx, intent);
     return;
   } else {
     await recordRefundEvent(tx, intent, dto, 'refund.updated');
+  }
+  if (refund.status === 'canceled') {
+    // Canceled before it moved: it voided nothing, and this says so for sure.
+    await followMoneyOnPayment(tx, intent);
+    return;
   }
   if (refund.status === 'succeeded') {
     // Money went back: the payment's open review is over (ADR 0022 D5).
@@ -644,6 +656,6 @@ export async function emitRefundEvents(
     }
     // The credits the payment bought go back with it, unconsumed part only
     // (ADR 0027 D6). Credits are not money: this writes credit grants only.
-    await voidCreditsForRefundedPayment(tx, intent);
+    await followMoneyOnPayment(tx, intent);
   }
 }

@@ -42,7 +42,7 @@ import { newId } from '../../lib/ids';
 import { toUnix, toUnixOrNull } from '../../lib/time';
 import { createRefund } from '../refunds/refundService';
 import { findRefundByExternalRef } from '../../db/refunds/refundRepository';
-import { voidCreditsPaidBackOnInvoice } from './paidCredits';
+import { followMoneyOnInvoice } from './paidCredits';
 import { reverseTaxTransaction } from '../tax/taxService';
 import { kickWebhookOutbox } from '../webhookOutbox';
 import { BillingEngineError, invalid, missing } from './errors';
@@ -530,7 +530,7 @@ export async function issueCreditNoteIn(
   }
   // What it credits of a paid line takes back that line's unconsumed
   // credits (ADR 0027 D6); a note that refunds counts once its refund succeeds.
-  await voidCreditsPaidBackOnInvoice(tx, invoice);
+  await followMoneyOnInvoice(tx, invoice);
   const [dto] = await renderCreditNotes(tx, [row]);
   if (dto) await recordBillingEvent(tx, merchant.id, 'credit_note.created', dto);
   return row;
@@ -589,7 +589,8 @@ export async function createCreditNote(
 
 /**
  * `POST /v1/credit_notes/:id/void`. Reinstates what the note took off: the
- * amount due of an open invoice, a balance credit, the tax it reversed. A
+ * amount due of an open invoice, a balance credit, the tax it reversed, the
+ * credits it voided. A
  * note whose refund was made cannot be voided — the money already went back.
  */
 export async function voidCreditNote(
@@ -648,6 +649,8 @@ export async function voidCreditNote(
       await reverseInvoiceTax(tx, invoice, `${note.publicId}:void`, -BigInt(note.total), now);
     }
     const row = await voidCreditNoteRow(tx, note.id, now);
+    // What the note voided of the line's credits comes back (ADR 0027 D6).
+    await followMoneyOnInvoice(tx, invoice);
     const [dto] = await renderCreditNotes(tx, [row]);
     if (dto) await recordBillingEvent(tx, merchant.id, 'credit_note.voided', dto);
     return row;

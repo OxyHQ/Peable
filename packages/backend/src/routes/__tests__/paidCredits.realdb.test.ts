@@ -12,6 +12,13 @@
  * line's share once (a note that refunds is not counted twice); every move
  * records `billing.credit_grant.created|updated` in the payment's, refund's or
  * note's transaction.
+ *
+ * And the way back (credits follow the money both ways): a refund that fails
+ * after it voided brings back exactly what it voided (what was spent meanwhile
+ * stays spent), clearing `voided_at` it set; a voided credit note does the
+ * same, and on a lapsed grant the credits come back still lapsed; a lost
+ * dispute voids like a refund of the disputed amount and a won one restores
+ * it; replays move nothing.
  */
 import {
   afterAll,
@@ -118,9 +125,19 @@ const { must } = await import('../../__tests__/helpers/must');
 const { registerPaymentMethod } = await import('../../db/customers/paymentMethodRepository');
 const { findCustomerForMerchant } = await import('../../db/customers/customerRepository');
 const { applyProviderPaymentResult } = await import('../../services/intentReconciliation');
-const { findIntentForMerchant } = await import('../../db/payments/paymentIntentRepository');
+const { findIntentById, findIntentForMerchant } = await import(
+  '../../db/payments/paymentIntentRepository'
+);
 const { followIntentForCheckout } = await import('../../services/checkout/completion');
-const { creditGrants } = await import('../../db/schema');
+const { creditGrants, creditGrantVoids } = await import('../../db/schema');
+const { applyRefundState, findRefundByPublicId } = await import(
+  '../../db/refunds/refundRepository'
+);
+const { emitRefundEvents } = await import('../../services/refunds/refundService');
+const { followMoneyOnPayment } = await import('../../services/billingEngine/paidCredits');
+const { insertProviderEvent } = await import('../../db/providers/providerEventRepository');
+const { redactProviderPayload } = await import('../../services/providers/redact');
+const { runProviderEventDrainPass } = await import('../../services/providerEventDrain');
 const { eq } = await import('drizzle-orm');
 type MerchantRow = import('../../db/merchants/merchantRepository').MerchantRow;
 
@@ -655,6 +672,262 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('a price grants credits (ADR 0027 D6)',
       ['billing.credit_grant.created', null],
       ['billing.credit_grant.updated', { amount_voided: '0' }],
       ['billing.credit_grant.updated', { amount_voided: '250', voided_at: null }],
+    ]);
+  });
+});
+
+// ---- Credits follow the money back ------------------------------------------------------
+
+/** The bank rejects a refund after it succeeded: the drain's own transaction. */
+async function failRefund(refundId: string): Promise<boolean> {
+  const row = must(await findRefundByPublicId(gatewayDb(), merchant.id, refundId));
+  const intent = must(await findIntentById(gatewayDb(), row.paymentIntentId));
+  return gatewayDb().transaction(async (tx) => {
+    const moved = await applyRefundState(tx, row.id, 'failed', 'expired_or_canceled_card');
+    if (moved) await emitRefundEvents(tx, intent, moved, row.status);
+    return moved !== null;
+  });
+}
+
+/** A paid pack bought through Checkout: its intent (remembered for `failRefund`) and grant. */
+async function boughtPack(unitAmount: string, credits: string) {
+  const type = await creditType();
+  const pack = await creditPrice(unitAmount, credits);
+  const buyer = await customer(null, false);
+  const cs = await ok('POST', '/v1/checkout_sessions', {
+    customer: buyer.id,
+    success_url: 'https://shop.example/done',
+    line_items: [{ price: pack.id, quantity: 1 }],
+  });
+  const intent = await payCheckout(cs);
+  const [grant] = await grantsOf(buyer.id);
+  return { type, buyer, intent, grant: must(grant) };
+}
+
+async function grantNow(id: string): Promise<Json> {
+  return ok('GET', `/v1/billing/credit_grants/${id}`);
+}
+
+async function voidRows() {
+  return gatewayDb()
+    .select({
+      sourceType: creditGrantVoids.sourceType,
+      amount: creditGrantVoids.amount,
+      voidsGrant: creditGrantVoids.voidsGrant,
+      restored: creditGrantVoids.restoredAt,
+    })
+    .from(creditGrantVoids)
+    .innerJoin(creditGrants, eq(creditGrants.id, creditGrantVoids.creditGrantId))
+    .where(eq(creditGrants.merchantId, merchant.id))
+    .orderBy(creditGrantVoids.id);
+}
+
+/** A dispute event as the ingress stores it (redacted), drained at once. */
+async function disputeEvent(
+  intent: { providerObjectId: string | null },
+  input: { type: string; dispute: string; amount: number; status: string },
+): Promise<void> {
+  turns += 1;
+  const eventId = `evt_credit_dispute_${turns}_${Date.now()}`;
+  await insertProviderEvent(gatewayDb(), {
+    provider: 'stripe',
+    providerEventId: eventId,
+    providerAccountId: null,
+    type: input.type,
+    livemode: false,
+    apiVersion: '2026-07-29.dahlia',
+    objectIds: { payment_intent: must(intent.providerObjectId), dispute: input.dispute },
+    payload: redactProviderPayload({
+      id: eventId,
+      object: 'event',
+      type: input.type,
+      data: {
+        object: {
+          id: input.dispute,
+          object: 'dispute',
+          amount: input.amount,
+          status: input.status,
+        },
+      },
+    }),
+  });
+  await runProviderEventDrainPass();
+}
+
+describe.skipIf(!POSTGRES_TESTS_ENABLED)('credits follow the money back (ADR 0027 D6)', () => {
+  test('a refund that fails brings back exactly what it voided; spent credits stay spent; replays move nothing', async () => {
+    const { type, buyer, intent, grant } = await boughtPack('1000', '1000');
+    // Half back: 500 voided.
+    const half = await refund(intent.publicId, '500');
+    expect(await balance(buyer.id, type.id)).toEqual(['500', '500']);
+    // The customer spends 300 of the 500 left.
+    await consume(buyer.id, type.id, '300');
+    expect(await balance(buyer.id, type.id)).toEqual(['200', '200']);
+
+    // The bank rejects the refund: its 500 come back, not the 300 spent.
+    expect(await failRefund(half.id)).toBe(true);
+    expect(await balance(buyer.id, type.id)).toEqual(['700', '700']);
+    expect(await grantNow(grant.id)).toMatchObject({ amount_voided: '0', voided_at: null });
+    expect(await voidRows()).toEqual([
+      { sourceType: 'refund', amount: '500', voidsGrant: false, restored: expect.any(Date) },
+    ]);
+
+    // A replayed failure moves no row; the hook run again moves nothing.
+    expect(await failRefund(half.id)).toBe(false);
+    await gatewayDb().transaction((tx) => followMoneyOnPayment(tx, intent));
+    expect(await balance(buyer.id, type.id)).toEqual(['700', '700']);
+    expect((await grantEvents()).map((event) => [event.type, event.previous])).toEqual([
+      ['billing.credit_grant.created', null],
+      ['billing.credit_grant.updated', { amount_voided: '0' }],
+      ['billing.credit_grant.updated', { amount_voided: '500' }],
+    ]);
+  });
+
+  test('a full refund that fails clears the voided_at it set, and what a hold returned meanwhile is back too', async () => {
+    const { type, buyer, intent, grant } = await boughtPack('1000', '1000');
+    await consume(buyer.id, type.id, '200');
+    const held = await ok('POST', '/v1/billing/credit_reservations', {
+      customer: buyer.id,
+      credit_type: type.id,
+      amount: '100',
+      idempotency_key: `hold_${counter}`,
+    });
+    // All of it back: the 700 unconsumed are voided and so is the grant.
+    const all = await refund(intent.publicId, '1000');
+    let now = await grantNow(grant.id);
+    expect(now.amount_voided).toBe('700');
+    expect(now.voided_at).not.toBeNull();
+    // The hold returns its 100: gone with the voided grant.
+    await ok('POST', `/v1/billing/credit_reservations/${held.id}/release`, {});
+    expect(await balance(buyer.id, type.id)).toEqual(['0', '0']);
+
+    // The refund fails: the 700 and the grant come back; the hold's 100 with it.
+    expect(await failRefund(all.id)).toBe(true);
+    now = await grantNow(grant.id);
+    expect(now).toMatchObject({ amount_voided: '0', voided_at: null });
+    expect(await balance(buyer.id, type.id)).toEqual(['800', '800']);
+    const last = must((await grantEvents()).at(-1));
+    expect(last.previous).toEqual({ amount_voided: '700', voided_at: expect.any(Number) });
+  });
+
+  test('a second refund short of unconsumed credits takes its share from what a failed one returns', async () => {
+    const { type, buyer, intent, grant } = await boughtPack('1000', '1000');
+    const first = await refund(intent.publicId, '500');
+    await consume(buyer.id, type.id, '500');
+    // Its money went back, but nothing is left unconsumed to void.
+    await refund(intent.publicId, '500');
+    expect((await grantNow(grant.id)).amount_voided).toBe('500');
+    expect(await balance(buyer.id, type.id)).toEqual(['0', '0']);
+    // The first fails: its 500 come back, and the second's share, still
+    // paid back, takes them. Half the money went back; half the credits were
+    // spent and the other half are void.
+    expect(await failRefund(first.id)).toBe(true);
+    expect(await balance(buyer.id, type.id)).toEqual(['0', '0']);
+    expect(
+      (await voidRows()).map((row) => [row.sourceType, row.amount, row.restored !== null]),
+    ).toEqual([
+      ['refund', '500', true],
+      ['refund', '500', false],
+    ]);
+  });
+
+  test('a voided credit note brings back what it voided; on a lapsed grant they come back still lapsed', async () => {
+    const type = await creditType();
+    const tc = await clock();
+    const payer = await customer(tc.id);
+    const pack = await creditPrice('1000', '100', {}, { expires_after: { interval: 'day' } });
+    const invoice = await ok('POST', '/v1/invoices', { customer: payer.id, currency: 'EUR' });
+    await ok('POST', '/v1/invoiceitems', {
+      customer: payer.id,
+      invoice: invoice.id,
+      price: pack.id,
+      quantity: 1,
+    });
+    await ok('POST', `/v1/invoices/${invoice.id}/finalize`, {});
+    await ok('POST', `/v1/invoices/${invoice.id}/pay`, {});
+    const [grant] = await grantsOf(payer.id);
+    const line = must(((await ok('GET', `/v1/invoices/${invoice.id}/lines`)).data as Json[])[0]);
+
+    // A note crediting half the line to the customer balance: 50 voided.
+    const credit = (amount: string) =>
+      ok('POST', '/v1/credit_notes', {
+        invoice: invoice.id,
+        lines: [{ type: 'invoice_line_item', invoice_line_item: line.id, amount }],
+        credit_amount: amount,
+      });
+    const note = await credit('500');
+    expect(await balance(payer.id, type.id)).toEqual(['50', '50']);
+    // Voided: the 50 come back.
+    await ok('POST', `/v1/credit_notes/${note.id}/void`, {});
+    expect(await balance(payer.id, type.id)).toEqual(['100', '100']);
+    expect(await grantNow(must(grant).id)).toMatchObject({ amount_voided: '0' });
+
+    // Another note voids 50, the grant lapses, and the note is voided: the 50
+    // come back to the grant, which is still lapsed, so not to the balance.
+    const later = await credit('500');
+    expect((await grantNow(must(grant).id)).amount_voided).toBe('50');
+    await advance(tc.id, T0 + 2 * DAY);
+    expect(await balance(payer.id, type.id)).toEqual(['0', '0']);
+    await ok('POST', `/v1/credit_notes/${later.id}/void`, {});
+    const after = await grantNow(must(grant).id);
+    expect(after).toMatchObject({ amount_voided: '0', voided_at: null, expires_at: T0 + DAY });
+    expect(await balance(payer.id, type.id)).toEqual(['0', '0']);
+    expect((await grantEvents()).map((event) => [event.type, event.previous])).toEqual([
+      ['billing.credit_grant.created', null],
+      ['billing.credit_grant.updated', { amount_voided: '0' }],
+      ['billing.credit_grant.updated', { amount_voided: '50' }],
+      ['billing.credit_grant.updated', { amount_voided: '0' }],
+      ['billing.credit_grant.updated', { amount_voided: '50' }],
+    ]);
+  });
+
+  test('a lost dispute voids like a refund of the disputed amount; won afterwards, it restores; replays move nothing', async () => {
+    const { type, buyer, intent, grant } = await boughtPack('1000', '1000');
+    await consume(buyer.id, type.id, '100');
+    const dispute = `dp_fake_${++counter}`;
+    await disputeEvent(intent, {
+      type: 'charge.dispute.created',
+      dispute,
+      amount: 400,
+      status: 'needs_response',
+    });
+    // Open, not lost: nothing voided.
+    expect(await balance(buyer.id, type.id)).toEqual(['900', '900']);
+
+    // Lost: 400 of 1000 went back, floor(1000 × 400 / 1000) = 400 voided.
+    await disputeEvent(intent, {
+      type: 'charge.dispute.closed',
+      dispute,
+      amount: 400,
+      status: 'lost',
+    });
+    expect(await balance(buyer.id, type.id)).toEqual(['500', '500']);
+    expect((await grantNow(grant.id)).amount_voided).toBe('400');
+    // The same close again (a redelivery under a new event id): nothing moves.
+    await disputeEvent(intent, {
+      type: 'charge.dispute.closed',
+      dispute,
+      amount: 400,
+      status: 'lost',
+    });
+    expect((await grantNow(grant.id)).amount_voided).toBe('400');
+
+    // Won after all (funds reinstated): the 400 come back.
+    await disputeEvent(intent, {
+      type: 'charge.dispute.funds_reinstated',
+      dispute,
+      amount: 400,
+      status: 'won',
+    });
+    expect(await balance(buyer.id, type.id)).toEqual(['900', '900']);
+    expect(await grantNow(grant.id)).toMatchObject({ amount_voided: '0', voided_at: null });
+    expect(await voidRows()).toEqual([
+      { sourceType: 'dispute', amount: '400', voidsGrant: false, restored: expect.any(Date) },
+    ]);
+    expect((await grantEvents()).map((event) => [event.type, event.previous])).toEqual([
+      ['billing.credit_grant.created', null],
+      ['billing.credit_grant.updated', { amount_voided: '0' }],
+      ['billing.credit_grant.updated', { amount_voided: '400' }],
     ]);
   });
 });
