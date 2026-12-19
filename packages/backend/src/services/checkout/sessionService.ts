@@ -571,7 +571,37 @@ export async function createCheckoutSession(
     return row;
   }
 
-  const lines = await resolveRequestedLines(db, merchant.id, body.line_items ?? []);
+  // ADR 0027 D10: the order charges in the currency asked for, else the
+  // customer's (when every catalog price carries it), else the lines' own.
+  if (
+    body.currency !== undefined &&
+    customer?.currency != null &&
+    customer.currency !== body.currency
+  ) {
+    throw invalid(
+      'customer_currency_mismatch',
+      `this customer bills in ${customer.currency}`,
+      'currency',
+    );
+  }
+  const requestedCurrency =
+    body.currency !== undefined
+      ? { code: body.currency, strict: true }
+      : customer?.currency != null
+        ? { code: customer.currency, strict: false }
+        : undefined;
+  const preferred = await resolveRequestedLines(
+    db,
+    merchant.id,
+    body.line_items ?? [],
+    requestedCurrency,
+  ).catch((error: unknown) => {
+    // The customer's currency is a preference, never a refusal: an order whose
+    // prices do not all carry it is priced in its own currency, as before.
+    if (requestedCurrency && !requestedCurrency.strict) return null;
+    throw error;
+  });
+  const lines = preferred ?? (await resolveRequestedLines(db, merchant.id, body.line_items ?? []));
   const currency = lines[0]?.currency;
   if (!currency) throw invalid('parameter_missing', 'line_items is required', 'line_items');
   lines.forEach((line, index) => {

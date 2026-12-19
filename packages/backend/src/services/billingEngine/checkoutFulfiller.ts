@@ -68,7 +68,8 @@ export const billingEngineCheckoutFulfiller: SubscriptionCheckoutFulfiller = {
         refuse('a metered price is billed by its meter, not sold through checkout', param);
       }
       const shape = {
-        currency: price.currency,
+        // The line's currency: the price as the session charges it (ADR 0027 D10).
+        currency: line.currency,
         interval: price.recurringInterval,
         count: price.recurringIntervalCount,
       };
@@ -107,6 +108,9 @@ export const billingEngineCheckoutFulfiller: SubscriptionCheckoutFulfiller = {
       subscription = await createSubscription(merchant, {
         customer: customer.publicId,
         items,
+        // The session's own currency (ADR 0027 D10): its lines were priced in
+        // it, so the subscription bills every period in it.
+        currency: session.currency,
         paymentBehavior: 'default_incomplete',
         automaticTax: session.automaticTax,
         ...(session.couponId

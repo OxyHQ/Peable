@@ -113,11 +113,12 @@ export async function recordBalanceTransaction(
 }
 
 /**
- * Fix the customer's billing currency if it has none (its first subscription
- * or invoice). `false` when it already holds another one.
+ * Fix the customer's billing currency if it has none (its first subscription,
+ * invoice or paid Checkout order, ADR 0027 D10). `false` when it already holds
+ * another one. Call it inside a transaction: it locks the customer row.
  */
 export async function claimCustomerCurrency(
-  tx: Transaction,
+  tx: DatabaseOrTransaction,
   customerId: string,
   currency: CurrencyCode,
 ): Promise<boolean> {

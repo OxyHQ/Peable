@@ -399,7 +399,9 @@ export const createCheckoutSessionParams = z
       .describe('Required in `payment` and `subscription` mode; refused in `setup` mode.'),
     currency: currency
       .optional()
-      .describe('`setup` mode: the currency of the method being saved (card rail only).'),
+      .describe(
+        "`setup` mode: the currency of the method being saved (card rail only). `payment` and `subscription` mode: the currency the order charges in (Stripe's multi-currency prices, ADR 0027 D10): each catalog price at its own amount or its `currency_options` entry; a price with neither is refused by `param`. Default: the customer's billing currency when every catalog price carries it, else the line items' own currency.",
+      ),
     discounts: z
       .array(discountParam)
       .max(1)
@@ -483,9 +485,6 @@ export const createCheckoutSessionParams = z
       if (!body.currency) issue('currency', 'a setup session needs a currency');
     } else {
       if (!body.line_items) issue('line_items', `line_items is required in ${mode} mode`);
-      if (body.currency !== undefined) {
-        issue('currency', 'the currency of a priced session is its line items’');
-      }
     }
     if (body.customer !== undefined && body.customer_email !== undefined) {
       issue('customer_email', 'customer and customer_email are mutually exclusive');

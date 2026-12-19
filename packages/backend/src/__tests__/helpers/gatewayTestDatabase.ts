@@ -9,6 +9,7 @@ import type { ProviderId } from '../../services/providers/provider';
 import {
   PEABLE_API_VERSION,
   type CurrencyCode,
+  type FiatCurrencyCode,
   type PaymentIntentRail,
   type SocialPaymentSource,
   type WebhookEnabledEvent,
@@ -361,6 +362,8 @@ export interface SeedPriceValues {
     flat_amount: string | null;
   }[];
   readonly tiersMode?: 'graduated' | 'volume';
+  /** Stripe's `currency_options` (ADR 0027 D10): `{ EUR: '459' }`. */
+  readonly currencyOptions?: Partial<Record<FiatCurrencyCode, string>>;
 }
 
 /** A product and one price of it, through the catalog's own repositories. */
@@ -399,6 +402,17 @@ export async function seedPrice(
           ? { interval: values.recurring, intervalCount: 1, usageType: 'licensed' }
           : null,
         taxBehavior: 'unspecified',
+        ...(values.currencyOptions
+          ? {
+              currencyOptions: Object.entries(values.currencyOptions).map(
+                ([currency, unitAmount]) => ({
+                  currency: currency as FiatCurrencyCode,
+                  unitAmount: unitAmount as string,
+                  taxBehavior: 'unspecified' as const,
+                }),
+              ),
+            }
+          : {}),
       },
       active: values.active ?? true,
       lookupKey: null,
