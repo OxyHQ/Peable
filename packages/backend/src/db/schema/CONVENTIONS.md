@@ -1134,11 +1134,29 @@ table references them. Decisions a reader would otherwise undo:
   so it needs no source of its own.
 - **`amount_voided` is not `amount` moving** (`credit_grants_amount_voided_check`:
   `'0'` or positive, at most `amount`, not the money pattern). `amount` stays
-  what was granted; `amount_voided` is what a refund or credit note took back
-  of the unconsumed rest, subtracted in both balance formulas and in a spend's
-  remainder. A column rather than a ledger row: the ledger's rows belong to a
-  reservation, and the void is a total the service recomputes (idempotently)
-  from the payment's refunds and the invoice's notes.
+  what was granted; `amount_voided` is what refunds, credit notes and lost
+  disputes took back of the unconsumed rest, subtracted in both balance
+  formulas and in a spend's remainder. A column the balance reads directly,
+  kept equal to the sum of the grant's unrestored `credit_grant_voids` rows
+  (plus any void made before that table existed).
+- **`credit_grant_voids` says what each source voided, so it can come back**
+  (`paidCredits.ts`). One row per (grant, source): `source_type` is `refund`,
+  `credit_note` or `dispute` and names exactly its own reference by CHECK
+  (`credit_grant_voids_source_check`, the `credit_grants_source_check`
+  pattern); `credit_grant_voids_grant_source_key` is a `NULLS NOT DISTINCT`
+  unique on `(credit_grant_id, refund_id, credit_note_id, dispute_id)`, which
+  is also the read of a grant's rows (its prefix). `amount` is `'0'` or
+  positive (a source that found nothing unconsumed can still hold the grant's
+  `voided_at`, `voids_grant`); it moves up only, and `restored_at` is set once
+  when the money did not go back (a refund failed or canceled, a note voided,
+  a dispute won), never cleared: a restored source never voids again. A
+  separate table rather than new `credit_balance_transactions` types: those
+  rows belong to a reservation (`credit_reservation_id` is NOT NULL and part
+  of their unique key) and are on the wire as Stripe's credit balance
+  transactions, while these are an internal record of the money's way back.
+  The references are by id alone (FKs to `credit_grants`, `refunds`,
+  `credit_notes`, `disputes`), like the ledger's grant reference; rows are
+  written only under the grant's row lock. Not money: no money table reads it.
 - **`price_credit_grants` is one row per price** (primary key `price_id`),
   written by `insertPrice` in the price's transaction and never updated,
   like `price_currency_options`; `(price_id, merchant_id) → prices` and
@@ -1186,6 +1204,9 @@ table references them. Decisions a reader would otherwise undo:
   validates them. `pre` on purpose: the running image only writes `api`
   grants and never voids, so it cannot break them, and nothing queued behind
   waits for a post phase.
+- **Migration `0150`, `pre`.** `credit_grant_voids`, a new table with its
+  CHECKs, unique and foreign keys: the running image never reads or writes
+  it, and the keys validate an empty table, so nothing needs a post phase.
 
 ## Withdrawal (ADR 0027 D9)
 

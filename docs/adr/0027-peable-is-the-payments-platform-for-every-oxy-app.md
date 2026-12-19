@@ -179,6 +179,8 @@ Peable's Entitlements (Stripe's Features, Product features and Active entitlemen
 - **Reservations (`crres_…`).** `reserve → settle | release`, with exact amounts (oxy ADR 0009's rule). They are consumed by priority, then by earliest expiry. They carry an app idempotency key. Stripe has no reservations; inference needs them.
 - **Reads.** `GET /v1/billing/credit_balance_summary?oxy_account=&credit_type=` and the credit balance transactions list.
 - **Refunds.** Refunding a pack voids its unconsumed grant, in the refund's transaction.
+- **The way back.** A lost dispute voids like a refund of the disputed amount; a refund that fails or is canceled, a credit note voided and a dispute won bring back exactly what each voided (`credit_grant_voids`), in the transaction that records it.
+- **Not granted, not voided.** Free trials and zero-amount periods grant no credits (correct as built); FairCoin orders are refunded by the merchant outside Peable and void no credits (owner decision, 2026-12-19).
 - **All credits.** Paid packs, Oxy One's monthly credits and promotional credits such as Gemies' free and daily credits all live here. Apps keep no credit balance of their own.
 - **Not money.** Credits cannot be redeemed for money or used outside Oxy, so the non-custody rule is untouched.
 - **Legal to-do.** The legal classification of prepaid credits (non-redeemable digital content, and the limited-network exclusion) needs a legal review. That review is tracked as a to-do; it does not block this design.

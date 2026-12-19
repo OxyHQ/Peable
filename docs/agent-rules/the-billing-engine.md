@@ -172,8 +172,9 @@ gives a customer `amount` units of one type.
   out, and the money code only CALLS the credit hooks (below).
 - **An amount is a whole number of the type's units**, a base-unit string
   handled as `bigint` or `numeric`, never a float. A grant's `amount` never
-  changes; only `expires_at`, `voided_at`, `amount_voided` (a refund's or a
-  credit note's) and `metadata` do.
+  changes; only `expires_at`, `voided_at`, `amount_voided` (what refunds,
+  credit notes and lost disputes took back, the sum of its `credit_grant_voids`
+  rows) and `metadata` do.
 - **The balance is one formula** over the LIVE grants — effective
   (`effective_at <= now`), not lapsed (`expires_at` null or after now), not
   voided — where `now` is `engineNow` on the customer's clock:
@@ -251,26 +252,49 @@ gives a customer `amount` units of one type.
   retried completion or a replayed payment event inserts nothing and records
   no event. `source` on the wire names the line and its invoice or session.
 - **What pays a buyer back voids the UNCONSUMED part of what they bought, never
-  more, never brought back.** Per grant, `target = floor(amount × credited /
-  net(line)) + floor(amount × refunded / paid)`, capped at `amount`: `credited`
-  is the line's amount on the invoice's ISSUED credit notes (a note that
-  refunds counts once its refund succeeded, matched by `refund_id` or by
+  more; what turns out not to have paid it back brings back exactly what it
+  voided.** Per grant, `target = floor(amount × credited / net(line)) +
+  floor(amount × refunded / paid)`, capped at `amount`: `credited` is the
+  line's amount on the invoice's ISSUED credit notes (a note that refunds
+  counts once its refund succeeded, matched by `refund_id` or by
   `external_ref` = the note's id), `refunded` the payment's SUCCEEDED refunds
-  no credit note made (pro rata over every line of the order), `paid` its
-  `amount_received`. `amount_voided` moves up towards `target` by at most the
-  grant's unconsumed rest (`amount` − voided − settled − held by a `held`
-  reservation: credits in flight count as consumed), under the grant's row
-  lock (id order, after the payment's own locks; credit code never takes a
-  money lock) with the rest read in a later statement, the spending rule.
-  When `target` reaches `amount` the grant is also voided (`voided_at`), so
-  what a live hold returns later is gone too. The formula is over totals, so
-  it is idempotent and runs wherever money goes back: `emitRefundEvents` when
-  a refund reaches `succeeded` (every refund, ours or imported, a withdrawal's
-  included), `createCreditNote` in its transaction, and after an invoice's
-  grants are made (a pre-payment note voids at once). A refund that later
-  fails, a voided credit note or a lost dispute never brings credits back
-  (nor does a dispute void them: it is not a refund). Each move records
+  no credit note made plus its LOST disputes' amounts (pro rata over every
+  line of the order), `paid` its `amount_received`. Each of those sources gets
+  its share of `target` in creation order (the step it adds to its kind's
+  running floor, so the shares add up to `target` exactly), and what it took
+  is one `credit_grant_voids` row (grant + source, unique). A source's row
+  moves up towards its share by at most the grant's unconsumed rest (`amount`
+  − voided − settled − held by a `held` reservation: credits in flight count
+  as consumed), under the grant's row lock (id order, after the payment's own
+  locks; credit code never takes a money lock) with the rest read in a later
+  statement, the spending rule. When the shares reach `amount` the grant is
+  also voided (`voided_at`, held by that source's row), so what a live hold
+  returns later is gone too.
+- **The way back, in the transaction that records it.** A refund that ends
+  `failed` (a bank's rejection after it succeeded) or `canceled`, a credit note
+  voided (or whose refund fails), a dispute that leaves `lost` (won after all,
+  funds reinstated): the source stops counting and its row is RESTORED —
+  exactly its `amount` leaves `amount_voided` (what was spent meanwhile stays
+  spent), and `voided_at` clears when a paid-back source set it and what still
+  counts no longer pays all of it back (a merchant's own `void` is never
+  undone). On a lapsed grant the credits come back to `amount_voided` only:
+  still lapsed, never spendable, the expiry never moves. Another counted source
+  whose share was short takes from what came back first (its money still went
+  back). A restored source never voids that grant again; voids made before the
+  ledger existed have no row and never come back. One pass over the current
+  rows (`followMoneyOnPayment` / `followMoneyOnInvoice`), so a replayed event
+  moves nothing. It runs wherever money moves: `emitRefundEvents` when a refund
+  reaches `succeeded`, `failed` or `canceled` (every refund, ours or imported,
+  a withdrawal's included), `createCreditNote` and `voidCreditNote` in their
+  transactions, the dispute drain when a dispute becomes or stops being `lost`
+  and `closeDispute` (the merchant accepting it), and after an invoice's grants
+  are made (a pre-payment note voids at once). Each move records
   `billing.credit_grant.updated` with `previous_attributes`.
+- **What grants and voids nothing, on purpose.** A free trial's or a
+  zero-amount period's line charges nothing, so it grants no credits (correct
+  as built). A FairCoin-paid order is refunded by the merchant outside Peable
+  (Peable holds no FairCoin), so it voids no credits (owner decision: left so,
+  documented here).
 - **`oxy_account` names the customer** on the balance and the reserve
   (`customerNamedBy`): the merchant's live customer of that account, or none —
   zero balances, `insufficient_credits`. A reserve by `oxy_account` needs the
