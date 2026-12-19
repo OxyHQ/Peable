@@ -1,11 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import {
-  ERROR_CODE_DESCRIPTIONS,
-  ERROR_CODES,
-  ERROR_DOCS_BASE_URL,
-  errorDocUrl,
-  isErrorCode,
-} from '../vocabulary/errors';
+import { ERROR_CODE_DESCRIPTIONS } from '../vocabulary/errorDescriptions';
+import { ERROR_CODES, ERROR_DOCS_BASE_URL, errorDocUrl, isErrorCode } from '../vocabulary/errors';
 
 describe('the error vocabulary', () => {
   it("documents every code on Peable's error-code page on oxy.so", () => {
@@ -17,7 +12,7 @@ describe('the error vocabulary', () => {
     );
   });
 
-  it('derives the code list from the descriptions, sorted', () => {
+  it('lists every code once, sorted, each with its description', () => {
     expect([...ERROR_CODES]).toEqual(Object.keys(ERROR_CODE_DESCRIPTIONS).sort());
     for (const code of ERROR_CODES) {
       expect(isErrorCode(code)).toBe(true);

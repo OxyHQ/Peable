@@ -6,8 +6,10 @@
 
 import {
   ERROR_CODE_DESCRIPTIONS,
-  ERROR_CODES,
   ERROR_TYPE_DESCRIPTIONS,
+} from '../../packages/contracts/src/vocabulary/errorDescriptions';
+import {
+  ERROR_CODES,
   ERROR_TYPES,
   errorDocUrl,
 } from '../../packages/contracts/src/vocabulary/errors';
