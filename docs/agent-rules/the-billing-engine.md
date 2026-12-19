@@ -151,5 +151,8 @@ gives a customer `amount` units of one type.
   amount match, and `credit_reservation_key_reused` otherwise.
 - **`oxy_account` names the customer** on the balance and the reserve
   (`customerNamedBy`): the merchant's live customer of that account, or none —
-  zero balances, `insufficient_credits`. A credit type is named by id or by
+  zero balances, `insufficient_credits`. A reserve by `oxy_account` needs the
+  request to act for that account (`serviceActingAs.userId`, verified by Oxy),
+  the rule and 403 of `POST /v1/customers` with `oxy_account`; by `customer`
+  it does not. A credit type is named by id or by
   `lookup_key` (`findCreditTypeByRefForMerchant`).
