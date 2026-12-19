@@ -32,6 +32,47 @@ rebuild a provider-billed subscription beside it. Invariants:
 - **Entitlements are the access answer**: features attached to products,
   active while a granting product is on a `trialing`/`active`/`past_due`
   subscription — Mention Plus through Plus OR Oxy One is one entitlement.
+  ADR 0027 D5 (`services/billingEngine/entitlements.ts`):
+  - **Values.** A feature is `boolean` (value `null`) or `quantity` with
+    `combination: max | sum`; both are fixed at creation (the update contract
+    has no such field: changing either would silently change everyone's
+    access). A quantity feature's attachment carries `value` (a whole number
+    as a string, never a float; required for `quantity`, refused for
+    `boolean`, checked by the service because a CHECK cannot read the
+    feature). The entitlement's value combines the customer's sources: `max`
+    takes the largest and IGNORES quantity (two storage plans are not double
+    the storage); `sum` adds each source's value TIMES its subscription
+    item's or purchased line's quantity (seats). One SQL formula
+    (`activeFeatureValuesForCustomer`), `numeric`, exact.
+  - **Time-boxed grants.** An attachment's `duration` (at most three years)
+    makes a paid ONE-TIME price of the product grant the feature from the
+    paid time for that long (`entitlement_grants`, one per source line and
+    feature, `ON CONFLICT DO NOTHING`: a completion applied twice grants
+    once). Sources: a payment-mode Checkout Session once `paid` or
+    `no_payment_required` with a customer (`completion.ts`), and a paid
+    invoice's lines of one-time prices (`transitionInvoice` → `paid`).
+    `null` duration means only while subscribed; a subscription to the same
+    product grants while active either way, and the duration is never
+    multiplied by quantity. Detaching keeps grants already paid for.
+  - **A full refund ends the purchase's grants** in the refund's transaction
+    (`emitRefundEvents` when the charge is fully refunded →
+    `endEntitlementGrantsPaidBy`, which finds the session or invoice the
+    payment paid); a partial refund ends nothing; an ended grant never comes
+    back.
+  - **Time moves the answer on the customer's clock** (`engineNow`): reads
+    compute live grants at the customer's now, and
+    `customer_entitlement_summaries.next_action_at` (the earliest grant end)
+    is claimed by the scheduler's pass (`refreshDueEntitlementSummaries`, no
+    job table), so a test clock advancing through an expiry records the
+    summary event. Every refresh stores `next_action_at`; the event is
+    recorded only when a feature came or went or a quantity value moved
+    (`feature_values`).
+  - **Only the paying account benefits**: every source is the customer's own
+    subscription or purchase; nothing is inherited from a parent account,
+    family or organization, and seats are only the summed quantity bought.
+  - **The read** (`GET /v1/entitlements/active_entitlements`) takes
+    `customer` or `oxy_account` (an account with no customer holds nothing:
+    an empty list, never 404) and an optional `lookup_key`.
 - **A price is read in the subscription's, invoice's or quote's own currency**
   (ADR 0027 D10): `loadCatalog(db, ids, currency)` and `pricesInCurrency` give
   each price as it charges in that currency — its own amount or its

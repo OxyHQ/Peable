@@ -19,6 +19,8 @@ Object type: `entitlements.feature`.
 | `lookup_key` | string | What an app checks access by; unique per merchant. |
 | `name` | string |  |
 | `active` | boolean | `false`: archived, and withdrawn from every customer that held it. |
+| `value_type` | string | `boolean`: held or not (`value` is `null`). `quantity`: carries a whole-number `value`. Fixed at creation. |
+| `combination` | string \| null | A `quantity` feature's combination (`max` or `sum`); `null` for `boolean`. |
 | `metadata` | map of string | Your own key/value pairs: at most 50 keys, keys ≤ 40 characters, values ≤ 500. |
 | `created` | integer | Unix seconds. |
 
@@ -32,6 +34,8 @@ Object type: `entitlements.feature`.
   "lookup_key": "mention_plus",
   "name": "Mention Plus",
   "active": true,
+  "value_type": "boolean",
+  "combination": null,
   "metadata": {},
   "created": 1793750400
 }

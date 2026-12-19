@@ -18,6 +18,10 @@ Object type: `product_feature`.
 | `livemode` | boolean | `true` in live mode, `false` in test mode. |
 | `product` | string | The product (`prod_…`) that grants it. |
 | `entitlement_feature` | [EntitlementFeature](/reference/objects/entitlement-feature) |  |
+| `value` | string \| null | What this product grants of a `quantity` feature, per unit bought; `null` for a `boolean` feature. Matches `^(0\|[1-9][0-9]*)$`. |
+| `duration` | object \| null | How long a ONE-TIME purchase of this product grants the feature, from the paid time (a 30-day pass is `{interval: 'day', interval_count: 30}`). `null`: only while a subscription to the product is active. A subscription grants while it is `trialing`, `active` or `past_due` either way. |
+| `duration.interval` | string | One of `day`, `week`, `month`, `year`. |
+| `duration.interval_count` | integer |  |
 
 ## Example
 
@@ -34,9 +38,13 @@ Object type: `product_feature`.
     "lookup_key": "mention_plus",
     "name": "Mention Plus",
     "active": true,
+    "value_type": "boolean",
+    "combination": null,
     "metadata": {},
     "created": 1793750400
-  }
+  },
+  "value": null,
+  "duration": null
 }
 ```
 

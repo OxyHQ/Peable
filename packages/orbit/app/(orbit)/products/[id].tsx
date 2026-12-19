@@ -2,11 +2,14 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type {
-  Price,
-  Product,
-  UpdatePriceParams,
-  UpdateProductParams,
+import {
+  type AttachProductFeatureParams,
+  type Price,
+  type Product,
+  RECURRING_INTERVALS,
+  type RecurringInterval,
+  type UpdatePriceParams,
+  type UpdateProductParams,
 } from '@peable.to/shared-types';
 import { Badge } from '@oxy.so/bloom/badge';
 import { Button } from '@oxy.so/bloom/button';
@@ -29,10 +32,19 @@ import {
   productFormOf,
 } from '@/catalog/productForm';
 import { catalogKeys, useProduct, useProductPrices } from '@/catalog/useCatalog';
+import {
+  type AttachForm,
+  type AttachFormError,
+  attachmentTerms,
+  buildAttachFeatureBody,
+  EMPTY_ATTACH_FORM,
+  needsValue,
+  sellsOneTime,
+} from '@/billing/featureAttach';
 import { billingKeys, useFeatures, useProductFeatures } from '@/billing/useBilling';
 import { Choice } from '@/ui/Choice';
 import { formatInstant } from '@/format/time';
-import { t } from '@/i18n';
+import { labelFor, t } from '@/i18n';
 import { useDashboardPermissions } from '@/scope/useDashboardPermissions';
 import { FormField } from '@/ui/FormField';
 import { PermissionNotice, isNotFound, NotFound, PageSkeleton } from '@/ui/states';
@@ -368,14 +380,28 @@ function Prices({ scope, product }: { scope: DashboardScope; product: Product })
   );
 }
 
-/** The features this product grants (ADR 0018 §6): what an app checks to grant access. */
+const NO_DURATION = 'none';
+
+/**
+ * The features this product grants (ADR 0018 §6, ADR 0027 D5): what an app
+ * checks to grant access. A quantity feature is attached with its value; when
+ * the product sells a one-time price, an attachment may grant for a duration
+ * from each purchase.
+ */
 function ProductFeatures({ scope, product }: { scope: DashboardScope; product: Product }) {
   const queryClient = useQueryClient();
   const { can } = useDashboardPermissions();
   const allowed = can('money');
   const attached = useProductFeatures(scope, product.id);
   const features = useFeatures(scope);
+  const prices = useProductPrices(scope, product.id);
   const [choice, setChoice] = useState<string | null>(null);
+  const [form, setForm] = useState<AttachForm>(EMPTY_ATTACH_FORM);
+  const [formError, setFormError] = useState<AttachFormError | null>(null);
+  const edit = (patch: Partial<AttachForm>) => {
+    setForm((current) => ({ ...current, ...patch }));
+    setFormError(null);
+  };
   const refresh = () => {
     void queryClient.invalidateQueries({
       queryKey: billingKeys.productFeatures(scope, product.id),
@@ -383,12 +409,14 @@ function ProductFeatures({ scope, product }: { scope: DashboardScope; product: P
     void queryClient.invalidateQueries({ queryKey: catalogKeys.pending(scope) });
   };
   const attach = useMutation({
-    mutationFn: (featureId: string) => dashboardApi.features.attach(scope, product.id, featureId),
+    mutationFn: (body: AttachProductFeatureParams) =>
+      dashboardApi.features.attach(scope, product.id, body),
     onSuccess: (answer) => {
       toast.success(
         isProposal(answer) ? t('catalogReview.sentForApproval') : t('product.features.attached'),
       );
       setChoice(null);
+      setForm(EMPTY_ATTACH_FORM);
       refresh();
     },
     onError: fail,
@@ -412,9 +440,31 @@ function ProductFeatures({ scope, product }: { scope: DashboardScope; product: P
   if (features.isError)
     return <ErrorNotice error={features.error} onRetry={() => void features.refetch()} />;
   const granted = new Set(attached.data.data.map((row) => row.entitlement_feature.id));
-  const options = features.data.data
-    .filter((feature) => feature.active && !granted.has(feature.id))
-    .map((feature) => ({ value: feature.id, label: `${feature.name} (${feature.lookup_key})` }));
+  const available = features.data.data.filter(
+    (feature) => feature.active && !granted.has(feature.id),
+  );
+  const options = available.map((feature) => ({
+    value: feature.id,
+    label: `${feature.name} (${feature.lookup_key})`,
+  }));
+  const chosen = available.find((feature) => feature.id === choice) ?? null;
+  // Until the prices load, no duration is offered: it only means something for a one-time price.
+  const offersDuration = prices.data
+    ? sellsOneTime(prices.data.pages.flatMap((page) => page.data))
+    : false;
+  const durationOptions = [
+    { value: NO_DURATION, label: t('product.features.durationNone') },
+    ...RECURRING_INTERVALS.map((interval) => ({
+      value: interval,
+      label: labelFor('price.interval', interval),
+    })),
+  ];
+  const submit = () => {
+    if (!chosen) return;
+    const built = buildAttachFeatureBody(chosen, form, offersDuration);
+    if ('error' in built) setFormError(built.error);
+    else attach.mutate(built.body);
+  };
   return (
     <Section title={t('product.features')} description={t('product.featuresIntro')}>
       <PermissionNotice action="money" />
@@ -432,6 +482,11 @@ function ProductFeatures({ scope, product }: { scope: DashboardScope; product: P
             >
               {row.entitlement_feature.lookup_key}
             </Text>
+            {attachmentTerms(row) ? (
+              <Text variant="caption-1-regular" className="text-muted-foreground">
+                {attachmentTerms(row)}
+              </Text>
+            ) : null}
             <View className="flex-1" />
             <Button
               appearance="outline"
@@ -456,16 +511,68 @@ function ProductFeatures({ scope, product }: { scope: DashboardScope; product: P
               label={t('product.features.choose')}
               value={choice}
               options={options}
-              onChange={setChoice}
+              onChange={(value) => {
+                setChoice(value);
+                setFormError(null);
+              }}
               disabled={attach.isPending}
             />
           </View>
+          {chosen && needsValue(chosen) ? (
+            <View className="min-w-32">
+              <FormField
+                label={t('product.features.valueLabel')}
+                value={form.value}
+                onChange={(value) => edit({ value })}
+                keyboardType="number-pad"
+                hint={
+                  formError === 'value'
+                    ? t('product.features.invalid.value')
+                    : t('product.features.valueHint')
+                }
+                invalid={formError === 'value'}
+                disabled={attach.isPending}
+              />
+            </View>
+          ) : null}
+          {chosen && offersDuration ? (
+            <View className="flex-row flex-wrap items-end gap-2">
+              <View className="min-w-48">
+                <Choice
+                  label={t('product.features.durationLabel')}
+                  value={form.durationInterval ?? NO_DURATION}
+                  options={durationOptions}
+                  onChange={(value) =>
+                    edit({
+                      durationInterval: value === NO_DURATION ? null : (value as RecurringInterval),
+                    })
+                  }
+                  disabled={attach.isPending}
+                />
+              </View>
+              {form.durationInterval !== null ? (
+                <View className="min-w-24">
+                  <FormField
+                    label={t('product.features.durationCount')}
+                    value={form.durationCount}
+                    onChange={(durationCount) => edit({ durationCount })}
+                    keyboardType="number-pad"
+                    invalid={formError === 'duration'}
+                    {...(formError === 'duration'
+                      ? { hint: t('product.features.invalid.duration') }
+                      : {})}
+                    disabled={attach.isPending}
+                  />
+                </View>
+              ) : null}
+            </View>
+          ) : null}
           <Button
             appearance="solid"
             tone="accent"
             size="sm"
             loading={attach.isPending}
-            onPress={() => (choice ? attach.mutate(choice) : undefined)}
+            onPress={submit}
           >
             {t('product.features.attach')}
           </Button>

@@ -25,6 +25,7 @@
  */
 import type { CheckoutLocale } from '@peable.to/shared-types';
 import { copyImmediatePerformanceConsent } from '../../db/billingEngine/withdrawalRepository';
+import { grantEntitlementsForCheckoutSession } from '../billingEngine/entitlements';
 import { redeemCoupon } from '../../db/catalog/couponRepository';
 import { redeemPromotionCode } from '../../db/catalog/promotionCodeRepository';
 import { claimCustomerCurrency } from '../../db/billingEngine/balanceRepository';
@@ -204,6 +205,8 @@ async function finalizeCompletion(
     // The credits its prices grant, with the payment (ADR 0027 D6).
     await grantCreditsForPaidSession(tx, row);
   }
+  // A paid one-time order grants its products' time-boxed features (ADR 0027 D5).
+  await grantEntitlementsForCheckoutSession(tx, row);
   await recordSessionEvent(tx, row, 'checkout.session.completed', { status: 'open' });
   await enqueueCheckoutConfirmation(tx, row);
   return row;
@@ -233,7 +236,9 @@ export async function followIntentForCheckout(
         if (paid) {
           await commitSessionTax(tx, paid, intent.rail);
           // Completed before it sold credits needed a customer: one now.
-          await grantCreditsForPaidSession(tx, await withCustomerForCredits(tx, paid));
+          const owner = await withCustomerForCredits(tx, paid);
+          await grantCreditsForPaidSession(tx, owner);
+          await grantEntitlementsForCheckoutSession(tx, owner);
           if (intent.rail === 'faircoin') {
             await recordSessionEvent(tx, paid, 'checkout.session.async_payment_succeeded', {
               payment_status: 'unpaid',

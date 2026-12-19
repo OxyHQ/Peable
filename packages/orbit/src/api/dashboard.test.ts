@@ -945,7 +945,11 @@ describe('the billing engine (ADR 0018)', () => {
     await api.features.create(scope, { lookup_key: 'mention_plus', name: 'Mention Plus' });
     await api.features.update(scope, 'feat_1', { active: false });
     await api.features.ofProduct(scope, 'prod_1');
-    await api.features.attach(scope, 'prod_1', 'feat_1');
+    await api.features.attach(scope, 'prod_1', {
+      entitlement_feature: 'feat_1',
+      value: '5',
+      duration: { interval: 'day', interval_count: 30 },
+    });
     await api.features.detach(scope, 'prod_1', 'prodft_1');
     const base = '/v1/dashboard/applications/app%201';
     expect(calls.map((call) => [call.method, call.path, call.options?.body])).toEqual([
@@ -960,7 +964,11 @@ describe('the billing engine (ADR 0018)', () => {
       [
         'POST',
         `${base}/products/prod_1/features?environment=development`,
-        { entitlement_feature: 'feat_1' },
+        {
+          entitlement_feature: 'feat_1',
+          value: '5',
+          duration: { interval: 'day', interval_count: 30 },
+        },
       ],
       ['DELETE', `${base}/products/prod_1/features/prodft_1?environment=development`, undefined],
     ]);

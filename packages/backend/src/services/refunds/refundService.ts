@@ -7,6 +7,7 @@
  * home for the same fact, and the two disagree the first time a write is lost.
  */
 import { closeReviewIn } from '../radar/reviewEvents';
+import { endEntitlementGrantsPaidBy } from '../billingEngine/entitlements';
 import { releaseReviewClose, REVIEW_REFUND_REF_PREFIX } from '../../db/radar/radarRepository';
 import type { CurrencyCode, RefundReason } from '@peable.to/shared-types';
 import {
@@ -422,7 +423,13 @@ export async function emitRefundEvents(
       refund.reason === 'fraudulent' ? 'refunded_as_fraud' : 'refunded',
     );
     const charge = await findChargeForIntent(tx, intent.id);
-    if (charge) await recordChargeEvent(tx, intent, toChargeDTO(charge), 'charge.refunded');
+    if (charge) {
+      const dto = toChargeDTO(charge);
+      await recordChargeEvent(tx, intent, dto, 'charge.refunded');
+      // The whole payment went back: the one-time purchase it paid is over,
+      // and so are the features it granted for a time (ADR 0027 D5).
+      if (dto.refunded) await endEntitlementGrantsPaidBy(tx, intent.id);
+    }
     // The credits the payment bought go back with it, unconsumed part only
     // (ADR 0027 D6). Credits are not money: this writes credit grants only.
     await voidCreditsForRefundedPayment(tx, intent);

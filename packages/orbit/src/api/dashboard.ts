@@ -14,6 +14,7 @@ import type {
   BillingSettings,
   CatalogChangeProposal,
   CatalogChangeStatus,
+  AttachProductFeatureParams,
   CreateEntitlementFeatureParams,
   Customer,
   CustomerBalanceTransaction,
@@ -953,11 +954,12 @@ export function createDashboardApi(transport: OrbitTransport) {
         list<ProductFeature>(
           dashboardPath(scope, `/products/${id(productId)}/features`, { limit: 100 }),
         ),
-      attach: (scope: DashboardScope, productId: string, featureId: string) =>
+      /** The body is the proposal's frozen request under catalog review: value and duration included. */
+      attach: (scope: DashboardScope, productId: string, body: AttachProductFeatureParams) =>
         transport.request<Reviewed<ProductFeature>>(
           'POST',
           dashboardPath(scope, `/products/${id(productId)}/features`),
-          { body: { entitlement_feature: featureId } },
+          { body },
         ),
       detach: (scope: DashboardScope, productId: string, attachmentId: string) =>
         transport.request<Reviewed<Deleted>>(

@@ -1461,12 +1461,12 @@ export interface EntitlementsActiveEntitlementsResource {
   /**
    * List a customer's active entitlements.
    *
-   * What the customer may access NOW: one entitlement per feature, however many products grant it. A complete set, never paged (`has_more` is always `false`).
+   * What the customer may access NOW, on the customer's clock: one entitlement per feature, however many subscriptions or time-boxed one-time purchases grant it, with a `quantity` feature's combined `value`. By `customer` or `oxy_account`; an account with no customer of this merchant holds nothing (an empty list). A complete set, never paged (`has_more` is always `false`).
    *
    * `GET /v1/entitlements/active_entitlements`
    */
   list(
-    params: QueryOf<Op<'listActiveEntitlements'>>,
+    params?: QueryOf<Op<'listActiveEntitlements'>>,
     options?: RequestOptions,
   ): ListPromiseOf<Op<'listActiveEntitlements'>>;
 }

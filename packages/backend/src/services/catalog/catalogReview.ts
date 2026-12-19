@@ -295,7 +295,13 @@ const KINDS = {
       };
     },
     apply: (tx, merchant, target, body) =>
-      attachProductFeatureIn(tx, merchant, required(target), body.entitlement_feature),
+      attachProductFeatureIn(tx, merchant, required(target), body.entitlement_feature, {
+        value: body.value,
+        duration: body.duration && {
+          interval: body.duration.interval,
+          intervalCount: body.duration.interval_count,
+        },
+      }),
     result: ({ attachment }) => attachment.publicId,
   }),
   detach_feature: kind({

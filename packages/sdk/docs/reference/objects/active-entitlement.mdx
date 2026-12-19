@@ -18,6 +18,7 @@ Object type: `entitlements.active_entitlement`.
 | `livemode` | boolean | `true` in live mode, `false` in test mode. |
 | `feature` | string | The feature (`feat_…`). |
 | `lookup_key` | string |  |
+| `value` | string \| null | A `quantity` feature's combined value across the customer's sources (`max` or `sum`, by the feature's `combination`); `null` for a `boolean` feature. Matches `^(0\|[1-9][0-9]*)$`. |
 
 ## Example
 
@@ -27,7 +28,8 @@ Object type: `entitlements.active_entitlement`.
   "object": "entitlements.active_entitlement",
   "livemode": false,
   "feature": "feat_0193b8f2c1a87d3e9f4f",
-  "lookup_key": "mention_plus"
+  "lookup_key": "mention_plus",
+  "value": null
 }
 ```
 

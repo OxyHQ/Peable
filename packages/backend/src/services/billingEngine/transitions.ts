@@ -41,7 +41,7 @@ import type { DatabaseOrTransaction, Transaction } from '../../db/postgres';
 import { renderInvoice, renderSubscription, toQuoteDTO } from '../../lib/serializeBilling';
 import { previousAttributes } from '../catalog/catalogService';
 import { recordEvent } from '../events';
-import { refreshEntitlementSummary } from './entitlements';
+import { grantEntitlementsForInvoice, refreshEntitlementSummary } from './entitlements';
 import { invoiceMayMove, quoteMayMove, subscriptionMayMove } from './stateMachines';
 
 /** Another writer moved the row between the caller's read and its write. */
@@ -178,6 +178,9 @@ export async function transitionInvoice(
   else if (previous !== null) {
     await recordBillingEvent(tx, row.merchantId, 'invoice.updated', after, previous);
   }
+  // A paid line of a one-time price grants its product's time-boxed features
+  // (ADR 0027 D5), in the transaction that paid it.
+  if (to === 'paid' && row.status !== 'paid') await grantEntitlementsForInvoice(tx, written);
   return written;
 }
 

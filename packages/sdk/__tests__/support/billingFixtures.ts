@@ -275,6 +275,7 @@ export const ENTITLEMENT_SUMMARY: ActiveEntitlementSummary = {
         livemode: false,
         feature: 'feat_1',
         lookup_key: 'mention_plus',
+        value: null,
       },
     ],
     has_more: false,

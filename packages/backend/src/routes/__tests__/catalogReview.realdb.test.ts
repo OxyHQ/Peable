@@ -647,6 +647,55 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('catalog review (ADR 0027 D11)', () => 
     expectStatus(await api('POST', '/v1/prices', newPrice()), 200);
   });
 
+  test('a proposed attachment carries its value and duration, frozen, and is refused at once when it would be', async () => {
+    const seats = String(
+      expectStatus(
+        await api('POST', '/v1/entitlements/features', {
+          lookup_key: 'seats',
+          name: 'Seats',
+          value_type: 'quantity',
+          combination: 'sum',
+        }),
+        200,
+      ).id,
+    );
+    await requireReview();
+    // The dry run refuses what the apply would: a quantity feature needs its value.
+    expectStatus(
+      await orbit(ALICE, 'POST', `/products/${product}/features`, { entitlement_feature: seats }),
+      400,
+      'parameter_missing',
+    );
+    const proposed = expectStatus(
+      await orbit(ALICE, 'POST', `/products/${product}/features`, {
+        entitlement_feature: seats,
+        value: '5',
+        duration: { interval: 'day', interval_count: 30 },
+      }),
+      202,
+    );
+    expect(proposed).toMatchObject({
+      kind: 'attach_feature',
+      request: {
+        entitlement_feature: seats,
+        value: '5',
+        duration: { interval: 'day', interval_count: 30 },
+      },
+    });
+    const approved = expectStatus(
+      await orbit(BOB, 'POST', `/catalog_change_proposals/${String(proposed.id)}/approve`),
+      200,
+    );
+    const [attachment] = data(
+      expectStatus(await api('GET', `/v1/products/${product}/features`), 200),
+    );
+    expect(attachment).toMatchObject({
+      id: approved.result,
+      value: '5',
+      duration: { interval: 'day', interval_count: 30 },
+    });
+  });
+
   test('deciding needs billing:manage; proposing needs what the write needs', async () => {
     await requireReview();
     // Carol may configure the catalog, so she proposes a price…
