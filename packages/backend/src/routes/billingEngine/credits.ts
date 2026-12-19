@@ -22,15 +22,8 @@ import {
 } from '@peable.to/contracts';
 import type { OxyAuthRequest } from '@oxy.so/core/server';
 import { z } from 'zod';
-import {
-  APP_SCOPE_PATTERN,
-  OXY_MERCHANT_APPLICATION_ID,
-} from '@peable.to/contracts/vocabulary';
-import {
-  creditGrantsInScope,
-  creditReservationsInScope,
-  rowInScope,
-} from '../../db/appScope';
+import { APP_SCOPE_PATTERN, OXY_MERCHANT_APPLICATION_ID } from '@peable.to/contracts/vocabulary';
+import { creditGrantsInScope, creditReservationsInScope, rowInScope } from '../../db/appScope';
 import { creditGrants, creditReservations } from '../../db/schema';
 import type { MerchantRow } from '../../db/merchants/merchantRepository';
 import { type AppScope, inScope } from '../../lib/appScope';
@@ -123,7 +116,10 @@ async function creditReservationInScopeOr404(
   const db = getDb();
   const row = await findCreditReservationForMerchant(db, publicId, merchant.id);
   const predicate = creditReservationsInScope(scope);
-  if (!row || !(await rowInScope(db, creditReservations, creditReservations.id, row.id, predicate))) {
+  if (
+    !row ||
+    !(await rowInScope(db, creditReservations, creditReservations.id, row.id, predicate))
+  ) {
     throw missing('credit reservation');
   }
 }

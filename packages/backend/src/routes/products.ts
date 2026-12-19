@@ -4,10 +4,7 @@
  */
 import type { Request, Response } from 'express';
 import { z } from 'zod';
-import {
-  APP_SCOPE_PATTERN,
-  OXY_MERCHANT_APPLICATION_ID,
-} from '@peable.to/contracts/vocabulary';
+import { APP_SCOPE_PATTERN, OXY_MERCHANT_APPLICATION_ID } from '@peable.to/contracts/vocabulary';
 import {
   createProductParams,
   expandOnlyQuery,
