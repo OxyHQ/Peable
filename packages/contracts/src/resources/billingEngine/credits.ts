@@ -52,6 +52,12 @@ export const creditTypeSchema = defineObject(
         .describe('What an app names its credits by; unique per merchant, never reused.'),
       name: z.string(),
       metadata,
+      app: z
+        .string()
+        .nullable()
+        .describe(
+          "The app scope that owns it on the Oxy merchant (ADR 0027 D2): set from the creating first-party app's verified registry declaration, or by Orbit; never from a request body, and it never changes. `null` for every other merchant's and the Oxy merchant's own.",
+        ),
       created: unixSeconds,
     })
     .strict(),
@@ -64,6 +70,7 @@ export const creditTypeSchema = defineObject(
         lookup_key: 'gemies_credit',
         name: 'Gemies credits',
         metadata: {},
+        app: 'gemies',
         created: 1793750400,
       },
     ],

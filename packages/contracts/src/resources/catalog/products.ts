@@ -60,6 +60,12 @@ export const productSchema = defineObject(
         .nullable()
         .describe('What appears on a card statement; at most 22 characters.'),
       marketing_features: z.array(productMarketingFeatureSchema),
+      app: z
+        .string()
+        .nullable()
+        .describe(
+          "The app scope that owns it on the Oxy merchant (ADR 0027 D2): set from the creating first-party app's verified registry declaration, or by Orbit; never from a request body, and it never changes. `null` for every other merchant's and the Oxy merchant's own.",
+        ),
       created: unixSeconds,
       updated: unixSeconds,
     })
@@ -83,6 +89,7 @@ export const productSchema = defineObject(
         url: null,
         statement_descriptor: null,
         marketing_features: [{ name: 'Longer posts' }],
+        app: 'mention',
         created: 1793750400,
         updated: 1793750400,
       },

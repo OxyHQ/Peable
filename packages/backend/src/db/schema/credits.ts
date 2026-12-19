@@ -10,6 +10,7 @@ import {
   unique,
 } from 'drizzle-orm/pg-core';
 import { createdAt, generatedId, inList, timestamptz, updatedAt } from '@oxy.so/db';
+import { APP_SCOPE_SOURCE } from '@peable.to/contracts/vocabulary';
 import { customers } from './customers';
 import { merchants } from './merchants';
 import {
@@ -39,6 +40,11 @@ export const creditTypes = pgTable(
     lookupKey: text().notNull(),
     name: text().notNull(),
     metadata: jsonb().$type<Record<string, string>>().notNull().default(emptyMetadata),
+    /**
+     * The app scope that owns the credit type on the Oxy merchant (ADR 0027
+     * D2), as `products.app`. NULL for the merchant's own. Never changes.
+     */
+    app: text(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -47,6 +53,10 @@ export const creditTypes = pgTable(
     unique('credit_types_id_merchant_id_key').on(table.id, table.merchantId),
     unique('credit_types_merchant_lookup_key_key').on(table.merchantId, table.lookupKey),
     index('credit_types_merchant_id_id_idx').on(table.merchantId, table.id),
+    index('credit_types_merchant_id_app_idx')
+      .on(table.merchantId, table.app, table.id)
+      .where(sql`${table.app} is not null`),
+    check('credit_types_app_check', sql.raw(`app is null or app ~ '${APP_SCOPE_SOURCE}'`)),
     check('credit_types_lookup_key_check', sql.raw(`lookup_key ~ '^[A-Za-z0-9_.:-]{1,80}$'`)),
     check('credit_types_name_check', sql.raw(`char_length(name) between 1 and 80`)),
     check('credit_types_metadata_check', sql`jsonb_typeof(${table.metadata}) = 'object'`),
