@@ -19,15 +19,17 @@
  *   FairCoin one is paid from the payer's wallet. The invoice must ask for
  *   EXACTLY what the session showed; if it does not, nothing is charged and
  *   the subscription is expired.
- * - **complete** (in the completion's transaction): nothing left to do — the
- *   payment hook (`onInvoicePaymentTransition`) in that same transaction has
- *   paid the invoice and activated the subscription.
+ * - **complete** (in the completion's transaction): the payment hook
+ *   (`onInvoicePaymentTransition`) in that same transaction has paid the
+ *   invoice and activated the subscription; what is left is naming the
+ *   subscription on the payer's immediate-performance request (ADR 0027 D9).
  */
 import { findPricesByRowIds } from '../../db/catalog/priceRepository';
 import {
   findInvoiceById,
   findInvoiceByPaymentIntent,
 } from '../../db/billingEngine/invoiceRepository';
+import { attachConsentToSubscription } from '../../db/billingEngine/withdrawalRepository';
 import { getDb } from '../../db/postgres';
 import { CheckoutError } from '../checkout/errors';
 import type { SubscriptionCheckoutFulfiller } from '../checkout/subscriptionFulfiller';
@@ -189,8 +191,15 @@ export const billingEngineCheckoutFulfiller: SubscriptionCheckoutFulfiller = {
     }
   },
 
-  async complete() {
+  async complete(tx, session) {
     // The invoice's payment hook, in this same transaction, paid the first
-    // invoice and activated the subscription (`collect.ts`).
+    // invoice and activated the subscription (`collect.ts`). What is left is
+    // naming that subscription on the payer's immediate-performance request,
+    // which completion copied from the session (ADR 0027 D9).
+    if (!session.consent?.immediate_performance || session.paymentIntentId === null) return;
+    const invoice = await findInvoiceByPaymentIntent(tx, session.paymentIntentId);
+    if (invoice?.subscriptionId) {
+      await attachConsentToSubscription(tx, session.id, invoice.subscriptionId);
+    }
   },
 };

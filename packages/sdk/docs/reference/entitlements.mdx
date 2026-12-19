@@ -22,7 +22,7 @@ generated: "by bun run generate:api-docs from docs/openapi.json; do not edit"
 
 `GET /v1/entitlements/active_entitlements`
 
-What the customer may access NOW: one entitlement per feature, however many products grant it. A complete set, never paged (`has_more` is always `false`).
+What the customer may access NOW, on the customer's clock: one entitlement per feature, however many subscriptions or time-boxed one-time purchases grant it, with a `quantity` feature's combined `value`. By `customer` or `oxy_account`; an account with no customer of this merchant holds nothing (an empty list). A complete set, never paged (`has_more` is always `false`).
 
 - **Authentication:** [Oxy service token (EdDSA JWT)](/reference#oxy-service-token-eddsa-jwt)
 - **Scope:** `payments:read`
@@ -41,7 +41,9 @@ What the customer may access NOW: one entitlement per feature, however many prod
 | `created[lt]` | query | integer |  |
 | `created[lte]` | query | integer |  |
 | `expand[]` | query | array of string | Dot paths of references to replace with the objects they name (at most four levels; `data.`-prefixed on a list). At most 20 items. |
-| `customer` **required** | query | string | The customer (`cus_…`). 1–255 characters. |
+| `customer` | query | string | The customer (`cus_…`). Exactly one of `customer` and `oxy_account`. 1–255 characters. |
+| `oxy_account` | query | string | Instead of `customer`: the Oxy account whose live customer of this merchant is meant (ADR 0027 D4). 1–128 characters. |
+| `lookup_key` | query | string | Only this feature's entitlement (by its `lookup_key`): an empty list when not held. 1–80 characters. |
 | `Peable-Version` | header | string | The wire date the caller was written against. Only `2026-11-03` exists. |
 
 **Response `200`**
@@ -64,7 +66,8 @@ A list (`object: "list"`) whose `data` holds [ActiveEntitlement](/reference/obje
       "object": "entitlements.active_entitlement",
       "livemode": false,
       "feature": "feat_0193b8f2c1a87d3e9f4f",
-      "lookup_key": "mention_plus"
+      "lookup_key": "mention_plus",
+      "value": null
     }
   ],
   "has_more": false,
@@ -95,6 +98,8 @@ Errors answer the error envelope with the HTTP status and `error.type` of the fa
 | --- | --- | --- |
 | `lookup_key` **required** | string | Matches `^[A-Za-z0-9_.:-]{1,80}$`. |
 | `name` **required** | string | 1–80 characters. |
+| `value_type` | string | `boolean`: held or not (`value` is `null`). `quantity`: carries a whole-number `value`. Fixed at creation. |
+| `combination` | string | How a `quantity` feature's values combine across the products that grant it: `max` takes the largest (a storage limit), `sum` adds them, each multiplied by its subscription item's or line's quantity (seats). Fixed at creation. |
 | `metadata` | map of string | At most 50 keys; keys ≤ 40 characters, values ≤ 500. |
 
 **Response `200`**
@@ -109,6 +114,8 @@ Returns [EntitlementFeature](/reference/objects/entitlement-feature).
   "lookup_key": "mention_plus",
   "name": "Mention Plus",
   "active": true,
+  "value_type": "boolean",
+  "combination": null,
   "metadata": {},
   "created": 1793750400
 }
@@ -163,6 +170,8 @@ A list (`object: "list"`) whose `data` holds [EntitlementFeature](/reference/obj
       "lookup_key": "mention_plus",
       "name": "Mention Plus",
       "active": true,
+      "value_type": "boolean",
+      "combination": null,
       "metadata": {},
       "created": 1793750400
     }
@@ -202,6 +211,8 @@ Returns [EntitlementFeature](/reference/objects/entitlement-feature).
   "lookup_key": "mention_plus",
   "name": "Mention Plus",
   "active": true,
+  "value_type": "boolean",
+  "combination": null,
   "metadata": {},
   "created": 1793750400
 }
@@ -247,6 +258,8 @@ Returns [EntitlementFeature](/reference/objects/entitlement-feature).
   "lookup_key": "mention_plus",
   "name": "Mention Plus",
   "active": true,
+  "value_type": "boolean",
+  "combination": null,
   "metadata": {},
   "created": 1793750400
 }
@@ -275,6 +288,10 @@ Errors answer the error envelope with the HTTP status and `error.type` of the fa
 | Field | Type | Description |
 | --- | --- | --- |
 | `entitlement_feature` **required** | string | The feature (`feat_…`) to grant. 1–255 characters. |
+| `value` | string | A non-negative whole number as an integer string (at most 18 digits), never a float. Matches `^(0\|[1-9][0-9]{0,17})$`. |
+| `duration` | object | Grant the feature for this long from the paid time when a ONE-TIME price of the product is bought (a 30-day pass). Absent: only while a subscription to the product is active. |
+| `duration[interval]` **required** | string | One of `day`, `week`, `month`, `year`. |
+| `duration[interval_count]` | integer | Default 1. At most three years. Between 1 and 2147483647. |
 
 **Response `200`**
 
@@ -293,9 +310,13 @@ Returns [ProductFeature](/reference/objects/product-feature).
     "lookup_key": "mention_plus",
     "name": "Mention Plus",
     "active": true,
+    "value_type": "boolean",
+    "combination": null,
     "metadata": {},
     "created": 1793750400
-  }
+  },
+  "value": null,
+  "duration": null
 }
 ```
 
@@ -352,9 +373,13 @@ A list (`object: "list"`) whose `data` holds [ProductFeature](/reference/objects
         "lookup_key": "mention_plus",
         "name": "Mention Plus",
         "active": true,
+        "value_type": "boolean",
+        "combination": null,
         "metadata": {},
         "created": 1793750400
-      }
+      },
+      "value": null,
+      "duration": null
     }
   ],
   "has_more": false,

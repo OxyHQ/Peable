@@ -378,6 +378,30 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('app scopes on the Oxy merchant (ADR 00
       );
       const named = await ok('gemies', 'POST', `/v1/prices/${g.price.id}`, { nickname: 'monthly' });
       expect(named.nickname).toBe('monthly');
+      // A price grants only the scope's own credits (ADR 0027 D6).
+      await ok('mention', 'POST', '/v1/billing/credit_types', {
+        lookup_key: 'mention_boost',
+        name: 'Boost credits',
+      });
+      const othersCredits = await call('gemies', 'POST', '/v1/prices', {
+        product: g.product.id,
+        currency: 'EUR',
+        unit_amount: '100',
+        credit_grant: { credit_type: 'mention_boost', amount: '10' },
+      });
+      refused(othersCredits, 400, 'resource_missing');
+      expect(othersCredits.json.error.param).toBe('credit_grant[credit_type]');
+      await ok('gemies', 'POST', '/v1/billing/credit_types', {
+        lookup_key: 'gemies_credit',
+        name: 'Gemies credits',
+      });
+      const pack = await ok('gemies', 'POST', '/v1/prices', {
+        product: g.product.id,
+        currency: 'EUR',
+        unit_amount: '100',
+        credit_grant: { credit_type: 'gemies_credit', amount: '10' },
+      });
+      expect(pack.object).toBe('price');
       // Expanding a scope's price reaches only its own product.
       const expanded = await ok('gemies', 'GET', `/v1/prices/${g.price.id}?expand[]=product`);
       expect(expanded.product.app).toBe('gemies');

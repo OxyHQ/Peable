@@ -1001,7 +1001,40 @@ otherwise undo:
   partial); `prices_recurring_check` gained `metered ⇔ meter_id`.
 - **Entitlement summaries are the compare half** of
   `entitlements.active_entitlement_summary.updated`: the event is recorded only
-  when `customer_entitlement_summaries.feature_ids` moves (row-locked).
+  when `customer_entitlement_summaries.feature_ids` or `feature_values` (a
+  quantity feature's id → its combined value; boolean features absent, so a
+  summary stored before values existed compares equal) moves (row-locked).
+  `next_action_at` is the earliest unended grant's end on the customer's clock,
+  rewritten by every refresh even when nothing moved, and claimed by the
+  scheduler through `customer_entitlement_summaries_next_action_at_idx`
+  (partial) — no lease: a refresh is idempotent and always moves it forward.
+- **Entitlement values and grants (ADR 0027 D5).**
+  `entitlement_features.value_type` (`boolean` default, `quantity`) and
+  `combination` (`max`/`sum`) agree by CHECK
+  (`entitlement_features_value_type_check`: a quantity feature has a
+  combination, a boolean one none); no update path names them. An attachment's
+  `value` is a whole number as text (`product_features_value_check`, at most 18
+  digits, deliberately NOT the base-unit money pattern: it is not money), and
+  whether it is present follows the feature's type — the service's check, a
+  CHECK cannot read the feature. `duration_interval` / `duration_interval_count`
+  are both set or both NULL (`product_features_duration_check`); the
+  three-year bound is the service's, like a price's interval. An attachment is
+  never updated. `entitlement_grants` (internal, no public id) is one row per
+  source line and feature for ever (`…_checkout_line_feature_key`,
+  `…_invoice_line_feature_key`, inserts `ON CONFLICT DO NOTHING`), its
+  `source_type` naming exactly one of `checkout_session_line_item_id` /
+  `invoice_line_item_id` (`entitlement_grants_source_check`); `ends_at >
+  starts_at`; only `ended_at` is ever written after insert (a full refund).
+  Customer and feature references are composite with `merchant_id`; the line
+  references are plain (neither line table has an `(id, merchant_id)` key).
+  There is no reference to the attachment: detaching it keeps the grants
+  already paid for.
+- **Migration `0147`** (`pre` only): the additive columns (constant
+  defaults, no rewrite), `entitlement_grants`, the partial index, and the two
+  CHECKs on `entitlement_features` / `product_features` added directly — both
+  tables hold a row per feature or attachment, every existing row already
+  satisfies them, so the validating scan is instant; old code ignores every
+  new column.
 - **A portal session stores only its token's SHA-256** (`token_hash`), never
   the bearer token; an invoice's `hosted_token` is stored (it is re-rendered
   into `hosted_invoice_url` on every read, like a payment link id).
@@ -1072,10 +1105,31 @@ table references them. Decisions a reader would otherwise undo:
   (`effective_at` in the future) legally writes an expiry BEFORE its start: the
   grant simply never becomes live. Create and update check the order in the
   service, where it is a request error.
-- **`source_type` (`api` today) leaves room for its references.** The
-  invoice-line and subscription-period sources (a price's `credit_grant`
-  configuration) add nullable reference columns beside it and widen the CHECK
-  to tie each type to its reference, in their own migration.
+- **`source_type` names its reference, by CHECK** (`credit_grants_source_check`):
+  `invoice_line_item` ⟺ `source_invoice_line_item_id`,
+  `checkout_session_line_item` ⟺ `source_checkout_session_line_item_id`, `api`
+  neither. Each reference is unique (`credit_grants_source_invoice_line_item_key`,
+  `credit_grants_source_checkout_session_line_item_key`, partial on not null):
+  a paid line grants ONCE, so a replayed payment event inserts nothing (the
+  insert is `ON CONFLICT DO NOTHING`). The references are by id alone, like
+  the ledger's grant reference: neither line table has an `(id, merchant_id)`
+  key, and the service takes the line from the invoice or session it grants
+  for. A subscription period is its invoice line (`period_start`/`period_end`),
+  so it needs no source of its own.
+- **`amount_voided` is not `amount` moving** (`credit_grants_amount_voided_check`:
+  `'0'` or positive, at most `amount`, not the money pattern). `amount` stays
+  what was granted; `amount_voided` is what a refund or credit note took back
+  of the unconsumed rest, subtracted in both balance formulas and in a spend's
+  remainder. A column rather than a ledger row: the ledger's rows belong to a
+  reservation, and the void is a total the service recomputes (idempotently)
+  from the payment's refunds and the invoice's notes.
+- **`price_credit_grants` is one row per price** (primary key `price_id`),
+  written by `insertPrice` in the price's transaction and never updated,
+  like `price_currency_options`; `(price_id, merchant_id) → prices` and
+  `(credit_type_id, merchant_id) → credit_types` are composite, so a price
+  cannot grant another merchant's credits. `expires_after_*` are both null or
+  both set, bounded like a recurring interval. What a CHECK cannot see (not
+  tiered, not metered) is the contract validator's (`creditGrantOf`).
 - **The ledger debits ONE grant per row** (`credit_balance_transactions`,
   `crbt_…`, append-only, no `updated_at`): `reservation`, `settlement`,
   `release`, `debit` (the settle of a lapsed hold, straight from the grant), a
@@ -1109,6 +1163,45 @@ table references them. Decisions a reader would otherwise undo:
   `credit_balance_transactions` (new tables) and the two event CHECKs widened
   for `billing.credit_reservation.created|updated|settled|released|expired`, re-added
   `NOT VALID` by hand; `0143` (`post`) validates them.
+- **Migrations `0145`/`0146`, both `pre`.** `0145`: `price_credit_grants` (a
+  new table) and, on `credit_grants`, the two source references, their unique
+  indexes and `amount_voided` (`DEFAULT '0'`, metadata-only), with the foreign
+  keys and the widened or new CHECKs added `NOT VALID` by hand; `0146`
+  validates them. `pre` on purpose: the running image only writes `api`
+  grants and never voids, so it cannot break them, and nothing queued behind
+  waits for a post phase.
+
+## Withdrawal (ADR 0027 D9)
+
+`immediate_performance_consents` and `withdrawals` (`schema/withdrawals.ts`).
+Decisions a reader would otherwise undo:
+
+- **The consent is copied, not referenced through the session.** The
+  session's `consent` jsonb is where the payer gave it; completion copies it
+  onto a row naming the payment (`payment_intent_id`, unique) and, in
+  `subscription` mode, the subscription (`subscription_id`, unique, composite
+  with `merchant_id`). A withdrawal reads the object it withdraws from, and a
+  session's `payment_intent_id` can be relinked before completion (a method
+  change), so the copy is taken only once the payment is final. Insert is
+  `ON CONFLICT DO NOTHING`: a re-recorded completion writes nothing.
+- **`terms_version` is a reference, not text** — the same pattern as the
+  contract's `TERMS_VERSION_PATTERN`, as a CHECK.
+- **One withdrawal per subscription or purchase**
+  (`withdrawals_subscription_key`, `withdrawals_checkout_session_key`), and
+  `withdrawals_object_check` makes it exactly one of them, a subscription's
+  always naming the invoice it credits and a purchase's never an invoice or a
+  credit note. The row commits with the cancellation, the credit note and the
+  refund row, so its existence IS "this was withdrawn".
+- **`(amount = '0') = (refund_id is null)`** (`withdrawals_amount_check`):
+  money is owed exactly when a refund was reserved for it; the refund's own
+  `status` says whether it went back.
+- **The immediate-performance snapshot is on the withdrawal too**
+  (`terms_version`, `accepted_at`, both or neither): the amount was computed
+  with it, and the wire shows it.
+- **Migration `0142`** is `pre` only: two new tables and their references;
+  no existing table changes shape and no event type is added (a withdrawal
+  is told by `customer.subscription.deleted`, `credit_note.created` and
+  `refund.*`, the note and the refund carrying `metadata.withdrawal`).
 
 ## Tax business compliance (ADR 0020)
 
@@ -1214,7 +1307,7 @@ scope Orbit named). Decisions a reader would otherwise undo:
   with a line of another scope (or, for a session, a line with no catalog
   product) is invisible to every scope; the merchant's own credential and Orbit
   see it.
-- **Migration `0144`** (pre): both columns, their CHECKs and indexes. Neither
+- **Migration `0148`** (pre): both columns, their CHECKs and indexes. Neither
   table is hot and every existing row is NULL, so the CHECK scans are trivial
   (the `0134` reasoning).
 

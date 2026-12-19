@@ -680,7 +680,21 @@ export interface StoredCheckoutCollection {
   readonly phoneNumber: boolean;
   readonly taxId: boolean;
   readonly termsOfService: boolean;
+  /**
+   * `consent_collection.immediate_performance` (ADR 0027 D9), sessions only;
+   * missing on older rows and on links: not asked.
+   */
+  readonly immediatePerformance?: { readonly termsVersion: string };
 }
+
+/**
+ * A session's `consent` as stored: the wire's shape, with
+ * `immediate_performance` absent on rows that predate it (ADR 0027 D9).
+ * Rendered by `lib/serializeCheckout.ts`.
+ */
+export type StoredCheckoutConsent = Omit<CheckoutConsent, 'immediate_performance'> & {
+  readonly immediate_performance?: CheckoutConsent['immediate_performance'];
+};
 
 /** A custom field as stored: its definition and, on a session, the payer's value. */
 export interface StoredCustomField {
@@ -771,7 +785,7 @@ export const checkoutSessions = pgTable(
     shippingDetails: jsonb().$type<CheckoutShippingDetails>(),
     collection: jsonb().$type<StoredCheckoutCollection>(),
     customFields: jsonb().$type<StoredCustomField[]>().notNull().default(sql`'[]'::jsonb`),
-    consent: jsonb().$type<CheckoutConsent>(),
+    consent: jsonb().$type<StoredCheckoutConsent>(),
     allowPromotionCodes: boolean().notNull().default(false),
     couponId: text(),
     promotionCodeId: text(),

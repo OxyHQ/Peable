@@ -18,6 +18,7 @@ import {
   type PriceRow,
 } from '../db/catalog/priceRepository';
 import { findProductForMerchant } from '../db/catalog/productRepository';
+import { findCreditTypeByRefForMerchant } from '../db/billingEngine/creditRepository';
 import { CatalogError, notFound } from '../services/catalog/catalogService';
 import { pricesInScope, rowInScope } from '../db/appScope';
 import { prices } from '../db/schema';
@@ -120,6 +121,18 @@ async function create(
     const product = await findProductForMerchant(getDb(), body.product, merchant.id);
     if (!product || !inScope(product.app, scope)) {
       throw new CatalogError('resource_missing', `no such product: '${body.product}'`, 'product');
+    }
+    // A price grants only the scope's own credits (ADR 0027 D6).
+    const grant = body.creditGrant;
+    if (grant) {
+      const type = await findCreditTypeByRefForMerchant(getDb(), grant.creditTypeRef, merchant.id);
+      if (!type || !inScope(type.app, scope)) {
+        throw new CatalogError(
+          'resource_missing',
+          `no such credit type: '${grant.creditTypeRef}'`,
+          'credit_grant[credit_type]',
+        );
+      }
     }
   }
   const submitted = await submitCatalogChange(merchant, actor, {

@@ -3360,6 +3360,112 @@
         }
       }
     },
+    "/v1/billing_portal/public/{token}/withdraw": {
+      "post": {
+        "operationId": "withdrawPortalSubscription",
+        "tags": [
+          "Hosted portal"
+        ],
+        "summary": "Withdraw from a subscription from the portal",
+        "description": "The customer's EU right of withdrawal while `withdrawable_until` is open, whatever the configuration (`POST /v1/subscriptions/{id}/withdraw`). Answers the portal as it now is.",
+        "security": [],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "description": "The portal session token (from the session `url`).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Peable-Version",
+            "description": "The wire date the caller was written against. Only `2026-11-03` exists.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "2026-11-03"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "subscription": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  }
+                },
+                "required": [
+                  "subscription"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Request-Id": {
+                "description": "Identifies this request to Peable support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Peable-Version": {
+                "description": "The date of the wire this answer is spelled in.",
+                "schema": {
+                  "type": "string",
+                  "example": "2026-11-03"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicPortalSession"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error envelope; the HTTP status and `error.type` identify the failure.",
+            "headers": {
+              "Request-Id": {
+                "description": "Identifies this request to Peable support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Peable-Version": {
+                "description": "The date of the wire this answer is spelled in.",
+                "schema": {
+                  "type": "string",
+                  "example": "2026-11-03"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/billing_portal/sessions": {
       "post": {
         "operationId": "createBillingPortalSession",
@@ -8427,6 +8533,20 @@
                           "none",
                           "required"
                         ]
+                      },
+                      "immediate_performance": {
+                        "type": "object",
+                        "properties": {
+                          "terms_version": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9._-]{1,80}$"
+                          }
+                        },
+                        "required": [
+                          "terms_version"
+                        ],
+                        "additionalProperties": false,
+                        "description": "EU consumer law for digital content and services (ADR 0027 D9): checkout shows a required, unticked checkbox by which the payer expressly asks for immediate start and acknowledges losing (one-time purchase) or limiting (subscription) their 14-day right of withdrawal; confirm is refused without it. `terms_version` is your own reference to the terms they accept. The acceptance is recorded on the session (`consent.immediate_performance`) and copied to its payment and subscription, so `POST /v1/subscriptions/{id}/withdraw` refunds pro rata. `payment` and `subscription` mode."
                       }
                     },
                     "additionalProperties": false
@@ -9858,6 +9978,11 @@
                       "terms_of_service": {
                         "type": "string",
                         "const": "accepted"
+                      },
+                      "immediate_performance": {
+                        "type": "string",
+                        "const": "accepted",
+                        "description": "The payer ticked the immediate-performance checkbox (`consent_collection.immediate_performance`); recorded with the time and the terms version."
                       }
                     },
                     "additionalProperties": false
@@ -10017,6 +10142,118 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CheckoutSessionPublic"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error envelope; the HTTP status and `error.type` identify the failure.",
+            "headers": {
+              "Request-Id": {
+                "description": "Identifies this request to Peable support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Peable-Version": {
+                "description": "The date of the wire this answer is spelled in.",
+                "schema": {
+                  "type": "string",
+                  "example": "2026-11-03"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/checkout_sessions/{id}/withdraw": {
+      "post": {
+        "operationId": "withdrawCheckoutSession",
+        "tags": [
+          "Checkout Sessions"
+        ],
+        "summary": "Withdraw from a one-time purchase (EU right of withdrawal)",
+        "description": "A paid `payment`-mode session, within 14 days of its payment: refunds the payment in full, with its tax reversal. 409 `withdrawal_waived` when the payer asked for immediate performance (`consent.immediate_performance`): delivered digital content has no withdrawal. Repeating it answers the same withdrawal. A Peable extension (ADR 0027 D9); anything the purchase granted in your app is yours to take back.",
+        "security": [
+          {
+            "oxyServiceToken": []
+          }
+        ],
+        "x-peable-scope": "payments:write",
+        "x-peable-sdk": "checkout.sessions.withdraw",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "description": "The Checkout Session (`cs_…`).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "description": "Makes a retry safe: the same key with the same request answers the stored response for 24 hours (ADR 0014 D3). The SDK sends one on every POST.",
+            "schema": {
+              "type": "string",
+              "maxLength": 255
+            }
+          },
+          {
+            "in": "header",
+            "name": "Peable-Version",
+            "description": "The wire date the caller was written against. Only `2026-11-03` exists.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "2026-11-03"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Request-Id": {
+                "description": "Identifies this request to Peable support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Peable-Version": {
+                "description": "The date of the wire this answer is spelled in.",
+                "schema": {
+                  "type": "string",
+                  "example": "2026-11-03"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Withdrawal"
                 }
               }
             }
@@ -15219,7 +15456,7 @@
           "Entitlements"
         ],
         "summary": "List a customer's active entitlements",
-        "description": "What the customer may access NOW: one entitlement per feature, however many products grant it. A complete set, never paged (`has_more` is always `false`).",
+        "description": "What the customer may access NOW, on the customer's clock: one entitlement per feature, however many subscriptions or time-boxed one-time purchases grant it, with a `quantity` feature's combined `value`. By `customer` or `oxy_account`; an account with no customer of this merchant holds nothing (an empty list). A complete set, never paged (`has_more` is always `false`).",
         "security": [
           {
             "oxyServiceToken": []
@@ -15311,12 +15548,31 @@
           {
             "in": "query",
             "name": "customer",
-            "required": true,
-            "description": "The customer (`cus_…`).",
+            "description": "The customer (`cus_…`). Exactly one of `customer` and `oxy_account`.",
             "schema": {
               "type": "string",
               "minLength": 1,
               "maxLength": 255
+            }
+          },
+          {
+            "in": "query",
+            "name": "oxy_account",
+            "description": "Instead of `customer`: the Oxy account whose live customer of this merchant is meant (ADR 0027 D4).",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          {
+            "in": "query",
+            "name": "lookup_key",
+            "description": "Only this feature's entitlement (by its `lookup_key`): an empty list when not held.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
             }
           },
           {
@@ -15463,6 +15719,22 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 80
+                  },
+                  "value_type": {
+                    "type": "string",
+                    "enum": [
+                      "boolean",
+                      "quantity"
+                    ],
+                    "description": "`boolean`: held or not (`value` is `null`). `quantity`: carries a whole-number `value`. Fixed at creation."
+                  },
+                  "combination": {
+                    "type": "string",
+                    "enum": [
+                      "max",
+                      "sum"
+                    ],
+                    "description": "How a `quantity` feature's values combine across the products that grant it: `max` takes the largest (a storage limit), `sum` adds them, each multiplied by its subscription item's or line's quantity (seats). Fixed at creation."
                   },
                   "metadata": {
                     "type": "object",
@@ -30083,6 +30355,72 @@
                     },
                     "description": "What the price charges in other currencies, keyed by uppercase fiat code (never the price's own, never `FAIR`). Per-unit, non-metered fiat prices only; fixed once created."
                   },
+                  "credit_grant": {
+                    "type": "object",
+                    "properties": {
+                      "credit_type": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "description": "The credit type: its id (`crtyp_…`) or its `lookup_key` (`gemies_credit`)."
+                      },
+                      "amount": {
+                        "type": "string",
+                        "pattern": "^[1-9][0-9]{0,29}$",
+                        "description": "Units granted per unit sold (× the quantity bought)."
+                      },
+                      "category": {
+                        "type": "string",
+                        "enum": [
+                          "paid",
+                          "promotional"
+                        ],
+                        "description": "Default `paid`."
+                      },
+                      "expires_after": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "interval": {
+                                "type": "string",
+                                "enum": [
+                                  "day",
+                                  "week",
+                                  "month",
+                                  "year"
+                                ]
+                              },
+                              "interval_count": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 2147483647
+                              }
+                            },
+                            "required": [
+                              "interval"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "How long the credits last, from the payment (a recurring price: from its period's start); `interval_count` defaults to 1. Absent or `null`: a one-time price's never lapse, a recurring price's lapse at the period's end."
+                      },
+                      "priority": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 100,
+                        "description": "Default 50."
+                      }
+                    },
+                    "required": [
+                      "credit_type",
+                      "amount"
+                    ],
+                    "additionalProperties": false
+                  },
                   "product": {
                     "type": "string",
                     "minLength": 1,
@@ -31920,6 +32258,36 @@
                     "minLength": 1,
                     "maxLength": 255,
                     "description": "The feature (`feat_…`) to grant."
+                  },
+                  "value": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9][0-9]{0,17})$",
+                    "description": "A non-negative whole number as an integer string (at most 18 digits), never a float."
+                  },
+                  "duration": {
+                    "type": "object",
+                    "properties": {
+                      "interval": {
+                        "type": "string",
+                        "enum": [
+                          "day",
+                          "week",
+                          "month",
+                          "year"
+                        ]
+                      },
+                      "interval_count": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 2147483647,
+                        "description": "Default 1. At most three years."
+                      }
+                    },
+                    "required": [
+                      "interval"
+                    ],
+                    "additionalProperties": false,
+                    "description": "Grant the feature for this long from the paid time when a ONE-TIME price of the product is bought (a 30-day pass). Absent: only while a subscription to the product is active."
                   }
                 },
                 "required": [
@@ -42708,6 +43076,118 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Subscription"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error envelope; the HTTP status and `error.type` identify the failure.",
+            "headers": {
+              "Request-Id": {
+                "description": "Identifies this request to Peable support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Peable-Version": {
+                "description": "The date of the wire this answer is spelled in.",
+                "schema": {
+                  "type": "string",
+                  "example": "2026-11-03"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/subscriptions/{id}/withdraw": {
+      "post": {
+        "operationId": "withdrawSubscription",
+        "tags": [
+          "Subscriptions"
+        ],
+        "summary": "Withdraw from a subscription (EU right of withdrawal)",
+        "description": "Within 14 days of the subscription's first paid invoice: cancels it now (no proration invoice), refunds that invoice's payment (pro rata by the time served if the payer asked for immediate performance, in full otherwise, rounded once in the currency's base unit) and issues the credit note with its tax reversal, in one operation. 409 `withdrawal_window_closed` after the window, `withdrawal_refund_unavailable` for a FairCoin payment. Repeating it answers the same withdrawal and finishes a refund an outage interrupted. A Peable extension (ADR 0027 D9).",
+        "security": [
+          {
+            "oxyServiceToken": []
+          }
+        ],
+        "x-peable-scope": "payments:write",
+        "x-peable-sdk": "subscriptions.withdraw",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "description": "The subscription (`sub_…`).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "description": "Makes a retry safe: the same key with the same request answers the stored response for 24 hours (ADR 0014 D3). The SDK sends one on every POST.",
+            "schema": {
+              "type": "string",
+              "maxLength": 255
+            }
+          },
+          {
+            "in": "header",
+            "name": "Peable-Version",
+            "description": "The wire date the caller was written against. Only `2026-11-03` exists.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "2026-11-03"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Request-Id": {
+                "description": "Identifies this request to Peable support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Peable-Version": {
+                "description": "The date of the wire this answer is spelled in.",
+                "schema": {
+                  "type": "string",
+                  "example": "2026-11-03"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Withdrawal"
                 }
               }
             }
@@ -64545,6 +65025,19 @@
           },
           "lookup_key": {
             "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$",
+                "description": "A non-negative whole number, as an integer string."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A `quantity` feature's combined value across the customer's sources (`max` or `sum`, by the feature's `combination`); `null` for a `boolean` feature."
           }
         },
         "required": [
@@ -64552,7 +65045,8 @@
           "object",
           "livemode",
           "feature",
-          "lookup_key"
+          "lookup_key",
+          "value"
         ],
         "additionalProperties": false,
         "examples": [
@@ -64561,7 +65055,8 @@
             "object": "entitlements.active_entitlement",
             "livemode": false,
             "feature": "feat_0193b8f2c1a87d3e9f4f",
-            "lookup_key": "mention_plus"
+            "lookup_key": "mention_plus",
+            "value": null
           }
         ]
       },
@@ -67391,10 +67886,31 @@
                       "none",
                       "required"
                     ]
+                  },
+                  "immediate_performance": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "terms_version": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "terms_version"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The payer must expressly ask for the digital content or service to start at once and acknowledge that this ends (one-time purchase) or limits (subscription: a pro-rata refund) their 14-day right of withdrawal, under the merchant's terms `terms_version` (ADR 0027 D9). `null` when not asked."
                   }
                 },
                 "required": [
-                  "terms_of_service"
+                  "terms_of_service",
+                  "immediate_performance"
                 ],
                 "additionalProperties": false
               },
@@ -67428,10 +67944,22 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "immediate_performance": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/ImmediatePerformanceAcceptance"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The payer asked for immediate performance (`consent_collection.immediate_performance`); copied to the payment and the subscription the session creates."
                   }
                 },
                 "required": [
-                  "terms_of_service"
+                  "terms_of_service",
+                  "immediate_performance"
                 ],
                 "additionalProperties": false
               },
@@ -67949,10 +68477,31 @@
                       "none",
                       "required"
                     ]
+                  },
+                  "immediate_performance": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "terms_version": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "terms_version"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The payer must expressly ask for the digital content or service to start at once and acknowledge that this ends (one-time purchase) or limits (subscription: a pro-rata refund) their 14-day right of withdrawal, under the merchant's terms `terms_version` (ADR 0027 D9). `null` when not asked."
                   }
                 },
                 "required": [
-                  "terms_of_service"
+                  "terms_of_service",
+                  "immediate_performance"
                 ],
                 "additionalProperties": false
               },
@@ -67986,10 +68535,22 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "immediate_performance": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/ImmediatePerformanceAcceptance"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The payer asked for immediate performance (`consent_collection.immediate_performance`); copied to the payment and the subscription the session creates."
                   }
                 },
                 "required": [
-                  "terms_of_service"
+                  "terms_of_service",
+                  "immediate_performance"
                 ],
                 "additionalProperties": false
               },
@@ -69271,15 +69832,49 @@
               "type": {
                 "type": "string",
                 "enum": [
-                  "api"
+                  "api",
+                  "invoice_line_item",
+                  "checkout_session_line_item"
+                ]
+              },
+              "invoice": {
+                "description": "The paid invoice (`in_…`) that granted it.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "invoice_line_item": {
+                "description": "Its line (`il_…`) whose price carries the `credit_grant`.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "checkout_session": {
+                "description": "The paid payment-mode Checkout Session (`cs_…`) that granted it.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "checkout_session_line_item": {
+                "description": "Its line (`li_…`) whose price carries the `credit_grant`.",
+                "type": [
+                  "string",
+                  "null"
                 ]
               }
             },
             "required": [
-              "type"
+              "type",
+              "invoice",
+              "invoice_line_item",
+              "checkout_session",
+              "checkout_session_line_item"
             ],
             "additionalProperties": false,
-            "description": "What created the grant: `api`, a request to this API."
+            "description": "What created the grant: `api`, a request to this API, or a paid line whose price grants credits (Peable extension: the references)."
           },
           "metadata": {
             "type": "object",
@@ -69304,6 +69899,11 @@
               }
             ],
             "description": "When it was voided: a voided grant no longer counts, ever."
+          },
+          "amount_voided": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Peable extension: the part of `amount` a refund or credit note of what paid for it took back (unconsumed credits only); `'0'` when none. It no longer counts toward the balance. A full refund also sets `voided_at`."
           },
           "created": {
             "type": "integer",
@@ -69333,6 +69933,7 @@
           "source",
           "metadata",
           "voided_at",
+          "amount_voided",
           "created",
           "updated"
         ],
@@ -69351,10 +69952,15 @@
             "priority": 50,
             "name": "Daily free credits",
             "source": {
-              "type": "api"
+              "type": "api",
+              "invoice": null,
+              "invoice_line_item": null,
+              "checkout_session": null,
+              "checkout_session_line_item": null
             },
             "metadata": {},
             "voided_at": null,
+            "amount_voided": "0",
             "created": 1793750400,
             "updated": 1793750400
           }
@@ -71080,6 +71686,30 @@
             "type": "boolean",
             "description": "`false`: archived, and withdrawn from every customer that held it."
           },
+          "value_type": {
+            "type": "string",
+            "enum": [
+              "boolean",
+              "quantity"
+            ],
+            "description": "`boolean`: held or not (`value` is `null`). `quantity`: carries a whole-number `value`. Fixed at creation."
+          },
+          "combination": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "max",
+                  "sum"
+                ],
+                "description": "How a `quantity` feature's values combine across the products that grant it: `max` takes the largest (a storage limit), `sum` adds them, each multiplied by its subscription item's or line's quantity (seats). Fixed at creation."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A `quantity` feature's combination (`max` or `sum`); `null` for `boolean`."
+          },
           "metadata": {
             "type": "object",
             "propertyNames": {
@@ -71104,6 +71734,8 @@
           "lookup_key",
           "name",
           "active",
+          "value_type",
+          "combination",
           "metadata",
           "created"
         ],
@@ -71116,6 +71748,8 @@
             "lookup_key": "mention_plus",
             "name": "Mention Plus",
             "active": true,
+            "value_type": "boolean",
+            "combination": null,
             "metadata": {},
             "created": 1793750400
           }
@@ -71142,7 +71776,7 @@
               },
               "code": {
                 "type": "string",
-                "description": "The machine-readable reason (one of 133 documented at https://oxy.so/developers/docs/peable/errors/, or a card network's decline code on a `card_error`)."
+                "description": "The machine-readable reason (one of 136 documented at https://oxy.so/developers/docs/peable/errors/, or a card network's decline code on a `card_error`)."
               },
               "decline_code": {
                 "type": "string",
@@ -71825,6 +72459,26 @@
             "created": 1793750400
           }
         ]
+      },
+      "ImmediatePerformanceAcceptance": {
+        "type": "object",
+        "properties": {
+          "terms_version": {
+            "type": "string",
+            "description": "The merchant's terms reference the payer accepted."
+          },
+          "accepted_at": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "When the payer gave it."
+          }
+        },
+        "required": [
+          "terms_version",
+          "accepted_at"
+        ],
+        "additionalProperties": false
       },
       "Invoice": {
         "type": "object",
@@ -75163,6 +75817,17 @@
               "null"
             ]
           },
+          "credit_grant": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PriceCreditGrant"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Peable extension (ADR 0027 D6): the credits it grants the buyer when paid; `null` when none."
+          },
           "nickname": {
             "type": [
               "string",
@@ -75202,6 +75867,7 @@
           "recurring",
           "tax_behavior",
           "lookup_key",
+          "credit_grant",
           "nickname",
           "metadata",
           "created"
@@ -75230,11 +75896,79 @@
             },
             "tax_behavior": "inclusive",
             "lookup_key": "plus_monthly",
+            "credit_grant": null,
             "nickname": "Plus, monthly",
             "metadata": {},
             "created": 1793750400
           }
         ]
+      },
+      "PriceCreditGrant": {
+        "type": "object",
+        "properties": {
+          "credit_type": {
+            "type": "string",
+            "description": "The credit type (`crtyp_…`) it grants."
+          },
+          "amount": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Units granted per unit sold (× the quantity bought)."
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "paid",
+              "promotional"
+            ]
+          },
+          "expires_after": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "interval": {
+                    "type": "string",
+                    "enum": [
+                      "day",
+                      "week",
+                      "month",
+                      "year"
+                    ]
+                  },
+                  "interval_count": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "interval",
+                  "interval_count"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long the granted credits last, from the payment (a recurring price: from its period's start). `null`: a one-time price's never lapse, a recurring price's lapse at the period's end."
+          },
+          "priority": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "The grants' spending priority: the lower is spent first."
+          }
+        },
+        "required": [
+          "credit_type",
+          "amount",
+          "category",
+          "expires_after",
+          "priority"
+        ],
+        "additionalProperties": false
       },
       "PriceCurrencyOption": {
         "type": "object",
@@ -75552,6 +76286,51 @@
           },
           "entitlement_feature": {
             "$ref": "#/components/schemas/EntitlementFeature"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$",
+                "description": "A non-negative whole number, as an integer string."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What this product grants of a `quantity` feature, per unit bought; `null` for a `boolean` feature."
+          },
+          "duration": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "interval": {
+                    "type": "string",
+                    "enum": [
+                      "day",
+                      "week",
+                      "month",
+                      "year"
+                    ]
+                  },
+                  "interval_count": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "interval",
+                  "interval_count"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long a ONE-TIME purchase of this product grants the feature, from the paid time (a 30-day pass is `{interval: 'day', interval_count: 30}`). `null`: only while a subscription to the product is active. A subscription grants while it is `trialing`, `active` or `past_due` either way."
           }
         },
         "required": [
@@ -75559,7 +76338,9 @@
           "object",
           "livemode",
           "product",
-          "entitlement_feature"
+          "entitlement_feature",
+          "value",
+          "duration"
         ],
         "additionalProperties": false,
         "examples": [
@@ -75575,9 +76356,13 @@
               "lookup_key": "mention_plus",
               "name": "Mention Plus",
               "active": true,
+              "value_type": "boolean",
+              "combination": null,
               "metadata": {},
               "created": 1793750400
-            }
+            },
+            "value": null,
+            "duration": null
           }
         ]
       },
@@ -76674,6 +77459,20 @@
               "send_invoice"
             ]
           },
+          "withdrawable_until": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "description": "Unix seconds."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Until when the customer may withdraw (the EU 14-day right, ADR 0027 D9): the portal offers it with every configuration. `null` when it is not, or no longer, open."
+          },
           "items": {
             "type": "array",
             "items": {
@@ -76737,6 +77536,7 @@
           "cancel_at",
           "trial_end",
           "collection_method",
+          "withdrawable_until",
           "items"
         ],
         "additionalProperties": false
@@ -84380,6 +85180,138 @@
             "created": 1793750000,
             "updated_at": 1793750000,
             "secret": "whsec_9f4a7d3e0193b8f2c1a87d3e9f4a7d3e"
+          }
+        ]
+      },
+      "Withdrawal": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "object": {
+            "type": "string",
+            "const": "withdrawal"
+          },
+          "livemode": {
+            "type": "boolean",
+            "description": "`true` in live mode, `false` in test mode."
+          },
+          "subscription": {
+            "description": "The subscription (`sub_…`) withdrawn from, now cancelled; `null` for a one-time purchase.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checkout_session": {
+            "description": "The one-time purchase (`cs_…`) withdrawn from; `null` for a subscription.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payment_intent": {
+            "type": "string",
+            "description": "The payment (`pi_…`) refunded."
+          },
+          "invoice": {
+            "description": "A subscription's first paid invoice (`in_…`), the one credited.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "credit_note": {
+            "description": "The credit note (`cn_…`) issued against `invoice`; `null` for a one-time purchase or a zero refund.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "refund": {
+            "description": "The refund (`re_…`); its own `status` says whether the money went back. `null` when nothing is owed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "amount": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "What is refunded, in `currency`: pro rata for the time not yet served when `immediate_performance` is set, the whole payment otherwise; less anything already refunded on it."
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "FAIR",
+              "EUR",
+              "USD",
+              "GBP",
+              "CHF",
+              "SEK",
+              "NOK",
+              "DKK",
+              "PLN",
+              "CZK",
+              "CAD",
+              "AUD",
+              "JPY"
+            ],
+            "description": "Uppercase ISO 4217 code, or `FAIR`."
+          },
+          "immediate_performance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImmediatePerformanceAcceptance"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The payer's immediate-performance request the refund was computed with."
+          },
+          "created": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "When the payer withdrew."
+          }
+        },
+        "required": [
+          "id",
+          "object",
+          "livemode",
+          "subscription",
+          "checkout_session",
+          "payment_intent",
+          "invoice",
+          "credit_note",
+          "refund",
+          "amount",
+          "currency",
+          "immediate_performance",
+          "created"
+        ],
+        "additionalProperties": false,
+        "examples": [
+          {
+            "id": "wdr_0193b8f2c1a87d3e9f60",
+            "object": "withdrawal",
+            "livemode": false,
+            "subscription": "sub_0193b8f2c1a87d3e9f4b",
+            "checkout_session": null,
+            "payment_intent": "pi_0193b8f2c1a87d3e9f4c",
+            "invoice": "in_0193b8f2c1a87d3e9f4d",
+            "credit_note": "cn_0193b8f2c1a87d3e9f4e",
+            "refund": "re_0193b8f2c1a87d3e9f4f",
+            "amount": "766",
+            "currency": "EUR",
+            "immediate_performance": {
+              "terms_version": "2026-12-01",
+              "accepted_at": 1793750400
+            },
+            "created": 1793923200
           }
         ]
       }

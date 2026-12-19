@@ -93,6 +93,17 @@ describe('what a proposal says it does', () => {
     ).toBe('Grant feature feat_plus with prod_plus');
     expect(
       describeProposal({
+        kind: 'attach_feature',
+        target: 'prod_pass',
+        request: {
+          entitlement_feature: 'feat_seats',
+          value: '5',
+          duration: { interval: 'day', interval_count: 30 },
+        },
+      }),
+    ).toBe('Grant feature feat_seats with prod_pass (value 5 · 30 days per purchase)');
+    expect(
+      describeProposal({
         kind: 'detach_feature',
         target: 'prod_plus',
         request: { product_feature: 'prodft_1' },

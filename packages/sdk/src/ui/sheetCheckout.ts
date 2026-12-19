@@ -236,7 +236,8 @@ export function paymentInFlight(intent: PaymentIntent | null | undefined): boole
  * The sheet asks for an email when the session has none, a shipping address
  * ONLY when the session collects one (`shipping_address_collection`), and a
  * billing country when tax or the merchant needs it. Phone numbers, tax ids,
- * custom fields, terms consent and `setup` mode are the hosted page's:
+ * custom fields, consent (terms, and the EU immediate-performance request of
+ * ADR 0027 D9) and `setup` mode are the hosted page's:
  * `unsupported` names the first such need, and the sheet offers that page
  * instead of guessing.
  */
@@ -259,7 +260,8 @@ export function sessionCollection(session: CheckoutSessionPublic): SessionCollec
           ? 'tax_id'
           : session.custom_fields.some((field) => !field.optional)
             ? 'custom_fields'
-            : session.consent_collection?.terms_of_service === 'required'
+            : session.consent_collection?.terms_of_service === 'required' ||
+                session.consent_collection?.immediate_performance
               ? 'terms'
               : baseUnits(session.amount_total) === null
                 ? 'amount'

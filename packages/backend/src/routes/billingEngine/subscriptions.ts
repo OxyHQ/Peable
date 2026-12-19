@@ -13,6 +13,7 @@ import {
   resumeSubscriptionParams,
   updateSubscriptionItemParams,
   updateSubscriptionParams,
+  withdrawParams,
 } from '@peable.to/contracts';
 import { findPriceForMerchant } from '../../db/catalog/priceRepository';
 import { findCustomerForMerchant } from '../../db/customers/customerRepository';
@@ -46,6 +47,7 @@ import {
   resumeSubscription,
   updateSubscription,
 } from '../../services/billingEngine/subscriptions';
+import { toWithdrawalDTO, withdrawSubscription } from '../../services/billingEngine/withdrawals';
 import type { CatalogRoute } from '../catalogRoutes';
 import type { CatalogActor } from '../../services/catalog/catalogReview';
 import { rowInScope, subscriptionsInScope } from '../../db/appScope';
@@ -218,6 +220,14 @@ async function resume(req: Request, res: Response, merchant: MerchantRow) {
     ...(body.proration_behavior ? { prorationBehavior: body.proration_behavior } : {}),
   });
   await answer(res, merchant, row.publicId, body.expand);
+}
+
+/** The EU right of withdrawal (ADR 0027 D9): cancel now, refund, credit note. */
+async function withdraw(req: Request, res: Response, merchant: MerchantRow) {
+  const id = idParam(req, res);
+  if (!id) return;
+  if (!parseBody(req, res, withdrawParams)) return;
+  res.status(200).json(toWithdrawalDTO(await withdrawSubscription(merchant, id)));
 }
 
 async function list(
@@ -409,6 +419,7 @@ export const SUBSCRIPTION_ROUTES: readonly CatalogRoute[] = [
   { method: 'post', path: '/subscriptions/:id', core: update },
   { method: 'delete', path: '/subscriptions/:id', core: cancel },
   { method: 'post', path: '/subscriptions/:id/resume', core: resume },
+  { method: 'post', path: '/subscriptions/:id/withdraw', core: withdraw },
   { method: 'post', path: '/subscription_items', core: createItem },
   { method: 'get', path: '/subscription_items', core: listItems },
   { method: 'get', path: '/subscription_items/:id', core: retrieveItem },

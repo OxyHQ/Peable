@@ -205,4 +205,10 @@ export const ERROR_CODE_DESCRIPTIONS: Readonly<Record<ErrorCode, string>> = {
   membership_unavailable:
     'Oxy could not be asked what the signed-in person may do on this application or account; retry.',
   session_invalid: 'Oxy no longer accepts the signed-in session; sign in again.',
+  withdrawal_window_closed:
+    'The 14-day right of withdrawal has lapsed: it runs from the first paid invoice of a subscription, or from the payment of a one-time purchase (ADR 0027 D9).',
+  withdrawal_waived:
+    'The payer asked for immediate performance and acknowledged losing the right of withdrawal, so a delivered one-time purchase cannot be withdrawn from (ADR 0027 D9).',
+  withdrawal_refund_unavailable:
+    'The payment cannot be refunded through Peable: it was made in FairCoin, which the merchant refunds from its own wallet, or outside Peable. Cancel the subscription and issue a credit note instead.',
 };

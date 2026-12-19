@@ -72,6 +72,22 @@ export function toPriceDTO(row: PriceRow): Price {
         : null,
     tax_behavior: row.taxBehavior,
     lookup_key: row.lookupKey,
+    credit_grant: row.creditGrant
+      ? {
+          credit_type: row.creditGrant.creditTypePublicId,
+          amount: row.creditGrant.amount,
+          category: row.creditGrant.category,
+          expires_after:
+            row.creditGrant.expiresAfterInterval !== null &&
+            row.creditGrant.expiresAfterIntervalCount !== null
+              ? {
+                  interval: row.creditGrant.expiresAfterInterval,
+                  interval_count: row.creditGrant.expiresAfterIntervalCount,
+                }
+              : null,
+          priority: row.creditGrant.priority,
+        }
+      : null,
     nickname: row.nickname,
     metadata: row.metadata,
     created: toUnix(row.createdAt),

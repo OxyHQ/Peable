@@ -1,14 +1,14 @@
-import { and, asc, eq, gt, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { uuidv7 } from '@oxy.so/db';
 import type { CreditGrantCategory, CreditGrantSourceType } from '@peable.to/shared-types';
-import { creditGrants, creditTypes } from '../schema';
+import { creditGrants, creditTypes, refunds } from '../schema';
 import type { DatabaseOrTransaction } from '../postgres';
 import { keyset, type KeysetPage } from '../keyset';
 import { creditGrantsInScope, creditTypesInScope } from '../appScope';
 import type { AppScope } from '../../lib/appScope';
 import { merchantLivemodeOf } from '../merchants/merchantLivemode';
 import { mergedMetadata, metadataWithinLimit, type MetadataPatch } from '../metadata';
-import { nowMs, requiredPublicIdOf } from './columns';
+import { nowMs, publicIdOf, requiredPublicIdOf } from './columns';
 
 /**
  * Reads and writes for billing credits (ADR 0027 D6): credit types, credit
@@ -142,8 +142,15 @@ export interface CreditGrantRow {
   readonly priority: number;
   readonly name: string | null;
   readonly sourceType: CreditGrantSourceType;
+  /** The paid line that granted it, and its invoice or session (public ids), per `sourceType`. */
+  readonly sourceInvoicePublicId: string | null;
+  readonly sourceInvoiceLineItemPublicId: string | null;
+  readonly sourceCheckoutSessionPublicId: string | null;
+  readonly sourceCheckoutSessionLineItemPublicId: string | null;
   readonly metadata: Record<string, string>;
   readonly voidedAt: Date | null;
+  /** What a refund or credit note took back, a canonical integer string (`'0'`: none). */
+  readonly amountVoided: string;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }
@@ -165,34 +172,147 @@ const CREDIT_GRANT_COLUMNS = {
   priority: creditGrants.priority,
   name: creditGrants.name,
   sourceType: sql<CreditGrantSourceType>`${creditGrants.sourceType}`,
+  sourceInvoicePublicId: sql<string | null>`(${sql.raw(
+    `select i.public_id from invoice_line_items il join invoices i on i.id = il.invoice_id where il.id = "${CG}"."source_invoice_line_item_id"`,
+  )})`,
+  sourceInvoiceLineItemPublicId: publicIdOf(
+    'invoice_line_items',
+    CG,
+    'source_invoice_line_item_id',
+  ),
+  sourceCheckoutSessionPublicId: sql<string | null>`(${sql.raw(
+    `select cs.public_id from checkout_session_line_items li join checkout_sessions cs on cs.id = li.session_id where li.id = "${CG}"."source_checkout_session_line_item_id"`,
+  )})`,
+  sourceCheckoutSessionLineItemPublicId: publicIdOf(
+    'checkout_session_line_items',
+    CG,
+    'source_checkout_session_line_item_id',
+  ),
   metadata: creditGrants.metadata,
   voidedAt: creditGrants.voidedAt,
+  amountVoided: creditGrants.amountVoided,
   createdAt: creditGrants.createdAt,
   updatedAt: creditGrants.updatedAt,
 } as const;
 
+export interface NewCreditGrant {
+  readonly publicId: string;
+  readonly merchantId: string;
+  readonly customerId: string;
+  readonly creditTypeId: string;
+  readonly amount: string;
+  readonly category: CreditGrantCategory;
+  readonly effectiveAt: Date;
+  readonly expiresAt: Date | null;
+  readonly priority: number;
+  readonly name: string | null;
+  readonly sourceType: CreditGrantSourceType;
+  readonly metadata: Record<string, string>;
+}
+
 export async function insertCreditGrant(
   db: DatabaseOrTransaction,
-  params: {
-    readonly publicId: string;
-    readonly merchantId: string;
-    readonly customerId: string;
-    readonly creditTypeId: string;
-    readonly amount: string;
-    readonly category: CreditGrantCategory;
-    readonly effectiveAt: Date;
-    readonly expiresAt: Date | null;
-    readonly priority: number;
-    readonly name: string | null;
-    readonly sourceType: CreditGrantSourceType;
-    readonly metadata: Record<string, string>;
-  },
+  params: NewCreditGrant,
 ): Promise<CreditGrantRow> {
   const [row] = await db
     .insert(creditGrants)
     .values({ id: uuidv7(), ...params })
     .returning(CREDIT_GRANT_COLUMNS);
   if (!row) throw new Error('credit grant insert returned no row');
+  return row;
+}
+
+/**
+ * Insert the grant a paid line makes (ADR 0027 D6): `null` when that line
+ * already granted — its source reference is unique, so a retried completion or
+ * a replayed payment event grants nothing twice.
+ */
+export async function insertPaidLineCreditGrant(
+  db: DatabaseOrTransaction,
+  params: Omit<NewCreditGrant, 'sourceType'> & {
+    readonly source:
+      | { readonly type: 'invoice_line_item'; readonly lineId: string }
+      | { readonly type: 'checkout_session_line_item'; readonly lineId: string };
+  },
+): Promise<CreditGrantRow | null> {
+  const { source, ...fields } = params;
+  const [row] = await db
+    .insert(creditGrants)
+    .values({
+      id: uuidv7(),
+      ...fields,
+      sourceType: source.type,
+      ...(source.type === 'invoice_line_item'
+        ? { sourceInvoiceLineItemId: source.lineId }
+        : { sourceCheckoutSessionLineItemId: source.lineId }),
+    })
+    .onConflictDoNothing()
+    .returning(CREDIT_GRANT_COLUMNS);
+  return row ?? null;
+}
+
+/** The grants made by these paid lines, LOCKED in id order (the spending lock's order). */
+export async function lockGrantsOfPaidLines(
+  db: DatabaseOrTransaction,
+  source:
+    | { readonly type: 'invoice_line_item'; readonly lineIds: readonly string[] }
+    | { readonly type: 'checkout_session_line_item'; readonly lineIds: readonly string[] },
+): Promise<CreditGrantRow[]> {
+  if (source.lineIds.length === 0) return [];
+  const column =
+    source.type === 'invoice_line_item'
+      ? creditGrants.sourceInvoiceLineItemId
+      : creditGrants.sourceCheckoutSessionLineItemId;
+  return db
+    .select(CREDIT_GRANT_COLUMNS)
+    .from(creditGrants)
+    .where(inArray(column, [...source.lineIds]))
+    .orderBy(asc(creditGrants.id))
+    .for('update');
+}
+
+/**
+ * A grant's unconsumed rest, read in a statement AFTER its lock was taken (the
+ * spending rule, see `lockSpendableGrants`): `amount` − voided − settled and
+ * debited − held by its still-held reservations. A hold counts until its
+ * reservation leaves `held`: credits in flight are not unconsumed.
+ */
+export async function unconsumedOfGrants(
+  db: DatabaseOrTransaction,
+  grantIds: readonly string[],
+): Promise<Map<string, bigint>> {
+  const unconsumed = new Map<string, bigint>();
+  if (grantIds.length === 0) return unconsumed;
+  const rows = await db.execute<{ id: string; rest: string }>(sql`
+    select g.id, (g.amount::numeric - g.amount_voided::numeric
+      - coalesce((select sum(t.amount::numeric) from credit_balance_transactions t where t.credit_grant_id = g.id and t.type in ('settlement', 'debit')), 0)
+      - coalesce((select sum(t.amount::numeric) from credit_balance_transactions t join credit_reservations r on r.id = t.credit_reservation_id where t.credit_grant_id = g.id and t.type = 'reservation' and r.status = 'held'), 0)
+    )::text as rest
+    from ${creditGrants} g
+    where g.id in (${sql.join(
+      grantIds.map((id) => sql`${id}`),
+      sql`, `,
+    )})`);
+  for (const row of rows) unconsumed.set(row.id, BigInt(row.rest));
+  return unconsumed;
+}
+
+/** Take `amountVoided` (the new total) and, on a full refund, `voidedAt`. */
+export async function setCreditGrantVoided(
+  db: DatabaseOrTransaction,
+  id: string,
+  patch: { readonly amountVoided: bigint; readonly voidedAt?: Date | undefined },
+): Promise<CreditGrantRow> {
+  const [row] = await db
+    .update(creditGrants)
+    .set({
+      amountVoided: patch.amountVoided.toString(),
+      ...(patch.voidedAt !== undefined ? { voidedAt: patch.voidedAt } : {}),
+      updatedAt: nowMs,
+    })
+    .where(eq(creditGrants.id, id))
+    .returning(CREDIT_GRANT_COLUMNS);
+  if (!row) throw new Error('a locked credit grant vanished');
   return row;
 }
 
@@ -292,8 +412,8 @@ export interface CreditTypeBalance {
  * with no grant), over the grants LIVE at `now` — effective (`effective_at <=
  * now`), not lapsed (`expires_at` null or after now) and not voided:
  *
- *   ledger    = Σ (amount − settled and debited from it)
- *   available = Σ (amount − settled and debited from it − held on it)
+ *   ledger    = Σ (amount − voided − settled and debited from it)
+ *   available = Σ (amount − voided − settled and debited from it − held on it)
  *
  * where a hold counts while its reservation is `held` AND its `expires_at` is
  * after `now`, so a lapsed hold is back before the sweep records it. A grant
@@ -321,7 +441,8 @@ export async function liveCreditBalances(
     or(isNull(creditGrants.expiresAt), gt(creditGrants.expiresAt, params.now)),
   );
   // Raw and table-qualified: the outer `credit_grants` row is the grant.
-  const settled = sql`coalesce((select sum(t.amount::numeric) from credit_balance_transactions t where t.credit_grant_id = "credit_grants"."id" and t.type in ('settlement', 'debit')), 0)`;
+  // What was spent from it, and what a refund or credit note voided from it.
+  const settled = sql`(coalesce((select sum(t.amount::numeric) from credit_balance_transactions t where t.credit_grant_id = "credit_grants"."id" and t.type in ('settlement', 'debit')), 0) + "credit_grants"."amount_voided"::numeric)`;
   const held = sql`coalesce((select sum(t.amount::numeric) from credit_balance_transactions t join credit_reservations r on r.id = t.credit_reservation_id where t.credit_grant_id = "credit_grants"."id" and t.type = 'reservation' and r.status = 'held' and r.expires_at > ${params.now.toISOString()}::timestamptz), 0)`;
   const granted = sql`exists (select 1 from ${creditGrants} where ${and(
     eq(creditGrants.customerId, params.customerId),
@@ -358,4 +479,22 @@ export async function findCreditTypeByRefForMerchant(
     .from(creditTypes)
     .where(and(eq(creditTypes.merchantId, merchantId), eq(creditTypes.lookupKey, ref)));
   return row ?? null;
+}
+
+// ---- What a payment gave back (read only) -----------------------------------------------
+
+/**
+ * The SUCCEEDED refunds of a payment: what went back to the payer, which is
+ * what voids the credits it bought. Read here so no money module reads credits
+ * and no credit write touches a money row.
+ */
+export async function succeededRefundsOf(
+  db: DatabaseOrTransaction,
+  paymentIntentId: string,
+): Promise<{ id: string; externalRef: string | null; amount: bigint }[]> {
+  const rows = await db
+    .select({ id: refunds.id, externalRef: refunds.externalRef, amount: refunds.amount })
+    .from(refunds)
+    .where(and(eq(refunds.paymentIntentId, paymentIntentId), eq(refunds.status, 'succeeded')));
+  return rows.map((row) => ({ ...row, amount: BigInt(row.amount) }));
 }

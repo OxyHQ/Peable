@@ -1,4 +1,10 @@
-import type { CatalogChangeProposal, Price } from '@peable.to/shared-types';
+import {
+  type CatalogChangeProposal,
+  type Price,
+  RECURRING_INTERVALS,
+  type RecurringInterval,
+} from '@peable.to/shared-types';
+import { describeTerms } from '../billing/featureAttach';
 import { t } from '../i18n';
 import { formatPriceLabel } from './productForm';
 
@@ -35,6 +41,19 @@ export function approvalBlock(
 }
 
 const text = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+
+/** A proposed attachment's `duration`, when the frozen request carries a well-formed one. */
+function durationOf(
+  value: unknown,
+): { interval: RecurringInterval; interval_count?: number } | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const { interval, interval_count } = value as { interval?: unknown; interval_count?: unknown };
+  if (!RECURRING_INTERVALS.includes(interval as RecurringInterval)) return null;
+  return {
+    interval: interval as RecurringInterval,
+    ...(typeof interval_count === 'number' ? { interval_count } : {}),
+  };
+}
 
 /** A proposed price, as the price list reads it: `4.99 EUR / month`. */
 function proposedPriceLabel(request: Record<string, unknown>): string {
@@ -107,11 +126,17 @@ export function describeProposal(
       }
       return t('catalogReview.change.product', { product: target, changes: parts.join(', ') });
     }
-    case 'attach_feature':
-      return t('catalogReview.change.attach', {
+    case 'attach_feature': {
+      const terms = describeTerms({
+        value: text(request.value),
+        duration: durationOf(request.duration),
+      });
+      return t(terms ? 'catalogReview.change.attachTerms' : 'catalogReview.change.attach', {
         feature: text(request.entitlement_feature) ?? '',
         product: target,
+        ...(terms ? { terms } : {}),
       });
+    }
     case 'detach_feature':
       return t('catalogReview.change.detach', {
         attachment: text(request.product_feature) ?? '',

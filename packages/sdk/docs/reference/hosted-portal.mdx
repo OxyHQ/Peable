@@ -16,6 +16,7 @@ generated: "by bun run generate:api-docs from docs/openapi.json; do not edit"
 | [`POST /v1/billing_portal/public/{token}/payment_method_update`](#begin-a-card-update-from-the-portal) | Begin a card update from the portal |
 | [`POST /v1/billing_portal/public/{token}/payment_method_update/complete`](#finish-a-card-update-from-the-portal) | Finish a card update from the portal |
 | [`POST /v1/billing_portal/public/{token}/renew`](#undo-a-cancellation-at-period-end) | Undo a cancellation at period end |
+| [`POST /v1/billing_portal/public/{token}/withdraw`](#withdraw-from-a-subscription-from-the-portal) | Withdraw from a subscription from the portal |
 
 ## Retrieve the hosted portal
 
@@ -187,6 +188,33 @@ Errors answer the error envelope with the HTTP status and `error.type` of the fa
 `POST /v1/billing_portal/public/{token}/renew`
 
 Answers the portal as it now is.
+
+- **Authentication:** None. A payer-facing route, authorised by the unguessable id or client secret it is called with.
+
+**Parameters**
+
+| Name | In | Type | Description |
+| --- | --- | --- | --- |
+| `token` **required** | path | string | The portal session token (from the session `url`). |
+| `Peable-Version` | header | string | The wire date the caller was written against. Only `2026-11-03` exists. |
+
+**Request body** (`application/json`)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `subscription` **required** | string | 1–255 characters. |
+
+**Response `200`**
+
+Returns [PublicPortalSession](/reference/objects/public-portal-session).
+
+Errors answer the error envelope with the HTTP status and `error.type` of the failure ([error codes](/errors)).
+
+## Withdraw from a subscription from the portal
+
+`POST /v1/billing_portal/public/{token}/withdraw`
+
+The customer's EU right of withdrawal while `withdrawable_until` is open, whatever the configuration (`POST /v1/subscriptions/{id}/withdraw`). Answers the portal as it now is.
 
 - **Authentication:** None. A payer-facing route, authorised by the unguessable id or client secret it is called with.
 

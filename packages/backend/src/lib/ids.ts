@@ -56,6 +56,8 @@ export function newId(
     // ... credit reservations and the credit ledger (slice 2).
     | 'crres'
     | 'crbt'
+    // The EU right of withdrawal (ADR 0027 D9).
+    | 'wdr'
     | 'bpc'
     | 'bps'
     | 'evt'

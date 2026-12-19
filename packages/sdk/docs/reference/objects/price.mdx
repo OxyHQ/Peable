@@ -31,6 +31,7 @@ Object type: `price`.
 | `recurring` | [PriceRecurring](/reference/objects/price-recurring) \| null | `null` exactly when `type` is `one_time`. |
 | `tax_behavior` | string | Whether the price includes tax (Peable Tax). `unspecified` defers to the merchant default; once `inclusive` or `exclusive` it never changes. |
 | `lookup_key` | string \| null | The merchant's own stable name for this price, unique among its prices (per mode): retrieve the current price of a plan with `lookup_keys[]`. |
+| `credit_grant` | [PriceCreditGrant](/reference/objects/price-credit-grant) \| null | Peable extension (ADR 0027 D6): the credits it grants the buyer when paid; `null` when none. |
 | `nickname` | string \| null |  |
 | `metadata` | map of string | Your own key/value pairs: at most 50 keys, keys ≤ 40 characters, values ≤ 500. |
 | `created` | integer | Unix seconds. |
@@ -65,6 +66,7 @@ Each is an id unless you ask for the object with `expand[]`; expansion resolves 
   },
   "tax_behavior": "inclusive",
   "lookup_key": "plus_monthly",
+  "credit_grant": null,
   "nickname": "Plus, monthly",
   "metadata": {},
   "created": 1793750400

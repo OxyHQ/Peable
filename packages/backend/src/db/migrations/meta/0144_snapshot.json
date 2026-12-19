@@ -1,5 +1,5 @@
 {
-  "id": "a8e7690a-f357-4af4-958f-395374f5e6ba",
+  "id": "3a517afd-249d-4c0f-bf30-ddc69713231c",
   "prevId": "43731306-e1b0-4a3c-b47f-d267a3a8a9db",
   "version": "7",
   "dialect": "postgresql",
@@ -5091,12 +5091,6 @@
           "notNull": true,
           "default": "'{}'::jsonb"
         },
-        "app": {
-          "name": "app",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -5130,34 +5124,6 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "credit_types_merchant_id_app_idx": {
-          "name": "credit_types_merchant_id_app_idx",
-          "columns": [
-            {
-              "expression": "merchant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "app",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"credit_types\".\"app\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -5206,10 +5172,6 @@
       },
       "policies": {},
       "checkConstraints": {
-        "credit_types_app_check": {
-          "name": "credit_types_app_check",
-          "value": "app is null or app ~ '^[a-z][a-z0-9_]{1,31}$'"
-        },
         "credit_types_lookup_key_check": {
           "name": "credit_types_lookup_key_check",
           "value": "lookup_key ~ '^[A-Za-z0-9_.:-]{1,80}$'"
@@ -7294,6 +7256,150 @@
         "idempotency_keys_in_progress_has_lease_check": {
           "name": "idempotency_keys_in_progress_has_lease_check",
           "value": "(\"idempotency_keys\".\"status\" = 'in_progress') = (\"idempotency_keys\".\"lease_expires_at\" is not null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.immediate_performance_consents": {
+      "name": "immediate_performance_consents",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "merchant_id": {
+          "name": "merchant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "checkout_session_id": {
+          "name": "checkout_session_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "payment_intent_id": {
+          "name": "payment_intent_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "subscription_id": {
+          "name": "subscription_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "terms_version": {
+          "name": "terms_version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "accepted_at": {
+          "name": "accepted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "date_trunc('milliseconds', now())"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "immediate_performance_consents_merchant_id_merchants_id_fk": {
+          "name": "immediate_performance_consents_merchant_id_merchants_id_fk",
+          "tableFrom": "immediate_performance_consents",
+          "tableTo": "merchants",
+          "columnsFrom": [
+            "merchant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "immediate_performance_consents_checkout_session_id_checkout_sessions_id_fk": {
+          "name": "immediate_performance_consents_checkout_session_id_checkout_sessions_id_fk",
+          "tableFrom": "immediate_performance_consents",
+          "tableTo": "checkout_sessions",
+          "columnsFrom": [
+            "checkout_session_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "immediate_performance_consents_payment_intent_id_payment_intents_id_fk": {
+          "name": "immediate_performance_consents_payment_intent_id_payment_intents_id_fk",
+          "tableFrom": "immediate_performance_consents",
+          "tableTo": "payment_intents",
+          "columnsFrom": [
+            "payment_intent_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "immediate_performance_consents_subscription_fkey": {
+          "name": "immediate_performance_consents_subscription_fkey",
+          "tableFrom": "immediate_performance_consents",
+          "tableTo": "subscriptions",
+          "columnsFrom": [
+            "subscription_id",
+            "merchant_id"
+          ],
+          "columnsTo": [
+            "id",
+            "merchant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "immediate_performance_consents_checkout_session_key": {
+          "name": "immediate_performance_consents_checkout_session_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "checkout_session_id"
+          ]
+        },
+        "immediate_performance_consents_payment_intent_key": {
+          "name": "immediate_performance_consents_payment_intent_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "payment_intent_id"
+          ]
+        },
+        "immediate_performance_consents_subscription_key": {
+          "name": "immediate_performance_consents_subscription_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "subscription_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "immediate_performance_consents_terms_version_check": {
+          "name": "immediate_performance_consents_terms_version_check",
+          "value": "terms_version ~ '^[A-Za-z0-9._-]{1,80}$'"
         }
       },
       "isRLSEnabled": false
@@ -12696,12 +12802,6 @@
           "notNull": true,
           "default": "'[]'::jsonb"
         },
-        "app": {
-          "name": "app",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -12735,34 +12835,6 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "products_merchant_id_app_idx": {
-          "name": "products_merchant_id_app_idx",
-          "columns": [
-            {
-              "expression": "merchant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "app",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"products\".\"app\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -12818,10 +12890,6 @@
       },
       "policies": {},
       "checkConstraints": {
-        "products_app_check": {
-          "name": "products_app_check",
-          "value": "app is null or app ~ '^[a-z][a-z0-9_]{1,31}$'"
-        },
         "products_name_check": {
           "name": "products_name_check",
           "value": "char_length(name) between 1 and 250"
@@ -20442,6 +20510,265 @@
         "webhook_endpoints_previous_secret_agrees_check": {
           "name": "webhook_endpoints_previous_secret_agrees_check",
           "value": "(\"webhook_endpoints\".\"previous_secret\" is null) = (\"webhook_endpoints\".\"previous_secret_expires_at\" is null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.withdrawals": {
+      "name": "withdrawals",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "public_id": {
+          "name": "public_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "merchant_id": {
+          "name": "merchant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "subscription_id": {
+          "name": "subscription_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "checkout_session_id": {
+          "name": "checkout_session_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "payment_intent_id": {
+          "name": "payment_intent_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "invoice_id": {
+          "name": "invoice_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "credit_note_id": {
+          "name": "credit_note_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "refund_id": {
+          "name": "refund_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "amount": {
+          "name": "amount",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "currency": {
+          "name": "currency",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "terms_version": {
+          "name": "terms_version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "accepted_at": {
+          "name": "accepted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "requested_at": {
+          "name": "requested_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "date_trunc('milliseconds', now())"
+        }
+      },
+      "indexes": {
+        "withdrawals_merchant_id_id_idx": {
+          "name": "withdrawals_merchant_id_id_idx",
+          "columns": [
+            {
+              "expression": "merchant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "withdrawals_merchant_id_merchants_id_fk": {
+          "name": "withdrawals_merchant_id_merchants_id_fk",
+          "tableFrom": "withdrawals",
+          "tableTo": "merchants",
+          "columnsFrom": [
+            "merchant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "withdrawals_checkout_session_id_checkout_sessions_id_fk": {
+          "name": "withdrawals_checkout_session_id_checkout_sessions_id_fk",
+          "tableFrom": "withdrawals",
+          "tableTo": "checkout_sessions",
+          "columnsFrom": [
+            "checkout_session_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "withdrawals_payment_intent_id_payment_intents_id_fk": {
+          "name": "withdrawals_payment_intent_id_payment_intents_id_fk",
+          "tableFrom": "withdrawals",
+          "tableTo": "payment_intents",
+          "columnsFrom": [
+            "payment_intent_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "withdrawals_invoice_id_invoices_id_fk": {
+          "name": "withdrawals_invoice_id_invoices_id_fk",
+          "tableFrom": "withdrawals",
+          "tableTo": "invoices",
+          "columnsFrom": [
+            "invoice_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "withdrawals_credit_note_id_credit_notes_id_fk": {
+          "name": "withdrawals_credit_note_id_credit_notes_id_fk",
+          "tableFrom": "withdrawals",
+          "tableTo": "credit_notes",
+          "columnsFrom": [
+            "credit_note_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "withdrawals_refund_id_refunds_id_fk": {
+          "name": "withdrawals_refund_id_refunds_id_fk",
+          "tableFrom": "withdrawals",
+          "tableTo": "refunds",
+          "columnsFrom": [
+            "refund_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "withdrawals_subscription_fkey": {
+          "name": "withdrawals_subscription_fkey",
+          "tableFrom": "withdrawals",
+          "tableTo": "subscriptions",
+          "columnsFrom": [
+            "subscription_id",
+            "merchant_id"
+          ],
+          "columnsTo": [
+            "id",
+            "merchant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "withdrawals_public_id_key": {
+          "name": "withdrawals_public_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "public_id"
+          ]
+        },
+        "withdrawals_subscription_key": {
+          "name": "withdrawals_subscription_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "subscription_id"
+          ]
+        },
+        "withdrawals_checkout_session_key": {
+          "name": "withdrawals_checkout_session_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "checkout_session_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "withdrawals_object_check": {
+          "name": "withdrawals_object_check",
+          "value": "(subscription_id is null) <> (checkout_session_id is null) and (subscription_id is null or invoice_id is not null) and (checkout_session_id is null or (invoice_id is null and credit_note_id is null))"
+        },
+        "withdrawals_amount_check": {
+          "name": "withdrawals_amount_check",
+          "value": "amount ~ '^(0|[1-9][0-9]*)$' and (amount = '0') = (refund_id is null)"
+        },
+        "withdrawals_currency_check": {
+          "name": "withdrawals_currency_check",
+          "value": "currency in ('FAIR', 'EUR', 'USD', 'GBP', 'CHF', 'SEK', 'NOK', 'DKK', 'PLN', 'CZK', 'CAD', 'AUD', 'JPY')"
+        },
+        "withdrawals_immediate_performance_check": {
+          "name": "withdrawals_immediate_performance_check",
+          "value": "(terms_version is null) = (accepted_at is null) and (terms_version is null or terms_version ~ '^[A-Za-z0-9._-]{1,80}$')"
         }
       },
       "isRLSEnabled": false

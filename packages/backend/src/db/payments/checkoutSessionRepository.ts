@@ -2,7 +2,6 @@ import { and, asc, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import type { NetworkType } from '@fairco.in/core';
 import type { OxyServiceEnvironment } from '@oxy.so/core/server';
 import type {
-  CheckoutConsent,
   CheckoutCustomerCreation,
   CheckoutCustomerDetails,
   CheckoutLocale,
@@ -18,7 +17,11 @@ import type {
 import { isUniqueViolation, uuidv7 } from '@oxy.so/db';
 import { checkoutSessionLineItems, checkoutSessions, paymentIntents } from '../schema';
 import type { StoredLinePrice } from '../schema/checkout';
-import type { StoredCheckoutCollection, StoredCustomField } from '../schema/payments';
+import type {
+  StoredCheckoutCollection,
+  StoredCheckoutConsent,
+  StoredCustomField,
+} from '../schema/payments';
 import type { AutomaticTaxStatus } from '../schema/valueSets';
 import type { DatabaseOrTransaction, Transaction } from '../postgres';
 import { keyset, type KeysetPage } from '../keyset';
@@ -82,7 +85,7 @@ export interface CheckoutSessionRow {
   readonly shippingDetails: CheckoutShippingDetails | null;
   readonly collection: StoredCheckoutCollection | null;
   readonly customFields: StoredCustomField[];
-  readonly consent: CheckoutConsent | null;
+  readonly consent: StoredCheckoutConsent | null;
   readonly allowPromotionCodes: boolean;
   readonly couponId: string | null;
   readonly couponPublicId: string | null;
@@ -653,7 +656,7 @@ export interface SessionOrderPatch {
   readonly customerDetails?: CheckoutCustomerDetails | null;
   readonly shippingDetails?: CheckoutShippingDetails | null;
   readonly customFields?: readonly StoredCustomField[];
-  readonly consent?: CheckoutConsent | null;
+  readonly consent?: StoredCheckoutConsent | null;
   readonly couponId?: string | null;
   readonly promotionCodeId?: string | null;
   readonly automaticTaxStatus?: AutomaticTaxStatus | null;

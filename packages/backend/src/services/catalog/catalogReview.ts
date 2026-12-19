@@ -203,6 +203,7 @@ const KINDS = {
       createPriceIn(tx, merchant, {
         product: body.product,
         shape: body.shape,
+        creditGrant: body.creditGrant,
         active: body.active ?? true,
         lookupKey: body.lookup_key ?? null,
         transferLookupKey: body.transfer_lookup_key ?? false,
@@ -294,7 +295,13 @@ const KINDS = {
       };
     },
     apply: (tx, merchant, target, body) =>
-      attachProductFeatureIn(tx, merchant, required(target), body.entitlement_feature),
+      attachProductFeatureIn(tx, merchant, required(target), body.entitlement_feature, {
+        value: body.value,
+        duration: body.duration && {
+          interval: body.duration.interval,
+          intervalCount: body.duration.interval_count,
+        },
+      }),
     result: ({ attachment }) => attachment.publicId,
   }),
   detach_feature: kind({

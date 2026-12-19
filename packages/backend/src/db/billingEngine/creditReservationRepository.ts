@@ -27,7 +27,7 @@ import { nowMs, orderedId, requiredPublicIdOf } from './columns';
  *
  * Every movement is a `credit_balance_transactions` row against ONE grant:
  *
- *   remainder(grant) = amount − Σ settlement − Σ debit − Σ reservation of its HELD reservations
+ *   remainder(grant) = amount − amount_voided − Σ settlement − Σ debit − Σ reservation of its HELD reservations
  *
  * A `release` row only records where the rest of a hold went: once a
  * reservation leaves `held`, its `reservation` rows stop counting and only its
@@ -330,7 +330,7 @@ export async function lockSpendableGrants(
 
 export interface SpendableGrant {
   readonly id: string;
-  /** What is left to reserve: `amount` − settled − held, a canonical integer string. */
+  /** What is left to reserve: `amount` − voided − settled − held, a canonical integer string. */
   readonly remainder: string;
 }
 
@@ -354,7 +354,7 @@ export async function spendableGrants(
 ): Promise<SpendableGrant[]> {
   if (grantIds.length === 0) return [];
   const rows = await db.execute<{ id: string; remainder: string }>(sql`
-    select g.id, (g.amount::numeric - ${settledFrom} - ${heldByStatus})::text as remainder
+    select g.id, (g.amount::numeric - g.amount_voided::numeric - ${settledFrom} - ${heldByStatus})::text as remainder
     from ${creditGrants} g
     where g.id in (${sql.join(
       grantIds.map((id) => sql`${id}`),

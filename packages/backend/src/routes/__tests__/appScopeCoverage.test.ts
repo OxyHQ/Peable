@@ -33,7 +33,8 @@ const CONFINED: Readonly<Record<string, string>> = {
   'POST /v1/products/:id': 'another scope product is a 404, before the catalog review',
   'DELETE /v1/products/:id': 'another scope product is a 404',
   'GET /v1/products/search': 'searches with productsInScope',
-  'POST /v1/prices': 'only on a product of the scope; the catalog review still judges it',
+  'POST /v1/prices':
+    'only on a product of the scope, granting only its credit types; the catalog review still judges it',
   'GET /v1/prices': 'lists with pricesInScope',
   'GET /v1/prices/:id': 'another scope price is a 404',
   'POST /v1/prices/:id': 'another scope price is a 404, before the catalog review',

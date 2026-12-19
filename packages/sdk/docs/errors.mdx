@@ -41,7 +41,7 @@ Too many requests (429). Back off and retry.
 
 ## All codes
 
-133 codes, alphabetically. A `card_error` can also carry the card network's own decline code, which is not listed here.
+136 codes, alphabetically. A `card_error` can also carry the card network's own decline code, which is not listed here.
 
 ### `account_invalid`
 
@@ -570,6 +570,18 @@ The webhook endpoint is disabled.
 ### `webhook_endpoint_limit_reached`
 
 The merchant already has the maximum number of webhook endpoints.
+
+### `withdrawal_refund_unavailable`
+
+The payment cannot be refunded through Peable: it was made in FairCoin, which the merchant refunds from its own wallet, or outside Peable. Cancel the subscription and issue a credit note instead.
+
+### `withdrawal_waived`
+
+The payer asked for immediate performance and acknowledged losing the right of withdrawal, so a delivered one-time purchase cannot be withdrawn from (ADR 0027 D9).
+
+### `withdrawal_window_closed`
+
+The 14-day right of withdrawal has lapsed: it runs from the first paid invoice of a subscription, or from the payment of a one-time purchase (ADR 0027 D9).
 
 ### `wrong_seller`
 

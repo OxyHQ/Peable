@@ -1013,8 +1013,36 @@
     {
       "idx": 144,
       "version": "7",
-      "when": 1797647236006,
-      "tag": "0144_app_scopes",
+      "when": 1797642944827,
+      "tag": "0144_eu_withdrawal",
+      "breakpoints": true
+    },
+    {
+      "idx": 145,
+      "version": "7",
+      "when": 1797646610829,
+      "tag": "0145_price_credit_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 146,
+      "version": "7",
+      "when": 1797646610830,
+      "tag": "0146_price_credit_grants_validate",
+      "breakpoints": true
+    },
+    {
+      "idx": 147,
+      "version": "7",
+      "when": 1797647631654,
+      "tag": "0147_entitlement_values_and_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 148,
+      "version": "7",
+      "when": 1797649404389,
+      "tag": "0148_app_scopes",
       "breakpoints": true
     }
   ]

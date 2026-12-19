@@ -266,6 +266,46 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('catalog review (ADR 0027 D11)', () => 
     expect(must(approval).data.object).toMatchObject({ status: 'approved', result: priceId });
   });
 
+  test("a price's credit_grant is frozen in its proposal and applies with it (ADR 0027 D6)", async () => {
+    const creditType = expectStatus(
+      await api('POST', '/v1/billing/credit_types', {
+        lookup_key: 'mention_credit',
+        name: 'Mention credits',
+      }),
+      200,
+    );
+    await requireReview();
+    const grant = { credit_type: 'mention_credit', amount: '500', expires_after: null };
+    // A credit type the merchant does not have is refused when proposed.
+    expectStatus(
+      await orbit(
+        ALICE,
+        'POST',
+        '/prices',
+        newPrice({ credit_grant: { ...grant, credit_type: 'nope' } }),
+      ),
+      400,
+      'resource_missing',
+    );
+    const proposed = expectStatus(
+      await orbit(ALICE, 'POST', '/prices', newPrice({ credit_grant: grant })),
+      202,
+    );
+    expect(proposed.request).toEqual(newPrice({ credit_grant: grant }));
+    const approved = expectStatus(
+      await orbit(BOB, 'POST', `/catalog_change_proposals/${String(proposed.id)}/approve`),
+      200,
+    );
+    const price = expectStatus(await api('GET', `/v1/prices/${String(approved.result)}`), 200);
+    expect(price.credit_grant).toEqual({
+      credit_type: creditType.id,
+      amount: '500',
+      category: 'paid',
+      expires_after: null,
+      priority: 50,
+    });
+  });
+
   test('the database refuses an approval by the proposer, whatever the code does', async () => {
     await requireReview();
     const proposed = expectStatus(await orbit(ALICE, 'POST', '/prices', newPrice()), 202);
@@ -605,6 +645,55 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('catalog review (ADR 0027 D11)', () => 
     expect(settings.catalog_review).toEqual({ required: false });
     // And from then on, writes apply at once again.
     expectStatus(await api('POST', '/v1/prices', newPrice()), 200);
+  });
+
+  test('a proposed attachment carries its value and duration, frozen, and is refused at once when it would be', async () => {
+    const seats = String(
+      expectStatus(
+        await api('POST', '/v1/entitlements/features', {
+          lookup_key: 'seats',
+          name: 'Seats',
+          value_type: 'quantity',
+          combination: 'sum',
+        }),
+        200,
+      ).id,
+    );
+    await requireReview();
+    // The dry run refuses what the apply would: a quantity feature needs its value.
+    expectStatus(
+      await orbit(ALICE, 'POST', `/products/${product}/features`, { entitlement_feature: seats }),
+      400,
+      'parameter_missing',
+    );
+    const proposed = expectStatus(
+      await orbit(ALICE, 'POST', `/products/${product}/features`, {
+        entitlement_feature: seats,
+        value: '5',
+        duration: { interval: 'day', interval_count: 30 },
+      }),
+      202,
+    );
+    expect(proposed).toMatchObject({
+      kind: 'attach_feature',
+      request: {
+        entitlement_feature: seats,
+        value: '5',
+        duration: { interval: 'day', interval_count: 30 },
+      },
+    });
+    const approved = expectStatus(
+      await orbit(BOB, 'POST', `/catalog_change_proposals/${String(proposed.id)}/approve`),
+      200,
+    );
+    const [attachment] = data(
+      expectStatus(await api('GET', `/v1/products/${product}/features`), 200),
+    );
+    expect(attachment).toMatchObject({
+      id: approved.result,
+      value: '5',
+      duration: { interval: 'day', interval_count: 30 },
+    });
   });
 
   test('deciding needs billing:manage; proposing needs what the write needs', async () => {

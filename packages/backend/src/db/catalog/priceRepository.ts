@@ -1,5 +1,6 @@
 import { and, count, eq, inArray, ne, type SQL, sql } from 'drizzle-orm';
 import type {
+  CreditGrantCategory,
   CurrencyCode,
   FiatCurrencyCode,
   PriceBillingScheme,
@@ -11,7 +12,7 @@ import type {
   TransformQuantityRound,
 } from '@peable.to/shared-types';
 import { isUniqueViolation, uuidv7 } from '@oxy.so/db';
-import { priceCurrencyOptions, prices } from '../schema';
+import { priceCreditGrants, priceCurrencyOptions, prices } from '../schema';
 import type { StoredPriceTier } from '../schema/catalog';
 import type { DatabaseOrTransaction, Transaction } from '../postgres';
 import { keyset, type KeysetPage } from '../keyset';
@@ -59,7 +60,22 @@ export interface PriceRow {
   readonly lookupKey: string | null;
   readonly nickname: string | null;
   readonly metadata: Record<string, string>;
+  /** Its `credit_grant` (ADR 0027 D6): what one unit sold grants; `null` when none. */
+  readonly creditGrant: PriceCreditGrantRow | null;
   readonly createdAt: Date;
+}
+
+/** A stored price `credit_grant`: written with the price, never after. */
+export interface PriceCreditGrantRow {
+  /** INTERNAL id of the merchant's credit type. */
+  readonly creditTypeId: string;
+  readonly creditTypePublicId: string;
+  /** Units per unit sold. */
+  readonly amount: string;
+  readonly category: CreditGrantCategory;
+  readonly expiresAfterInterval: RecurringInterval | null;
+  readonly expiresAfterIntervalCount: number | null;
+  readonly priority: number;
 }
 
 const PRICE_COLUMNS = {
@@ -92,6 +108,10 @@ const PRICE_COLUMNS = {
   lookupKey: prices.lookupKey,
   nickname: prices.nickname,
   metadata: prices.metadata,
+  // One primary-key read per price; raw and table-qualified like the others.
+  creditGrant: sql<PriceCreditGrantRow | null>`(${sql.raw(
+    `select jsonb_build_object('creditTypeId', g.credit_type_id, 'creditTypePublicId', ct.public_id, 'amount', g.amount, 'category', g.category, 'expiresAfterInterval', g.expires_after_interval, 'expiresAfterIntervalCount', g.expires_after_interval_count, 'priority', g.priority) from price_credit_grants g join credit_types ct on ct.id = g.credit_type_id where g.price_id = "prices"."id"`,
+  )})`,
   createdAt: prices.createdAt,
 } as const;
 
@@ -133,6 +153,21 @@ export interface PriceShape {
    * Only a stored price has them, never an inline `price_data`.
    */
   readonly currencyOptions?: readonly PriceCurrencyOptionRow[];
+  /**
+   * `credit_grant` (ADR 0027 D6), its credit type resolved by the service:
+   * written with the price, never after. Only a stored price has one.
+   */
+  readonly creditGrant?: NewPriceCreditGrant;
+}
+
+/** A `credit_grant` to write with a new price, its credit type resolved. */
+export interface NewPriceCreditGrant {
+  readonly creditTypeId: string;
+  readonly creditTypePublicId: string;
+  readonly amount: string;
+  readonly category: CreditGrantCategory;
+  readonly expiresAfter: { interval: RecurringInterval; intervalCount: number } | null;
+  readonly priority: number;
 }
 
 /** One stored `currency_options` entry: what a price charges in another currency. */
@@ -230,6 +265,29 @@ export async function insertPrice(
     .onConflictDoNothing()
     .returning(PRICE_COLUMNS);
   if (!row) return 'lookup_key_taken';
+  let creditGrant: PriceCreditGrantRow | null = null;
+  if (shape.creditGrant) {
+    const grant = shape.creditGrant;
+    await tx.insert(priceCreditGrants).values({
+      priceId: row.id,
+      merchantId: params.merchantId,
+      creditTypeId: grant.creditTypeId,
+      amount: grant.amount,
+      category: grant.category,
+      expiresAfterInterval: grant.expiresAfter?.interval ?? null,
+      expiresAfterIntervalCount: grant.expiresAfter?.intervalCount ?? null,
+      priority: grant.priority,
+    });
+    creditGrant = {
+      creditTypeId: grant.creditTypeId,
+      creditTypePublicId: grant.creditTypePublicId,
+      amount: grant.amount,
+      category: grant.category,
+      expiresAfterInterval: grant.expiresAfter?.interval ?? null,
+      expiresAfterIntervalCount: grant.expiresAfter?.intervalCount ?? null,
+      priority: grant.priority,
+    };
+  }
   const options = shape.currencyOptions ?? [];
   if (options.length > 0) {
     await tx.insert(priceCurrencyOptions).values(
@@ -241,7 +299,8 @@ export async function insertPrice(
       })),
     );
   }
-  return { row: toPriceRow(row), displaced };
+  // RETURNING ran before the credit grant row existed: it is set from what was written.
+  return { row: { ...toPriceRow(row), creditGrant }, displaced };
 }
 
 /**

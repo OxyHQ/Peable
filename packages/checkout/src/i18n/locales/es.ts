@@ -46,6 +46,10 @@ export default {
   selectOption: 'Elige una opción',
   consentPrefix: 'Acepto las',
   termsLink: 'condiciones del servicio',
+  immediatePerformancePayment:
+    'Quiero acceder de inmediato y entiendo que pierdo mi derecho de desistimiento en cuanto empiece.',
+  immediatePerformanceSubscription:
+    'Quiero que el servicio empiece de inmediato y entiendo que, si desisto en 14 días, pago el tiempo ya usado.',
   errSessionChanged: 'Este pago ha cambiado. Recarga la página e inténtalo de nuevo.',
   errRateLimited: 'Demasiadas solicitudes. Espera un momento e inténtalo de nuevo.',
   errOffline: 'Parece que no tienes conexión. Comprueba tu conexión e inténtalo de nuevo.',
@@ -177,6 +181,8 @@ export default {
   cancelNow: 'Cancelar ahora',
   cancelSubscription: 'Cancelar la suscripción',
   keepSubscription: 'Mantener la suscripción',
+  withdraw: 'Desistir y recibir el reembolso',
+  withdrawUntil: 'Puedes desistir hasta el {date}',
   switchTo: 'Cambiar a {plan}',
   cardOnFile: '{brand} •••• {last4} (caduca {month}/{year})',
   noCardOnFile: 'No hay ninguna tarjeta guardada.',

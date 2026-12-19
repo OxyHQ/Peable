@@ -32,6 +32,47 @@ rebuild a provider-billed subscription beside it. Invariants:
 - **Entitlements are the access answer**: features attached to products,
   active while a granting product is on a `trialing`/`active`/`past_due`
   subscription — Mention Plus through Plus OR Oxy One is one entitlement.
+  ADR 0027 D5 (`services/billingEngine/entitlements.ts`):
+  - **Values.** A feature is `boolean` (value `null`) or `quantity` with
+    `combination: max | sum`; both are fixed at creation (the update contract
+    has no such field: changing either would silently change everyone's
+    access). A quantity feature's attachment carries `value` (a whole number
+    as a string, never a float; required for `quantity`, refused for
+    `boolean`, checked by the service because a CHECK cannot read the
+    feature). The entitlement's value combines the customer's sources: `max`
+    takes the largest and IGNORES quantity (two storage plans are not double
+    the storage); `sum` adds each source's value TIMES its subscription
+    item's or purchased line's quantity (seats). One SQL formula
+    (`activeFeatureValuesForCustomer`), `numeric`, exact.
+  - **Time-boxed grants.** An attachment's `duration` (at most three years)
+    makes a paid ONE-TIME price of the product grant the feature from the
+    paid time for that long (`entitlement_grants`, one per source line and
+    feature, `ON CONFLICT DO NOTHING`: a completion applied twice grants
+    once). Sources: a payment-mode Checkout Session once `paid` or
+    `no_payment_required` with a customer (`completion.ts`), and a paid
+    invoice's lines of one-time prices (`transitionInvoice` → `paid`).
+    `null` duration means only while subscribed; a subscription to the same
+    product grants while active either way, and the duration is never
+    multiplied by quantity. Detaching keeps grants already paid for.
+  - **A full refund ends the purchase's grants** in the refund's transaction
+    (`emitRefundEvents` when the charge is fully refunded →
+    `endEntitlementGrantsPaidBy`, which finds the session or invoice the
+    payment paid); a partial refund ends nothing; an ended grant never comes
+    back.
+  - **Time moves the answer on the customer's clock** (`engineNow`): reads
+    compute live grants at the customer's now, and
+    `customer_entitlement_summaries.next_action_at` (the earliest grant end)
+    is claimed by the scheduler's pass (`refreshDueEntitlementSummaries`, no
+    job table), so a test clock advancing through an expiry records the
+    summary event. Every refresh stores `next_action_at`; the event is
+    recorded only when a feature came or went or a quantity value moved
+    (`feature_values`).
+  - **Only the paying account benefits**: every source is the customer's own
+    subscription or purchase; nothing is inherited from a parent account,
+    family or organization, and seats are only the summed quantity bought.
+  - **The read** (`GET /v1/entitlements/active_entitlements`) takes
+    `customer` or `oxy_account` (an account with no customer holds nothing:
+    an empty list, never 404) and an optional `lookup_key`.
 - **A price is read in the subscription's, invoice's or quote's own currency**
   (ADR 0027 D10): `loadCatalog(db, ids, currency)` and `pricesInCurrency` give
   each price as it charges in that currency — its own amount or its
@@ -55,6 +96,43 @@ rebuild a provider-billed subscription beside it. Invariants:
   accept writes nothing. The discount is validated on the draft and redeemed
   only at acceptance; open quotes expire in the scheduler's pass on the
   customer's clock; numbers are one upsert (`claimQuoteNumber`).
+
+## The EU right of withdrawal (ADR 0027 D9)
+
+Peable carries out the 14-day right of withdrawal for every merchant's sales
+(`services/billingEngine/withdrawals.ts`; Stripe has none). Every sale is
+treated as a consumer's — Peable cannot tell a business apart — an over-grant,
+never an under-grant.
+
+- **One transaction, one reference.** `POST /v1/subscriptions/:id/withdraw`
+  (and the portal's Withdraw) locks the subscription and, in ONE transaction,
+  cancels it now (`cancelSubscriptionIn`: no proration, no final invoice),
+  issues the credit note on its first paid invoice (`issueCreditNoteIn`, which
+  reverses the invoice's tax), reserves the refund (`reserveRefundIn`, its
+  `external_ref` the withdrawal's `wdr_…`) and writes the `withdrawals` row,
+  every event with it. The provider half runs after the commit through
+  `createRefund`, which finds that row and resumes it: a repeated withdraw
+  answers the same withdrawal and can never move the money twice. Never
+  refund a withdrawal through `createCreditNote` (its refund is a separate
+  operation that voids the note on failure).
+- **The window** runs from the first paid period invoice's later of
+  `period_start` and `paid_at`, on the customer's clock (`engineNow`), for
+  14 days; after it, 409 `withdrawal_window_closed` and nothing changes.
+- **The refund** is that invoice's `amount_paid` less the time served,
+  `paid − round_half_up(paid × elapsed / period)` in `bigint`, ONLY when the
+  payer asked for immediate performance (`immediate_performance_consents`);
+  without it, all of it. Whatever already went back on the payment counts
+  toward it. This is oxy's Mention Plus rule; keep the rounding.
+- **A one-time purchase** (`POST /v1/checkout_sessions/:id/withdraw`, a paid
+  `payment`-mode session within 14 days of completion) refunds the payment in
+  full and reverses the session's tax transaction, in one transaction; with
+  immediate performance accepted it is 409 `withdrawal_waived`. Voiding the
+  credits a pack granted belongs to the credits slice.
+- **Card only.** Peable never holds FairCoin: a FairCoin-paid period or
+  purchase is 409 `withdrawal_refund_unavailable` (the merchant refunds from
+  its own wallet and records it with a credit note, `out_of_band_amount`).
+- **The portal offers it with every configuration** (`withdrawable_until`):
+  it is the customer's right, not a merchant feature.
 
 ## Opt-in finalization approvals (ADR 0025)
 
@@ -86,15 +164,18 @@ gives a customer `amount` units of one type.
   spent outside the merchant's apps. No credit code creates a payment, charge,
   transfer, money-ledger entry or FairCoin address, and no money code reads a
   credit. Keep it that way: a refund that must take credits back voids the
-  grant in the refund's transaction (later slice), it never pays credits out.
+  grant in the refund's transaction (`paidCredits.ts`), it never pays credits
+  out, and the money code only CALLS the credit hooks (below).
 - **An amount is a whole number of the type's units**, a base-unit string
   handled as `bigint` or `numeric`, never a float. A grant's `amount` never
-  changes; only `expires_at`, `voided_at` and `metadata` do.
+  changes; only `expires_at`, `voided_at`, `amount_voided` (a refund's or a
+  credit note's) and `metadata` do.
 - **The balance is one formula** over the LIVE grants — effective
   (`effective_at <= now`), not lapsed (`expires_at` null or after now), not
   voided — where `now` is `engineNow` on the customer's clock:
-  `ledger_balance` = Σ (`amount` − settled from it), `available_balance` =
-  that less what is held on it (`liveCreditBalances`). Priorities order
+  `ledger_balance` = Σ (`amount` − `amount_voided` − settled from it),
+  `available_balance` = that less what is held on it (`liveCreditBalances`;
+  a spend's remainder, `spendableGrants`, subtracts `amount_voided` too). Priorities order
   spending and never change a sum. Spending is recorded against specific
   grants (`credit_balance_transactions`), so a grant that lapses takes only its
   unspent remainder with it.
@@ -149,6 +230,43 @@ gives a customer `amount` units of one type.
   merchant for ever**, on top of the `Idempotency-Key` header: a reserve with
   a used key answers that reservation (any status) when customer, type and
   amount match, and `credit_reservation_key_reused` otherwise.
+- **A price's `credit_grant` grants when what sold it is PAID, in the
+  transaction that records the payment, once per line**
+  (`services/billingEngine/paidCredits.ts`). A payment-mode Checkout Session
+  becoming `paid` (`completion.ts`, both the completing and the
+  `unpaid → paid` branch) grants `amount` × each line's quantity; a session
+  that sells credits creates its customer as `customer_creation: always`
+  would. A subscription-mode session grants nothing itself: its charge is its
+  first invoice's payment. An invoice becoming `paid` (`markInvoicePaid`, the
+  one place) grants for each line whose price carries one and that charges —
+  not a proration, a positive amount and quantity; a recurring price's line is
+  period-bound (live until the line's `period_end`, or `expires_after` from its
+  `period_start`), a one-time price's never lapses unless `expires_after` (from
+  the payment). The grant names its line (`source_invoice_line_item_id` |
+  `source_checkout_session_line_item_id`, a partial unique index each), so a
+  retried completion or a replayed payment event inserts nothing and records
+  no event. `source` on the wire names the line and its invoice or session.
+- **What pays a buyer back voids the UNCONSUMED part of what they bought, never
+  more, never brought back.** Per grant, `target = floor(amount × credited /
+  net(line)) + floor(amount × refunded / paid)`, capped at `amount`: `credited`
+  is the line's amount on the invoice's ISSUED credit notes (a note that
+  refunds counts once its refund succeeded, matched by `refund_id` or by
+  `external_ref` = the note's id), `refunded` the payment's SUCCEEDED refunds
+  no credit note made (pro rata over every line of the order), `paid` its
+  `amount_received`. `amount_voided` moves up towards `target` by at most the
+  grant's unconsumed rest (`amount` − voided − settled − held by a `held`
+  reservation: credits in flight count as consumed), under the grant's row
+  lock (id order, after the payment's own locks; credit code never takes a
+  money lock) with the rest read in a later statement, the spending rule.
+  When `target` reaches `amount` the grant is also voided (`voided_at`), so
+  what a live hold returns later is gone too. The formula is over totals, so
+  it is idempotent and runs wherever money goes back: `emitRefundEvents` when
+  a refund reaches `succeeded` (every refund, ours or imported, a withdrawal's
+  included), `createCreditNote` in its transaction, and after an invoice's
+  grants are made (a pre-payment note voids at once). A refund that later
+  fails, a voided credit note or a lost dispute never brings credits back
+  (nor does a dispute void them: it is not a refund). Each move records
+  `billing.credit_grant.updated` with `previous_attributes`.
 - **`oxy_account` names the customer** on the balance and the reserve
   (`customerNamedBy`): the merchant's live customer of that account, or none —
   zero balances, `insufficient_credits`. A reserve by `oxy_account` needs the
