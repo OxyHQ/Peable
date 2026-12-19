@@ -131,14 +131,14 @@ const ENTRIES: Readonly<Record<string, Entry>> = {
 
 // Minified bytes the Peable packages may add to one entry. Measured at 11,626
 // (`checkout`) and 1,072 (`checkout/ui`); through the barrels they were 31,693
-// (20 modules) and 46,961 (52 modules). Raised from 14 KiB to 15 KiB with
-// identity verification (ADR 0023): `checkout/ui` reads the error vocabulary,
-// a closed list every feature appends a code to, and it had reached 14,3xx
-// bytes; the ceiling exists to catch a BARREL import (tens of KiB, see the
-// last test), which 15 KiB still does by a factor of two. Raised to 16 KiB
-// with catalog review (ADR 0027 D11), whose three codes took it to 15,4xx
-// for the same reason; a barrel is still nearly three times that.
-const CEILING_BYTES = 16 * 1024;
+// (20 modules) and 46,961 (52 modules). The ceiling exists to catch a BARREL
+// import. It had been raised twice (to 16 KiB) because `checkout/ui` bundled
+// every error DESCRIPTION — a list every feature appends to — when it only
+// tests a code. The descriptions now live in `vocabulary/errorDescriptions.ts`,
+// which no browser entry reads, so `checkout` measures 3,713 and `checkout/ui`
+// 6,398 (2026-12-19), and the ceiling is back to 12 KiB: a new error code no
+// longer moves it, and a barrel is still nearly four times over.
+const CEILING_BYTES = 12 * 1024;
 
 describe('browser and React Native entries', () => {
   for (const [name, { source, peable }] of Object.entries(ENTRIES)) {

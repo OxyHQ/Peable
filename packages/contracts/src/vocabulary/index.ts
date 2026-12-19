@@ -7,6 +7,7 @@ export * from './connect';
 export * from './dashboard';
 export * from './catalog';
 export * from './errors';
+export * from './errorDescriptions';
 export * from './invoices';
 export * from './events';
 export * from './lists';
