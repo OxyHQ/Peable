@@ -55,6 +55,10 @@ export function payerMessageOf(error: unknown, fallback: string, t: Translate): 
       return t('linkInactive');
     case 'tax_calculation_failed':
       return param?.startsWith('customer_details') ? t('taxNeedsAddress') : t('taxFailed');
+    // The merchant does not sell where the payer is (ADR 0027 D9): shown at the
+    // country field it names, in the payer's language.
+    case 'tax_registration_required':
+      return t('taxRegistrationRequired');
     default:
       return param ? null : fallback;
   }

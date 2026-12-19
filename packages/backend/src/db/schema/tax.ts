@@ -22,6 +22,7 @@ import {
   type TaxCalculation,
   type TaxTransactionReversal,
 } from '@peable.to/shared-types';
+import { TAX_REFUSE_IN_MAX } from '@peable.to/contracts/vocabulary';
 import { merchants } from './merchants';
 
 /** One evidence item as stored: the location it points at, never more of the
@@ -56,6 +57,8 @@ export const taxSettings = pgTable(
     defaultTaxCode: text().notNull().default('txcd_10000000'),
     defaultTaxBehavior: text({ enum: TAX_BEHAVIORS }).notNull().default('exclusive'),
     calculationAccount: text({ enum: TAX_CALCULATION_ACCOUNTS }).notNull().default('none'),
+    /** ADR 0027 D9: countries (and `EU`) where an uncovered consumer sale is refused. */
+    unregisteredConsumerSalesRefuseIn: text().array().notNull().default(sql`'{}'::text[]`),
     approvedAt: timestamptz(),
     approvedBy: text(),
     createdAt: createdAt(),
@@ -70,6 +73,12 @@ export const taxSettings = pgTable(
     check(
       'tax_settings_account_check',
       sql.raw(`calculation_account in (${inList(TAX_CALCULATION_ACCOUNTS)})`),
+    ),
+    check(
+      'tax_settings_refuse_in_check',
+      sql.raw(
+        `cardinality(unregistered_consumer_sales_refuse_in) <= ${TAX_REFUSE_IN_MAX} and array_position(unregistered_consumer_sales_refuse_in, null) is null and array_to_string(unregistered_consumer_sales_refuse_in, ',') ~ '^([A-Z]{2}(,[A-Z]{2})*)?$'`,
+      ),
     ),
     check(
       'tax_settings_active_is_approved_check',

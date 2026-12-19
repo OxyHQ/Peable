@@ -58,6 +58,8 @@ export default {
   taxNeedsAddress: 'Vergiyi hesaplamak için fatura adresini gir.',
   taxFailed:
     'Bu adres için vergi hesaplanamıyor, bu yüzden bu sipariş ödenemez. Adresi kontrol et veya satıcıyla iletişime geç.',
+  taxRegistrationRequired:
+    'Bu satıcı henüz bulunduğun yere satış yapmıyor, bu yüzden bu sipariş ödenemez. Hiçbir ücret alınmadı.',
   pay: 'Öde',
   submitPay: '{amount} öde',
   submitBook: 'Rezervasyon yap',

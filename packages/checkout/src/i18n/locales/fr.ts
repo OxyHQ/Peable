@@ -58,6 +58,8 @@ export default {
   taxNeedsAddress: 'Saisissez votre adresse de facturation pour calculer les taxes.',
   taxFailed:
     'Les taxes ne peuvent pas être calculées pour cette adresse, la commande ne peut donc pas être payée. Vérifiez l’adresse ou contactez le marchand.',
+  taxRegistrationRequired:
+    'Ce marchand ne vend pas encore là où vous êtes, la commande ne peut donc pas être payée. Rien n’a été débité.',
   pay: 'Payer',
   submitPay: 'Payer {amount}',
   submitBook: 'Réserver',

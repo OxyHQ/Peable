@@ -1246,6 +1246,30 @@ Decisions a reader would otherwise undo:
   is told by `customer.subscription.deleted`, `credit_note.created` and
   `refund.*`, the note and the refund carrying `metadata.withdrawal`).
 
+## Unregistered consumer sales (ADR 0027 D9)
+
+`tax_settings.unregistered_consumer_sales_refuse_in`, the wire's
+`unregistered_consumer_sales.refuse_in`. Decisions a reader would otherwise
+undo:
+
+- **`text[]`, `NOT NULL`, default `'{}'`** — the empty list is today's
+  behaviour (every location can buy), never a NULL that means the same; the
+  constant default keeps `ADD COLUMN` catalog-only. The CHECK
+  (`tax_settings_refuse_in_check`) bounds it (`TAX_REFUSE_IN_MAX`), refuses a
+  NULL element and makes every element two uppercase letters, which `EU` is
+  too: ISO 3166 reserves `EU` for the Union, so a region token and a country
+  never collide. Uniqueness is the writer's (`updateSettings` keeps each entry
+  once).
+- **A column on `tax_settings`, not its own table:** it is a setting of the
+  merchant edited with the others, so it returns the settings to `draft` like
+  any edit (ADR 0011) and enters the invoice tax policy snapshot with the row.
+  The stored value applies whatever the status: a refusal only narrows what
+  can be sold.
+- **`EU` is resolved in code, never stored expanded** (`EU_MEMBER_STATES`, the
+  set OSS covers), so a change of membership is one constant, not a backfill.
+- **Migration `0151`** is `pre` only: the column and its CHECK, validated in
+  place (`tax_settings` is small and not hot).
+
 ## Tax business compliance (ADR 0020)
 
 - **Nothing here is read by the calculator.** `tax_registration_declarations`

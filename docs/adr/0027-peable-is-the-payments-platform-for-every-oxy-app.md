@@ -227,7 +227,7 @@ The rest:
 - **Credit packs.** With immediate performance accepted, the pack is non-withdrawable once delivered. Without it, a withdrawal voids the unconsumed grant and refunds it.
 - **Tax.**
   - Peable Tax prices every line, as today.
-  - The "refuse EU consumer sales until registered" switch (`euConsumerChargesEnabled`) becomes a merchant tax setting: `unregistered_consumer_sales: refuse | allow`. It is checked before a session is payable, so no auto-refund path is needed.
+  - The "refuse EU consumer sales until registered" switch (`euConsumerChargesEnabled`) becomes a merchant tax setting: `unregistered_consumer_sales: { refuse_in: [...] }`, a refuse_in list of ISO countries and `EU`, empty by default (coordinator, 2026-12-19). It is checked before a session is payable, so no auto-refund path is needed.
   - Oxy's missing tax registration is a prerequisite tracked outside this ADR.
 - **Support refunds.** Support refunds go through Orbit and follow the same rules.
 

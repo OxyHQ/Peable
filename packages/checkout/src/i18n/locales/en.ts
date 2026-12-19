@@ -60,6 +60,8 @@ const en = {
   taxNeedsAddress: 'Enter your billing address to calculate tax.',
   taxFailed:
     'Tax cannot be calculated for this address, so this order cannot be paid. Check the address or contact the merchant.',
+  taxRegistrationRequired:
+    'This merchant doesn’t sell to your location yet, so this order cannot be paid. Nothing was charged.',
   pay: 'Pay',
   submitPay: 'Pay {amount}',
   submitBook: 'Book',

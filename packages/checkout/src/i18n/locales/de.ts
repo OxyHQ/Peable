@@ -58,6 +58,8 @@ export default {
   taxNeedsAddress: 'Gib deine Rechnungsadresse ein, um die Steuern zu berechnen.',
   taxFailed:
     'Für diese Adresse können keine Steuern berechnet werden, daher kann diese Bestellung nicht bezahlt werden. Prüfe die Adresse oder kontaktiere den Händler.',
+  taxRegistrationRequired:
+    'Dieser Händler verkauft noch nicht an deinen Standort, daher kann diese Bestellung nicht bezahlt werden. Es wurde nichts belastet.',
   pay: 'Bezahlen',
   submitPay: '{amount} bezahlen',
   submitBook: 'Buchen',

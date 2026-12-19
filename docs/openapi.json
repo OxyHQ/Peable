@@ -43968,7 +43968,7 @@
           "Tax"
         ],
         "summary": "Calculate tax",
-        "description": "Calculate and freeze. Refused with `tax_settings_not_active` until the owner approves; a covered sale the provider cannot price fails closed (`tax_calculation_unavailable`), never zero.",
+        "description": "Calculate and freeze. Refused with `tax_settings_not_active` until the owner approves; a covered sale the provider cannot price fails closed (`tax_calculation_unavailable`), never zero; an uncovered one where the settings’ `unregistered_consumer_sales.refuse_in` names the customer’s location is refused (`tax_registration_required`).",
         "security": [
           {
             "oxyServiceToken": []
@@ -71776,7 +71776,7 @@
               },
               "code": {
                 "type": "string",
-                "description": "The machine-readable reason (one of 136 documented at https://oxy.so/developers/docs/peable/errors/, or a card network's decline code on a `card_error`)."
+                "description": "The machine-readable reason (one of 137 documented at https://oxy.so/developers/docs/peable/errors/, or a card network's decline code on a `card_error`)."
               },
               "decline_code": {
                 "type": "string",
@@ -83076,6 +83076,9 @@
               "exclusive"
             ]
           },
+          "unregistered_consumer_sales": {
+            "$ref": "#/components/schemas/TaxUnregisteredConsumerSales"
+          },
           "calculation_account": {
             "type": "string",
             "enum": [
@@ -83133,6 +83136,7 @@
           "head_office",
           "default_tax_code",
           "default_tax_behavior",
+          "unregistered_consumer_sales",
           "calculation_account",
           "provider",
           "approved_at",
@@ -83154,6 +83158,12 @@
             },
             "default_tax_code": "txcd_10103001",
             "default_tax_behavior": "exclusive",
+            "unregistered_consumer_sales": {
+              "refuse_in": [
+                "EU",
+                "GB"
+              ]
+            },
             "calculation_account": "platform",
             "provider": "stripe_tax",
             "approved_at": 1793750400,
@@ -83262,6 +83272,22 @@
           "amount_net",
           "tax_amount",
           "line_items"
+        ],
+        "additionalProperties": false
+      },
+      "TaxUnregisteredConsumerSales": {
+        "type": "object",
+        "properties": {
+          "refuse_in": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "ISO 3166-1 alpha-2 countries, and `EU` for the EU VAT area (the 27 member states)."
+          }
+        },
+        "required": [
+          "refuse_in"
         ],
         "additionalProperties": false
       },

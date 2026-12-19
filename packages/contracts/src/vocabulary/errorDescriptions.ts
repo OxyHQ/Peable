@@ -115,6 +115,8 @@ export const ERROR_CODE_DESCRIPTIONS: Readonly<Record<ErrorCode, string>> = {
   tax_provider_registration_mismatch:
     "The provider's registrations disagree with the ones Peable has approved.",
   tax_settings_not_active: 'Tax settings are not active for this merchant.',
+  tax_registration_required:
+    "The merchant does not sell to consumers in the buyer's location until it is registered for tax there (its `unregistered_consumer_sales.refuse_in`); `param` names the field that placed the buyer. Nothing was charged.",
   rail_mismatch: 'The operation does not apply to the rail this payment uses.',
   checkout_session_changed:
     'The Checkout Session changed while this request ran (a price, a discount, its tax); read it again and retry.',

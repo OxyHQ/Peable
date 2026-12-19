@@ -91,6 +91,9 @@ const fakeTax = {
   async getSettings() {
     return { status: 'active' };
   },
+  async unregisteredSaleRefusal() {
+    return null;
+  },
   async recordEvidence(_m: unknown, raw: { evidence: { address: { country: string } }[] }) {
     return { id: `taxloc_${raw.evidence[0]?.address.country}` };
   },

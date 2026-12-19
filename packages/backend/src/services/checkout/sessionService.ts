@@ -140,7 +140,7 @@ import {
   storedCustomFieldsOf,
 } from './params';
 import { subscriptionCheckoutFulfiller } from './subscriptionFulfiller';
-import { checkoutTax, type CheckoutTaxResult, type PayerSignals } from './tax';
+import { assertSellsToPayer, checkoutTax, type CheckoutTaxResult, type PayerSignals } from './tax';
 import { orderTotals, type TotalsDiscount, type TotalsLine, taxBases } from './totals';
 
 export interface CheckoutDeps {
@@ -925,12 +925,21 @@ async function priceOrder(
   const context = await totalsContext(merchant, details, now);
   const bases = taxBases(totalsLines, discount, context);
   if (!bases.ok) throw discountError(bases.reason, discountParam);
+  const taxLines = taxLinesOf(lines, totalsLines, bases.bases);
+  if (session.mode !== 'setup') {
+    await assertSellsToPayer(deps.tax, merchant, {
+      automaticTax: session.automaticTax,
+      address: details.address,
+      payer: deps.payer,
+      lines: taxLines,
+    });
+  }
   const tax = await checkoutTax(deps.tax, merchant, {
     enabled: session.automaticTax,
     sessionPublicId: session.publicId,
     currency: session.currency,
     address: details.address,
-    lines: taxLinesOf(lines, totalsLines, bases.bases),
+    lines: taxLines,
     payer: deps.payer,
   });
   const priced = orderTotals(totalsLines, discount, context, tax.taxes);
@@ -1639,7 +1648,19 @@ export async function confirmSessionAsPayer(
   // calculation still in force IS the committed price, and confirm then needs
   // no tax provider at all — a confirm never fails on tax the payer already saw.
   let current = session;
-  if (session.mode !== 'setup' && !(await committedTaxStands(session, merchant, deps, now))) {
+  const taxStands =
+    session.mode !== 'setup' && (await committedTaxStands(session, merchant, deps, now));
+  // A price the payer already saw is kept, but whether the merchant sells
+  // where they are is judged now, before any payment exists (ADR 0027 D9).
+  if (taxStands) {
+    await assertSellsToPayer(deps.tax, merchant, {
+      automaticTax: session.automaticTax,
+      address: session.customerDetails?.address ?? null,
+      payer: deps.payer,
+      lines,
+    });
+  }
+  if (session.mode !== 'setup' && !taxStands) {
     const discount = await sessionDiscount(session);
     const { totals, tax } = await priceOrder(
       merchant,

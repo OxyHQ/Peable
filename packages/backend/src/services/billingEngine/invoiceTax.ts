@@ -21,6 +21,12 @@
  *    reversals netted into the same report rows, never deletions).
  *
  * Without automatic tax an invoice carries no tax at all (Stripe's default).
+ *
+ * Either way, a merchant that does not sell to consumers where it is not
+ * registered (`unregistered_consumer_sales.refuse_in`, ADR 0027 D9) does not
+ * finalize an invoice for a customer placed in a listed location that no
+ * approved registration covers: `tax_registration_required`, the draft stays a
+ * draft — the same evidence, the same fail-closed shape.
  */
 import type { InvoiceTaxAmount, TaxCalculation } from '@peable.to/shared-types';
 import type { CustomerRow } from '../../db/customers/customerRepository';
@@ -52,14 +58,17 @@ const UNTAXED = (count: number): InvoiceTax => ({
 /** What failed, with the `automatic_tax.status` it leaves the draft in. */
 export class InvoiceTaxError extends BillingEngineError {
   constructor(
-    readonly taxStatus: 'requires_location_inputs' | 'failed',
+    /** `null` for an invoice without automatic tax: its tax status stays unset. */
+    readonly taxStatus: 'requires_location_inputs' | 'failed' | null,
     code:
       | 'customer_location_insufficient'
       | 'tax_calculation_unavailable'
-      | 'tax_settings_not_active',
+      | 'tax_settings_not_active'
+      | 'tax_registration_required',
     message: string,
+    param?: string,
   ) {
-    super(code, message, undefined, code === 'tax_calculation_unavailable' ? 503 : 400);
+    super(code, message, param, code === 'tax_calculation_unavailable' ? 503 : 400);
     this.name = 'InvoiceTaxError';
   }
 }
@@ -110,8 +119,39 @@ export interface CapturedInvoiceTax {
   readonly location: readonly Record<string, unknown>[];
 }
 
-function fromTaxError(error: TaxError): InvoiceTaxError {
+/**
+ * The ADR 0027 D9 refusal of an invoice, naming what placed the customer: their
+ * billing address, else their card.
+ */
+function registrationRequired(
+  taxStatus: 'failed' | null,
+  evidence: readonly Record<string, unknown>[],
+  country: string | null,
+): InvoiceTaxError {
+  const byAddress = evidence.some(
+    (item) =>
+      item.type === 'billing_address' &&
+      (item.address as { country?: string } | undefined)?.country === country,
+  );
+  return new InvoiceTaxError(
+    taxStatus,
+    'tax_registration_required',
+    country
+      ? `the merchant does not sell to consumers in ${country} until it is registered for tax there`
+      : "the merchant does not sell everywhere, and the customer's location could not be established; add a billing address to the customer",
+    byAddress || !country
+      ? 'customer[address][country]'
+      : 'customer[invoice_settings][default_payment_method]',
+  );
+}
+
+function fromTaxError(
+  error: TaxError,
+  evidence: readonly Record<string, unknown>[],
+): InvoiceTaxError {
   switch (error.code) {
+    case 'tax_registration_required':
+      return registrationRequired('failed', evidence, error.detail ?? null);
     case 'customer_location_insufficient':
     case 'customer_location_conflicting':
     case 'customer_location_expired':
@@ -137,6 +177,44 @@ function fromTaxError(error: TaxError): InvoiceTaxError {
 }
 
 /**
+ * ADR 0027 D9 for an invoice without automatic tax: "may we sell here" holds
+ * whether or not Peable Tax prices the sale. Credit lines sell nothing.
+ *
+ * @throws {InvoiceTaxError} `tax_registration_required` — the draft must not finalize.
+ */
+async function refuseUnregisteredSale(
+  db: DatabaseOrTransaction,
+  input: Parameters<typeof taxInvoiceLines>[1],
+): Promise<void> {
+  const tax = billingEngineRuntime().tax;
+  // A captured finalization without a policy is a merchant that refuses nowhere.
+  if (!tax || (input.captured && !input.captured.policy)) return;
+  const sold = input.lines.filter(
+    (line, index) => line.creditsLineId === null && (input.nets[index] ?? 0n) > 0n,
+  );
+  if (sold.length === 0) return;
+  // Read through the engine's own view, as a captured finalization does: the
+  // settings and registrations of THIS database, never the tax service's.
+  const policy =
+    input.captured?.policy ??
+    (await tax.captureInvoicePolicy(
+      input.merchant,
+      sold.map((line) => line.publicId),
+      db,
+    ));
+  if (!policy.settings?.unregisteredConsumerSalesRefuseIn.length) return;
+  const evidence = input.captured
+    ? input.captured.location
+    : await locationEvidence(db, input.customer);
+  const refusal = await tax.unregisteredSaleRefusal(input.merchant, {
+    evidence,
+    taxCodes: sold.map((line) => productOfPrice(input.catalog, line.priceId)?.taxCode ?? null),
+    invoicePolicy: policy,
+  });
+  if (refusal) throw registrationRequired(null, evidence, refusal.country);
+}
+
+/**
  * Tax every line of a draft (`nets` are the lines' amounts after discount).
  *
  * @throws {InvoiceTaxError} — the draft must not finalize.
@@ -155,7 +233,10 @@ export async function taxInvoiceLines(
   },
 ): Promise<InvoiceTax> {
   const { lines, nets } = input;
-  if (!input.automaticTax) return UNTAXED(lines.length);
+  if (!input.automaticTax) {
+    await refuseUnregisteredSale(db, input);
+    return UNTAXED(lines.length);
+  }
   const result = UNTAXED(lines.length);
 
   // Credits: the credited line's own tax, scaled to the share given back.
@@ -249,7 +330,7 @@ export async function taxInvoiceLines(
       },
     );
   } catch (error) {
-    if (error instanceof TaxError) throw fromTaxError(error);
+    if (error instanceof TaxError) throw fromTaxError(error, evidence);
     throw error;
   }
   for (const index of charged) {

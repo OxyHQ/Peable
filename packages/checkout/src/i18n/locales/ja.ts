@@ -58,6 +58,8 @@ export default {
   taxNeedsAddress: '税額を計算するには請求先住所を入力してください。',
   taxFailed:
     'この住所では税額を計算できないため、このご注文はお支払いいただけません。住所をご確認いただくか、販売者にお問い合わせください。',
+  taxRegistrationRequired:
+    'この販売者はまだお客様の地域で販売していないため、このご注文はお支払いいただけません。料金は請求されていません。',
   pay: '支払う',
   submitPay: '{amount} を支払う',
   submitBook: '予約する',

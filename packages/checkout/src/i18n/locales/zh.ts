@@ -57,6 +57,7 @@ export default {
   taxRetry: '重试',
   taxNeedsAddress: '请输入你的账单地址以计算税费。',
   taxFailed: '无法为此地址计算税费，因此无法支付此订单。请检查地址或联系商家。',
+  taxRegistrationRequired: '该商家暂不向您所在的地区销售，因此无法支付此订单。未产生任何扣款。',
   pay: '付款',
   submitPay: '支付 {amount}',
   submitBook: '预订',

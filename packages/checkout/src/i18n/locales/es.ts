@@ -58,6 +58,8 @@ export default {
   taxNeedsAddress: 'Introduce tu dirección de facturación para calcular los impuestos.',
   taxFailed:
     'No se pueden calcular los impuestos para esta dirección, así que este pedido no se puede pagar. Revisa la dirección o contacta con el comercio.',
+  taxRegistrationRequired:
+    'Este comercio aún no vende en tu ubicación, así que este pedido no se puede pagar. No se ha cobrado nada.',
   pay: 'Pagar',
   submitPay: 'Pagar {amount}',
   submitBook: 'Reservar',

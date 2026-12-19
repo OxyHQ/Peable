@@ -59,6 +59,8 @@ export default {
   taxNeedsAddress: 'Informe seu endereço de cobrança para calcular os impostos.',
   taxFailed:
     'Não é possível calcular os impostos para este endereço, então este pedido não pode ser pago. Confira o endereço ou entre em contato com o vendedor.',
+  taxRegistrationRequired:
+    'Este vendedor ainda não vende para a sua localização, então este pedido não pode ser pago. Nada foi cobrado.',
   pay: 'Pagar',
   submitPay: 'Pagar {amount}',
   submitBook: 'Reservar',

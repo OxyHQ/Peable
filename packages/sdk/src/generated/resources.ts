@@ -3099,7 +3099,7 @@ export interface TaxCalculationsResource {
   /**
    * Calculate tax.
    *
-   * Calculate and freeze. Refused with `tax_settings_not_active` until the owner approves; a covered sale the provider cannot price fails closed (`tax_calculation_unavailable`), never zero.
+   * Calculate and freeze. Refused with `tax_settings_not_active` until the owner approves; a covered sale the provider cannot price fails closed (`tax_calculation_unavailable`), never zero; an uncovered one where the settings’ `unregistered_consumer_sales.refuse_in` names the customer’s location is refused (`tax_registration_required`).
    *
    * `POST /v1/tax/calculations`
    */

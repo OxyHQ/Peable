@@ -20,6 +20,7 @@ Object type: `tax.settings`.
 | `head_office` | [TaxAddress](/reference/objects/tax-address) \| null |  |
 | `default_tax_code` | string | The `txcd_…` a line without its own code uses. |
 | `default_tax_behavior` | string | One of `inclusive`, `exclusive`. |
+| `unregistered_consumer_sales` | [TaxUnregisteredConsumerSales](/reference/objects/tax-unregistered-consumer-sales) |  |
 | `calculation_account` | string | `platform`: Peable's own provider account (official Oxy applications only). `none`: registered sales cannot be calculated and fail closed. |
 | `provider` | string \| null | The provider that calculates registered sales, when one is reachable. |
 | `approved_at` | integer \| null | Unix seconds. |
@@ -42,6 +43,12 @@ Object type: `tax.settings`.
   },
   "default_tax_code": "txcd_10103001",
   "default_tax_behavior": "exclusive",
+  "unregistered_consumer_sales": {
+    "refuse_in": [
+      "EU",
+      "GB"
+    ]
+  },
   "calculation_account": "platform",
   "provider": "stripe_tax",
   "approved_at": 1793750400,
