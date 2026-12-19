@@ -1130,10 +1130,10 @@ table references them. Decisions a reader would otherwise undo:
   `credit_balance_transactions` (new tables) and the two event CHECKs widened
   for `billing.credit_reservation.created|updated|settled|released|expired`, re-added
   `NOT VALID` by hand; `0143` (`post`) validates them.
-- **Migrations `0144`/`0145`, both `pre`.** `0144`: `price_credit_grants` (a
+- **Migrations `0145`/`0146`, both `pre`.** `0145`: `price_credit_grants` (a
   new table) and, on `credit_grants`, the two source references, their unique
   indexes and `amount_voided` (`DEFAULT '0'`, metadata-only), with the foreign
-  keys and the widened or new CHECKs added `NOT VALID` by hand; `0145`
+  keys and the widened or new CHECKs added `NOT VALID` by hand; `0146`
   validates them. `pre` on purpose: the running image only writes `api`
   grants and never voids, so it cannot break them, and nothing queued behind
   waits for a post phase.
