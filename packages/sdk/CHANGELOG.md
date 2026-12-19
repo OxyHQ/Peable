@@ -1,5 +1,35 @@
 # Changelog
 
+## 8.1.0 — credits, multi-currency prices and the EU withdrawal (ADR 0027)
+
+Everything is additive: no method, field or export was removed or changed in
+shape, so 8.0.0 code keeps working.
+
+Added:
+
+- **Credits** (`billing.creditTypes`, `billing.creditGrants`,
+  `billing.creditReservations`, `billing.creditBalanceTransactions`,
+  `billing.creditBalanceSummary`): typed credits, grants (expire, void), reservations (settle,
+  extend, release) and the ledger. A price can grant credits when it is paid
+  (`credit_grant`), and refunds, credit notes and lost disputes void the
+  unspent part.
+- **Multi-currency prices**: `currency_options` on prices; subscriptions,
+  invoices and quotes priced in their own currency.
+- **Customers are Oxy accounts**: `oxy_account` on customers.
+- **The EU right of withdrawal**: `subscriptions.withdraw` and
+  `checkoutSessions.withdraw`, plus the immediate-performance consent at
+  checkout.
+- **Checkout**: `submit_type: 'subscribe'`.
+- **Entitlements**: feature values and time-boxed grants from one-time
+  purchases.
+- **Tax settings**: `unregistered_consumer_sales.refuse_in`.
+
+Changed:
+
+- The Pay with Peable sheet shows its own message, in the buyer's language
+  (all 15 locales), when a sale is refused with `tax_registration_required`,
+  instead of the server's English sentence.
+
 ## 8.0.0 — the checkout sheet never polls
 
 The sheet and the hosted checkout read the order once, then only when the
