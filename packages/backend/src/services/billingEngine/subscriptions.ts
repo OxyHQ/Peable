@@ -1460,6 +1460,25 @@ export async function cancelSubscriptionNow(
   return (await findSubscriptionById(db, canceled.id)) ?? canceled;
 }
 
+/**
+ * Cancel now in the caller's transaction (the subscription locked by it),
+ * with no proration and no final invoice: a withdrawal (ADR 0027 D9), whose
+ * credit note gives the money back instead.
+ */
+export async function cancelSubscriptionIn(
+  tx: Transaction,
+  subscription: SubscriptionRow,
+  now: Date,
+): Promise<SubscriptionRow> {
+  const result = await cancelInTx(tx, subscription, now, {
+    reason: 'cancellation_requested',
+    comment: null,
+    prorate: false,
+    invoiceNow: false,
+  });
+  return result.subscription;
+}
+
 async function cancelInTx(
   tx: Transaction,
   subscription: SubscriptionRow,

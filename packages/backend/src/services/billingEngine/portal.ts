@@ -38,6 +38,7 @@ import { findSetupIntentForMerchant } from '../../db/customers/setupIntentReposi
 import { findMerchantById, type MerchantRow } from '../../db/merchants/merchantRepository';
 import type { MetadataPatch } from '../../db/metadata';
 import { listCustomerInvoices } from '../../db/billingEngine/invoiceRepository';
+import { withdrawnSubscriptionIds } from '../../db/billingEngine/withdrawalRepository';
 import {
   findDefaultPortalConfiguration,
   findLivePortalSession,
@@ -66,6 +67,7 @@ import { kickWebhookOutbox } from '../webhookOutbox';
 import { BillingEngineError, invalid, missing } from './errors';
 import { railOf } from './collect';
 import { cancelSubscriptionNow, updateSubscription } from './subscriptions';
+import { withdrawableUntil, withdrawSubscription } from './withdrawals';
 import { patchSubscription, recordBillingEvent } from './transitions';
 
 const SESSION_LIFETIME_MS = 3600_000;
@@ -389,6 +391,15 @@ export async function portalView(token: string): Promise<PublicPortalSession> {
     ? await listCustomerInvoices(db, customer.id, 24)
     : [];
   const fair = customer.currency !== null && railOf(customer.currency) === 'faircoin';
+  // The EU right of withdrawal is offered with every configuration (ADR 0027 D9).
+  const withdrawn = await withdrawnSubscriptionIds(
+    db,
+    subscriptions.map((row) => row.id),
+  );
+  const withdrawable = new Map<string, Date | null>();
+  for (const row of subscriptions) {
+    withdrawable.set(row.id, await withdrawableUntil(db, row, withdrawn));
+  }
   return {
     object: 'billing_portal.public_session',
     livemode: merchant.livemode,
@@ -436,6 +447,7 @@ export async function portalView(token: string): Promise<PublicPortalSession> {
       cancel_at: toUnixOrNull(row.cancelAt),
       trial_end: toUnixOrNull(row.trialEnd),
       collection_method: row.collectionMethod,
+      withdrawable_until: toUnixOrNull(withdrawable.get(row.id) ?? null),
       items: items
         .filter((item) => item.subscriptionId === row.id)
         .map((item) => {
@@ -504,6 +516,16 @@ export async function portalCancel(token: string, subscriptionId: string): Promi
     return;
   }
   await updateSubscription(context.merchant, subscription.publicId, { cancelAtPeriodEnd: true });
+}
+
+/**
+ * The customer's EU right of withdrawal (ADR 0027 D9): no configuration turns
+ * it off, so no feature gates it — the engine refuses outside the window.
+ */
+export async function portalWithdraw(token: string, subscriptionId: string): Promise<void> {
+  const context = await openPortal(token);
+  const subscription = await ownSubscription(context, subscriptionId);
+  await withdrawSubscription(context.merchant, subscription.publicId);
 }
 
 /** Undo a cancellation at period end. */

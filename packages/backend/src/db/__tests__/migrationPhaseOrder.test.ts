@@ -210,6 +210,11 @@ const SHIPPED_BEFORE: Record<string, string> = {
   // "Migrate (post)" step successfully before credit reservations' `0142`.
   '0141_catalog_change_proposals_validate':
     'post phase completed by the a358d4d5 deploy (Deploy to AWS run 50417777639, 2026-12-19) before 0142',
+  // The credit reservations' validate half merged with #383; its deploy of
+  // 0370fddc (Deploy to AWS run 50424084084, 2026-12-19) ran "Migrate (post)"
+  // to completion before the EU withdrawal's `0144` merged.
+  '0143_credit_reservations_validate':
+    'post phase completed by the 0370fddc deploy (run 50424084084) before 0144',
 };
 
 interface Migration {

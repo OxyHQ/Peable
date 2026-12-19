@@ -47,6 +47,10 @@ export default {
   selectOption: 'Selecione uma opção',
   consentPrefix: 'Eu aceito os',
   termsLink: 'termos de serviço',
+  immediatePerformancePayment:
+    'Quero acesso imediato e entendo que perco o meu direito de arrependimento assim que ele começar.',
+  immediatePerformanceSubscription:
+    'Quero que o serviço comece imediatamente e entendo que, se desistir em 14 dias, pago o tempo já utilizado.',
   errSessionChanged: 'Este pedido mudou. Recarregue a página e tente novamente.',
   errRateLimited: 'Demasiados pedidos. Aguarde um momento e tente novamente.',
   errOffline: 'Parece que está offline. Verifique a ligação e tente novamente.',
@@ -179,6 +183,8 @@ export default {
   cancelNow: 'Cancelar agora',
   cancelSubscription: 'Cancelar a assinatura',
   keepSubscription: 'Manter a assinatura',
+  withdraw: 'Desistir e receber o reembolso',
+  withdrawUntil: 'Você pode desistir até {date}',
   switchTo: 'Mudar para {plan}',
   cardOnFile: '{brand} •••• {last4} (vence em {month}/{year})',
   noCardOnFile: 'Nenhum cartão salvo.',

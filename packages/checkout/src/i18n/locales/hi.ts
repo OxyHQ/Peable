@@ -46,6 +46,10 @@ export default {
   selectOption: 'कोई विकल्प चुनें',
   consentPrefix: 'मैं इनसे सहमत हूँ:',
   termsLink: 'सेवा की शर्तें',
+  immediatePerformancePayment:
+    'मैं अभी पहुँच शुरू करना चाहता/चाहती हूँ, और समझता/समझती हूँ कि इसके शुरू होते ही मेरा वापसी का अधिकार समाप्त हो जाता है।',
+  immediatePerformanceSubscription:
+    'मैं चाहता/चाहती हूँ कि सेवा अभी शुरू हो, और समझता/समझती हूँ कि 14 दिनों के भीतर वापस लेने पर मैं इस्तेमाल किए गए समय का भुगतान करूँगा/करूँगी।',
   errSessionChanged: 'यह ऑर्डर बदल गया है। पेज रीलोड करें और फिर कोशिश करें।',
   errRateLimited: 'बहुत ज़्यादा अनुरोध। थोड़ी देर रुकें और फिर कोशिश करें।',
   errOffline: 'लगता है आप ऑफ़लाइन हैं। अपना कनेक्शन जाँचें और फिर कोशिश करें।',
@@ -174,6 +178,8 @@ export default {
   cancelNow: 'अभी रद्द करें',
   cancelSubscription: 'सदस्यता रद्द करें',
   keepSubscription: 'सदस्यता जारी रखें',
+  withdraw: 'वापस लें और धनवापसी पाएँ',
+  withdrawUntil: 'आप {date} तक वापस ले सकते हैं',
   switchTo: '{plan} पर स्विच करें',
   cardOnFile: '{brand} •••• {last4} (समाप्ति {month}/{year})',
   noCardOnFile: 'कोई कार्ड सेव नहीं है।',

@@ -127,6 +127,13 @@ export const CHECKOUT_LIMITS = Object.freeze({
   termsTextMax: 1200,
 });
 
+/**
+ * `consent_collection.immediate_performance.terms_version` (ADR 0027 D9): the
+ * merchant's own reference to the terms the payer accepts, such as
+ * `2026-12-01` or `plus-v3`. A reference, never the terms' text.
+ */
+export const TERMS_VERSION_PATTERN = '^[A-Za-z0-9._-]{1,80}$';
+
 /** The template a `success_url` may carry; replaced with the session's `cs_…`. */
 export const CHECKOUT_SESSION_ID_TEMPLATE = '{CHECKOUT_SESSION_ID}';
 

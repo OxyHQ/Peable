@@ -221,7 +221,7 @@ The rest:
   - Within 14 days it cancels now.
   - It refunds pro rata when immediate performance was accepted and in full otherwise (the rule in `mentionPlusWithdrawal.service.ts`).
   - It issues the credit note, in one operation with one external ref.
-  - It applies to every merchant, Oxy and third parties alike. Peable handles it for every consumer sale of digital content or services to the EU. The merchant sets its terms version, and the refund comes from the account that took the payment.
+  - It applies to every merchant, Oxy and third parties alike, and to every buyer, inside the EU or not (owner, 2026-12-19: simpler and more favourable; Peable does not tell business from consumer buyers). The merchant sets its terms version, and the refund comes from the account that took the payment. The Terms text generated from the catalog (D11, Annex D) states it.
 - **Credit packs.** With immediate performance accepted, the pack is non-withdrawable once delivered. Without it, a withdrawal voids the unconsumed grant and refunds it.
 - **Tax.**
   - Peable Tax prices every line, as today.

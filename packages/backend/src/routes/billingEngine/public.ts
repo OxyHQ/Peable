@@ -47,6 +47,7 @@ import {
   portalStartPaymentMethodUpdate,
   portalUpdateCustomer,
   portalView,
+  portalWithdraw,
 } from '../../services/billingEngine/portal';
 import { sendCatalogError } from '../catalogRoutes';
 
@@ -209,6 +210,16 @@ export function createPublicBillingRouter(deps: {
       const input = body(req, res, portalSubscriptionParams);
       if (!input) return;
       await portalCancel(token(req), input.subscription);
+      res.status(200).json(await portalView(token(req)));
+    }),
+  );
+  router.post(
+    '/v1/billing_portal/public/:token/withdraw',
+    limit,
+    guarded(async (req, res) => {
+      const input = body(req, res, portalSubscriptionParams);
+      if (!input) return;
+      await portalWithdraw(token(req), input.subscription);
       res.status(200).json(await portalView(token(req)));
     }),
   );

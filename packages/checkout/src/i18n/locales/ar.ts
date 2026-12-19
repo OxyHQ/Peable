@@ -46,6 +46,10 @@ export default {
   selectOption: 'اختر خيارًا',
   consentPrefix: 'أوافق على',
   termsLink: 'شروط الخدمة',
+  immediatePerformancePayment:
+    'أريد أن يبدأ الوصول فورًا، وأفهم أنني أفقد حقي في الانسحاب بمجرد بدئه.',
+  immediatePerformanceSubscription:
+    'أريد أن تبدأ الخدمة فورًا، وأفهم أنني إذا انسحبت خلال 14 يومًا فسأدفع مقابل الوقت المستخدم.',
   errSessionChanged: 'تغيّر هذا الطلب. أعد تحميل الصفحة وحاول مرة أخرى.',
   errRateLimited: 'طلبات كثيرة جدًا. انتظر قليلًا ثم حاول مرة أخرى.',
   errOffline: 'يبدو أنك غير متصل. تحقق من اتصالك وحاول مرة أخرى.',
@@ -173,6 +177,8 @@ export default {
   cancelNow: 'إلغاء الآن',
   cancelSubscription: 'إلغاء الاشتراك',
   keepSubscription: 'الإبقاء على الاشتراك',
+  withdraw: 'الانسحاب واسترداد المبلغ',
+  withdrawUntil: 'يمكنك الانسحاب حتى {date}',
   switchTo: 'التبديل إلى {plan}',
   cardOnFile: '{brand} •••• {last4} (تنتهي في {month}/{year})',
   noCardOnFile: 'لا توجد بطاقة محفوظة.',

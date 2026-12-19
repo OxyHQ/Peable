@@ -70,7 +70,7 @@ export function getPortal(token: string): Promise<PublicPortalSession> {
   return request<PublicPortalSession>(portalPath(token));
 }
 
-export type PortalAction = 'cancel' | 'renew' | 'change_plan' | 'customer';
+export type PortalAction = 'cancel' | 'renew' | 'withdraw' | 'change_plan' | 'customer';
 
 /** A portal action; the gateway answers the session as it now stands. */
 export function portalAction(

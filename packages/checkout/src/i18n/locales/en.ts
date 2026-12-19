@@ -48,6 +48,10 @@ const en = {
   selectOption: 'Select an option',
   consentPrefix: 'I agree to the',
   termsLink: 'terms of service',
+  immediatePerformancePayment:
+    'I want access to start right away, and I understand that I lose my right of withdrawal once it starts.',
+  immediatePerformanceSubscription:
+    'I want the service to start right away, and I understand that if I withdraw within 14 days I pay for the time already used.',
   errSessionChanged: 'This checkout changed. Reload the page and try again.',
   errRateLimited: 'Too many requests. Wait a moment and try again.',
   errOffline: 'You appear to be offline. Check your connection and try again.',
@@ -177,6 +181,8 @@ const en = {
   cancelNow: 'Cancel now',
   cancelSubscription: 'Cancel subscription',
   keepSubscription: 'Keep subscription',
+  withdraw: 'Withdraw and get a refund',
+  withdrawUntil: 'You can withdraw until {date}',
   switchTo: 'Switch to {plan}',
   cardOnFile: '{brand} •••• {last4} (expires {month}/{year})',
   noCardOnFile: 'No card on file.',

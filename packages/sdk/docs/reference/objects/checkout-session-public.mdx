@@ -42,9 +42,12 @@ Object type: `checkout_session`.
 | `custom_fields` | array of [CheckoutCustomField](/reference/objects/checkout-custom-field) |  |
 | `consent_collection` | object \| null |  |
 | `consent_collection.terms_of_service` | string | One of `none`, `required`. |
+| `consent_collection.immediate_performance` | object \| null | The payer must expressly ask for the digital content or service to start at once and acknowledge that this ends (one-time purchase) or limits (subscription: a pro-rata refund) their 14-day right of withdrawal, under the merchant's terms `terms_version` (ADR 0027 D9). `null` when not asked. |
+| `consent_collection.immediate_performance.terms_version` | string |  |
 | `shipping_details` | [CheckoutShippingDetails](/reference/objects/checkout-shipping-details) \| null |  |
 | `consent` | object \| null |  |
 | `consent.terms_of_service` | `"accepted"` \| null |  |
+| `consent.immediate_performance` | [ImmediatePerformanceAcceptance](/reference/objects/immediate-performance-acceptance) \| null | The payer asked for immediate performance (`consent_collection.immediate_performance`); copied to the payment and the subscription the session creates. |
 | `expires_at` | integer | Unix seconds. |
 | `line_items` | array of [CheckoutLineItem](/reference/objects/checkout-line-item) |  |
 | `discount` | object \| null | The discount applied, as the payer sees it. |

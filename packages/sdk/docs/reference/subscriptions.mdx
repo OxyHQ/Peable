@@ -15,6 +15,7 @@ generated: "by bun run generate:api-docs from docs/openapi.json; do not edit"
 | [`POST /v1/subscriptions/{id}`](#update-a-subscription) | Update a subscription |
 | [`DELETE /v1/subscriptions/{id}`](#cancel-a-subscription) | Cancel a subscription |
 | [`POST /v1/subscriptions/{id}/resume`](#resume-a-paused-subscription) | Resume a paused subscription |
+| [`POST /v1/subscriptions/{id}/withdraw`](#withdraw-from-a-subscription-eu-right-of-withdrawal) | Withdraw from a subscription (EU right of withdrawal) |
 | [`GET /v1/subscriptions/search`](#search-subscriptions) | Search subscriptions |
 
 ## Create a subscription
@@ -597,6 +598,55 @@ Returns [Subscription](/reference/objects/subscription).
 - `customer` → [Customer](/reference/objects/customer)
 - `default_payment_method` → [PaymentMethod](/reference/objects/payment-method)
 - `latest_invoice` → [DeletedInvoice](/reference/objects/deleted-invoice)
+
+Errors answer the error envelope with the HTTP status and `error.type` of the failure ([error codes](/errors)).
+
+## Withdraw from a subscription (EU right of withdrawal)
+
+`POST /v1/subscriptions/{id}/withdraw`
+
+Within 14 days of the subscription's first paid invoice: cancels it now (no proration invoice), refunds that invoice's payment (pro rata by the time served if the payer asked for immediate performance, in full otherwise, rounded once in the currency's base unit) and issues the credit note with its tax reversal, in one operation. 409 `withdrawal_window_closed` after the window, `withdrawal_refund_unavailable` for a FairCoin payment. Repeating it answers the same withdrawal and finishes a refund an outage interrupted. A Peable extension (ADR 0027 D9).
+
+- **Authentication:** [Oxy service token (EdDSA JWT)](/reference#oxy-service-token-eddsa-jwt)
+- **Scope:** `payments:write`
+- **SDK:** `peable.subscriptions.withdraw()`
+
+**Parameters**
+
+| Name | In | Type | Description |
+| --- | --- | --- | --- |
+| `id` **required** | path | string | The subscription (`sub_…`). |
+| `Idempotency-Key` | header | string | Makes a retry safe: the same key with the same request answers the stored response for 24 hours (ADR 0014 D3). The SDK sends one on every POST. At most 255 characters. |
+| `Peable-Version` | header | string | The wire date the caller was written against. Only `2026-11-03` exists. |
+
+**Request body** (`application/json`)
+
+
+
+**Response `200`**
+
+Returns [Withdrawal](/reference/objects/withdrawal).
+
+```json
+{
+  "id": "wdr_0193b8f2c1a87d3e9f60",
+  "object": "withdrawal",
+  "livemode": false,
+  "subscription": "sub_0193b8f2c1a87d3e9f4b",
+  "checkout_session": null,
+  "payment_intent": "pi_0193b8f2c1a87d3e9f4c",
+  "invoice": "in_0193b8f2c1a87d3e9f4d",
+  "credit_note": "cn_0193b8f2c1a87d3e9f4e",
+  "refund": "re_0193b8f2c1a87d3e9f4f",
+  "amount": "766",
+  "currency": "EUR",
+  "immediate_performance": {
+    "terms_version": "2026-12-01",
+    "accepted_at": 1793750400
+  },
+  "created": 1793923200
+}
+```
 
 Errors answer the error envelope with the HTTP status and `error.type` of the failure ([error codes](/errors)).
 

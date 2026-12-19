@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { PAYMENT_INTENT_RAILS } from '../../vocabulary/payments';
 import { addressSchema } from '../../common/address';
 import { defineComponent, defineObject, type Expand, expandable } from '../../common/objects';
-import { amount, currency } from '../../common/primitives';
+import { amount, currency, unixSeconds } from '../../common/primitives';
 import {
   CHECKOUT_BILLING_ADDRESS_COLLECTIONS,
   CHECKOUT_CUSTOM_FIELD_TYPES,
@@ -11,6 +11,7 @@ import {
   CHECKOUT_SESSION_ID_TEMPLATE,
   CHECKOUT_TAX_ID_TYPES,
   type CheckoutLocale,
+  TERMS_VERSION_PATTERN,
 } from '../../vocabulary/checkout';
 import { BRANDING_BORDER_STYLES, BRANDING_FONTS } from '../../vocabulary/merchants';
 import { BASE_UNIT_PATTERN } from '../../vocabulary/money';
@@ -217,10 +218,54 @@ export const checkoutConsentCollectionSchema = z
   .strict();
 export type CheckoutConsentCollection = z.output<typeof checkoutConsentCollectionSchema>;
 
+/**
+ * A Checkout Session's `consent_collection`: a payment link's, plus
+ * `immediate_performance` (ADR 0027 D9), which only a session asks for.
+ */
+export const checkoutSessionConsentCollectionSchema = z
+  .object({
+    terms_of_service: z.enum(['none', 'required']),
+    immediate_performance: z
+      .object({ terms_version: z.string() })
+      .strict()
+      .nullable()
+      .describe(
+        "The payer must expressly ask for the digital content or service to start at once and acknowledge that this ends (one-time purchase) or limits (subscription: a pro-rata refund) their 14-day right of withdrawal, under the merchant's terms `terms_version` (ADR 0027 D9). `null` when not asked.",
+      ),
+  })
+  .strict();
+export type CheckoutSessionConsentCollection = z.output<
+  typeof checkoutSessionConsentCollectionSchema
+>;
+
+/** The payer's immediate-performance request, as recorded when they gave it (ADR 0027 D9). */
+export const immediatePerformanceAcceptanceSchema = defineComponent(
+  'ImmediatePerformanceAcceptance',
+  z
+    .object({
+      terms_version: z.string().describe("The merchant's terms reference the payer accepted."),
+      accepted_at: unixSeconds.describe('When the payer gave it.'),
+    })
+    .strict(),
+);
+export type ImmediatePerformanceAcceptance = z.output<typeof immediatePerformanceAcceptanceSchema>;
+
 export const checkoutConsentSchema = z
-  .object({ terms_of_service: z.literal('accepted').nullable() })
+  .object({
+    terms_of_service: z.literal('accepted').nullable(),
+    immediate_performance: immediatePerformanceAcceptanceSchema
+      .nullable()
+      .describe(
+        'The payer asked for immediate performance (`consent_collection.immediate_performance`); copied to the payment and the subscription the session creates.',
+      ),
+  })
   .strict();
 export type CheckoutConsent = z.output<typeof checkoutConsentSchema>;
+
+/** `consent_collection.immediate_performance.terms_version` on a request. */
+export const termsVersionParam = z
+  .string()
+  .regex(new RegExp(TERMS_VERSION_PATTERN), 'must be 1-80 letters, digits, `.`, `_` or `-`');
 
 /** The collection options, as a session or link reports them. */
 export const collectionResponseFields = {

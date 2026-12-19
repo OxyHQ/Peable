@@ -56,6 +56,43 @@ rebuild a provider-billed subscription beside it. Invariants:
   only at acceptance; open quotes expire in the scheduler's pass on the
   customer's clock; numbers are one upsert (`claimQuoteNumber`).
 
+## The EU right of withdrawal (ADR 0027 D9)
+
+Peable carries out the 14-day right of withdrawal for every merchant's sales
+(`services/billingEngine/withdrawals.ts`; Stripe has none). Every sale is
+treated as a consumer's — Peable cannot tell a business apart — an over-grant,
+never an under-grant.
+
+- **One transaction, one reference.** `POST /v1/subscriptions/:id/withdraw`
+  (and the portal's Withdraw) locks the subscription and, in ONE transaction,
+  cancels it now (`cancelSubscriptionIn`: no proration, no final invoice),
+  issues the credit note on its first paid invoice (`issueCreditNoteIn`, which
+  reverses the invoice's tax), reserves the refund (`reserveRefundIn`, its
+  `external_ref` the withdrawal's `wdr_…`) and writes the `withdrawals` row,
+  every event with it. The provider half runs after the commit through
+  `createRefund`, which finds that row and resumes it: a repeated withdraw
+  answers the same withdrawal and can never move the money twice. Never
+  refund a withdrawal through `createCreditNote` (its refund is a separate
+  operation that voids the note on failure).
+- **The window** runs from the first paid period invoice's later of
+  `period_start` and `paid_at`, on the customer's clock (`engineNow`), for
+  14 days; after it, 409 `withdrawal_window_closed` and nothing changes.
+- **The refund** is that invoice's `amount_paid` less the time served,
+  `paid − round_half_up(paid × elapsed / period)` in `bigint`, ONLY when the
+  payer asked for immediate performance (`immediate_performance_consents`);
+  without it, all of it. Whatever already went back on the payment counts
+  toward it. This is oxy's Mention Plus rule; keep the rounding.
+- **A one-time purchase** (`POST /v1/checkout_sessions/:id/withdraw`, a paid
+  `payment`-mode session within 14 days of completion) refunds the payment in
+  full and reverses the session's tax transaction, in one transaction; with
+  immediate performance accepted it is 409 `withdrawal_waived`. Voiding the
+  credits a pack granted belongs to the credits slice.
+- **Card only.** Peable never holds FairCoin: a FairCoin-paid period or
+  purchase is 409 `withdrawal_refund_unavailable` (the merchant refunds from
+  its own wallet and records it with a credit note, `out_of_band_amount`).
+- **The portal offers it with every configuration** (`withdrawable_until`):
+  it is the customer's right, not a merchant feature.
+
 ## Opt-in finalization approvals (ADR 0025)
 
 `GET /v1/invoices/:id?include_finalization_revision=true` alone adds

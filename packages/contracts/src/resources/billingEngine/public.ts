@@ -117,6 +117,11 @@ export const publicPortalSubscriptionSchema = defineComponent(
       cancel_at: unixSeconds.nullable(),
       trial_end: unixSeconds.nullable(),
       collection_method: z.enum(COLLECTION_METHODS),
+      withdrawable_until: unixSeconds
+        .nullable()
+        .describe(
+          'Until when the customer may withdraw (the EU 14-day right, ADR 0027 D9): the portal offers it with every configuration. `null` when it is not, or no longer, open.',
+        ),
       items: z.array(
         z
           .object({
@@ -353,6 +358,19 @@ export const publicBillingRoutes = [
     summary: 'Cancel a subscription from the portal',
     description:
       'At period end or now, as the configuration says. Answers the portal as it now is.',
+    auth: 'public',
+    params: portalToken,
+    body: portalSubscriptionParams,
+    response: publicPortalSessionSchema,
+  }),
+  defineRoute({
+    operationId: 'withdrawPortalSubscription',
+    method: 'post',
+    path: '/v1/billing_portal/public/{token}/withdraw',
+    tag: 'Hosted portal',
+    summary: 'Withdraw from a subscription from the portal',
+    description:
+      "The customer's EU right of withdrawal while `withdrawable_until` is open, whatever the configuration (`POST /v1/subscriptions/{id}/withdraw`). Answers the portal as it now is.",
     auth: 'public',
     params: portalToken,
     body: portalSubscriptionParams,

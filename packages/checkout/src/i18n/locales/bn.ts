@@ -46,6 +46,10 @@ export default {
   selectOption: 'একটি বিকল্প বেছে নিন',
   consentPrefix: 'আমি এতে সম্মত:',
   termsLink: 'পরিষেবার শর্তাবলি',
+  immediatePerformancePayment:
+    'আমি এখনই অ্যাক্সেস শুরু করতে চাই, এবং বুঝি যে এটি শুরু হলেই আমি প্রত্যাহারের অধিকার হারাব।',
+  immediatePerformanceSubscription:
+    'আমি চাই পরিষেবাটি এখনই শুরু হোক, এবং বুঝি যে ১৪ দিনের মধ্যে প্রত্যাহার করলে ইতিমধ্যে ব্যবহৃত সময়ের জন্য অর্থ দিতে হবে।',
   errSessionChanged: 'এই অর্ডারটি বদলে গেছে। পৃষ্ঠাটি রিলোড করে আবার চেষ্টা করুন।',
   errRateLimited: 'অনেক বেশি অনুরোধ। একটু অপেক্ষা করে আবার চেষ্টা করুন।',
   errOffline: 'আপনি অফলাইন মনে হচ্ছে। সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।',
@@ -174,6 +178,8 @@ export default {
   cancelNow: 'এখনই বাতিল করুন',
   cancelSubscription: 'সাবস্ক্রিপশন বাতিল করুন',
   keepSubscription: 'সাবস্ক্রিপশন রাখুন',
+  withdraw: 'প্রত্যাহার করুন ও অর্থ ফেরত নিন',
+  withdrawUntil: 'আপনি {date} পর্যন্ত প্রত্যাহার করতে পারবেন',
   switchTo: '{plan}-এ পরিবর্তন করুন',
   cardOnFile: '{brand} •••• {last4} (মেয়াদ {month}/{year})',
   noCardOnFile: 'কোনো কার্ড সংরক্ষিত নেই।',

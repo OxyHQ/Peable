@@ -22,7 +22,7 @@ import {
 } from '../../db/refunds/refundRepository';
 import type { PaymentIntentRow } from '../../db/payments/paymentIntentRepository';
 import { findChargeForIntent } from '../../db/payments/chargeRepository';
-import { getDb, type DatabaseOrTransaction } from '../../db/postgres';
+import { getDb, type DatabaseOrTransaction, type Transaction } from '../../db/postgres';
 import { newId } from '../../lib/ids';
 import { toChargeDTO, toRefundDTO } from '../../lib/serialize';
 import { recordChargeEvent, recordRefundEvent } from '../intentTransition';
@@ -126,6 +126,45 @@ function requireRefundProvider(intent: PaymentIntentRow): PaymentProvider {
     );
   }
   return provider;
+}
+
+/**
+ * The row half of {@link createRefund}, in the caller's transaction: checks
+ * the payment and its remaining budget, writes the `pending` row and its
+ * `refund.created` event, and moves no money. The caller commits, then calls
+ * `createRefund` with the same `externalRef`, which finds this row and makes
+ * the provider half — the same resume an interrupted refund takes. Used where
+ * the refund must commit with what it refunds (a withdrawal, ADR 0027 D9).
+ */
+export async function reserveRefundIn(
+  tx: Transaction,
+  input: Omit<CreateRefundInput, 'refundApplicationFee' | 'reverseTransfer'>,
+): Promise<RefundRow> {
+  const { intent } = input;
+  if (intent.status !== 'succeeded') throw new PaymentNotRefundableError(intent.status);
+  const provider = requireRefundProvider(intent);
+  const committed = await sumCommittedRefunds(tx, intent.id);
+  const remaining = BigInt(intent.amountReceived) - BigInt(committed);
+  if (BigInt(input.amount) > remaining) {
+    throw new RefundExceedsRemainingError(
+      input.amount,
+      (remaining > 0n ? remaining : 0n).toString(),
+    );
+  }
+  const row = await insertRefund(tx, {
+    publicId: newId('re'),
+    merchantId: input.merchantId,
+    paymentIntentId: intent.id,
+    externalRef: input.externalRef,
+    amount: input.amount,
+    currency: intent.currency,
+    provider: provider.id,
+    reason: input.reason ?? null,
+    metadata: input.metadata ?? {},
+  });
+  if (!row) throw new Error(`refund ${input.externalRef} already exists`);
+  await emitRefundEvents(tx, intent, row, null);
+  return row;
 }
 
 /**

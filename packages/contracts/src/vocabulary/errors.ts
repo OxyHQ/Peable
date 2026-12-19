@@ -167,6 +167,9 @@ export const ERROR_CODES = [
   'verification_session_unexpected_state',
   'webhook_endpoint_disabled',
   'webhook_endpoint_limit_reached',
+  'withdrawal_refund_unavailable',
+  'withdrawal_waived',
+  'withdrawal_window_closed',
   'wrong_seller',
 ] as const;
 

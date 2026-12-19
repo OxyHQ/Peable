@@ -46,6 +46,10 @@ export default {
   selectOption: 'Tria una opció',
   consentPrefix: 'Accepto les',
   termsLink: 'condicions del servei',
+  immediatePerformancePayment:
+    'Vull accedir-hi de seguida i entenc que perdo el dret de desistiment tan bon punt comenci.',
+  immediatePerformanceSubscription:
+    'Vull que el servei comenci de seguida i entenc que, si desisteixo en 14 dies, pago el temps ja utilitzat.',
   errSessionChanged: 'Aquest pagament ha canviat. Torna a carregar la pàgina i prova-ho de nou.',
   errRateLimited: 'Massa sol·licituds. Espera un moment i prova-ho de nou.',
   errOffline: 'Sembla que no tens connexió. Comprova la connexió i prova-ho de nou.',
@@ -178,6 +182,8 @@ export default {
   cancelNow: 'Cancel·la ara',
   cancelSubscription: 'Cancel·la la subscripció',
   keepSubscription: 'Mantén la subscripció',
+  withdraw: 'Desistir i rebre el reemborsament',
+  withdrawUntil: 'Pots desistir fins al {date}',
   switchTo: 'Canvia a {plan}',
   cardOnFile: '{brand} •••• {last4} (caduca el {month}/{year})',
   noCardOnFile: 'No hi ha cap targeta desada.',

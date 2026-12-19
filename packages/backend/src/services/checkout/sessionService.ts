@@ -80,7 +80,7 @@ import type { StoredCustomField } from '../../db/schema/payments';
 import { findSetupIntentById } from '../../db/customers/setupIntentRepository';
 import { newId } from '../../lib/ids';
 import { fromBaseUnits, toBaseUnits } from '../../lib/money';
-import { fromUnix } from '../../lib/time';
+import { fromUnix, toUnix } from '../../lib/time';
 import { toCheckoutSessionDTO } from '../../lib/serializeCheckout';
 import { toCustomerDTO } from '../../lib/serialize';
 import { pricingCouponOf, pricingPromotionCodeOf } from '../catalog/pricingRows';
@@ -1040,7 +1040,26 @@ export async function updateSessionAsPayer(
         'consent[terms_of_service]',
       );
     }
-    consent = { terms_of_service: 'accepted' };
+    consent = { ...consent, terms_of_service: 'accepted' };
+  }
+  if (body.consent?.immediate_performance !== undefined) {
+    const asked = collection.immediatePerformance;
+    if (!asked) {
+      throw invalid(
+        'parameter_unknown',
+        'this checkout asks for no immediate performance',
+        'consent[immediate_performance]',
+      );
+    }
+    // The payer's express request, recorded when they gave it, under the terms
+    // the merchant named (ADR 0027 D9). Given again, it keeps its first time.
+    consent = {
+      terms_of_service: consent?.terms_of_service ?? null,
+      immediate_performance: consent?.immediate_performance ?? {
+        terms_version: asked.termsVersion,
+        accepted_at: toUnix(now),
+      },
+    };
   }
 
   // The discount: a code the payer typed (or removed), else what the session has.
@@ -1296,6 +1315,13 @@ function missingField(
   }
   if (collection.termsOfService && session.consent?.terms_of_service !== 'accepted') {
     return invalid('parameter_missing', 'accept the terms of service', 'consent[terms_of_service]');
+  }
+  if (collection.immediatePerformance && !session.consent?.immediate_performance) {
+    return invalid(
+      'parameter_missing',
+      'ask for the immediate start and acknowledge the right of withdrawal',
+      'consent[immediate_performance]',
+    );
   }
   if (session.mode !== 'setup' && lines.every((line) => line.quantity === 0)) {
     return invalid('parameter_invalid', 'the order needs at least one item', 'line_items');

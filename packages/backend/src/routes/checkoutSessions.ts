@@ -11,6 +11,7 @@ import {
   listCheckoutSessionsQuery,
   updateCheckoutSessionParams,
   updateCheckoutSessionPublicParams,
+  withdrawParams,
 } from '@peable.to/contracts';
 import type { CheckoutSessionPublic } from '@peable.to/shared-types';
 import { findCouponById } from '../db/catalog/couponRepository';
@@ -58,6 +59,7 @@ import {
   updateSessionAsPayer,
 } from '../services/checkout/sessionService';
 import { resolveMerchantDisplay } from '../services/merchantDisplay';
+import { toWithdrawalDTO, withdrawCheckoutSession } from '../services/billingEngine/withdrawals';
 import { type CatalogRoute, createCatalogApiRouter } from './catalogRoutes';
 import { createFaircoinPayerLimit, passesLimit } from '../lib/faircoinPayerLimit';
 import { payerSignalsOf } from '../lib/payerLocation';
@@ -217,6 +219,21 @@ export function checkoutSessionRoutes(deps: CheckoutDeps): CatalogRoute[] {
         }
         const row = await expireSessionForMerchant(await sessionOr404(id, merchant));
         await answerSession(res, merchant, row, parsed.data.expand);
+      },
+    },
+    {
+      // The EU right of withdrawal from a one-time purchase (ADR 0027 D9).
+      method: 'post',
+      path: '/checkout_sessions/:id/withdraw',
+      core: async (req, res, merchant) => {
+        const id = idParam(req, res);
+        if (!id) return;
+        const parsed = withdrawParams.safeParse(req.body ?? {});
+        if (!parsed.success) {
+          sendValidationError(res, parsed.error);
+          return;
+        }
+        res.status(200).json(toWithdrawalDTO(await withdrawCheckoutSession(merchant, id)));
       },
     },
     {

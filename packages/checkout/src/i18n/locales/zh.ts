@@ -47,6 +47,9 @@ export default {
   selectOption: '请选择',
   consentPrefix: '我同意',
   termsLink: '服务条款',
+  immediatePerformancePayment: '我希望立即开始访问，并了解一旦开始我将失去撤回权。',
+  immediatePerformanceSubscription:
+    '我希望服务立即开始，并了解如果我在 14 天内撤回，需要为已使用的时间付费。',
   errSessionChanged: '此订单已更改。请刷新页面后重试。',
   errRateLimited: '请求过多。请稍候再试。',
   errOffline: '您似乎已离线。请检查网络连接后重试。',
@@ -170,6 +173,8 @@ export default {
   cancelNow: '立即取消',
   cancelSubscription: '取消订阅',
   keepSubscription: '保留订阅',
+  withdraw: '撤回并获得退款',
+  withdrawUntil: '你可以在 {date} 之前撤回',
   switchTo: '切换到 {plan}',
   cardOnFile: '{brand} •••• {last4}（有效期至 {month}/{year}）',
   noCardOnFile: '没有已保存的银行卡。',

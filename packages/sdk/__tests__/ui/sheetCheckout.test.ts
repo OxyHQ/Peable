@@ -223,8 +223,22 @@ describe('what a session asks for', () => {
       'tax_id',
     );
     expect(
-      sessionCollection(session({ consent_collection: { terms_of_service: 'required' } }))
-        .unsupported,
+      sessionCollection(
+        session({
+          consent_collection: { terms_of_service: 'required', immediate_performance: null },
+        }),
+      ).unsupported,
+    ).toBe('terms');
+    // The EU immediate-performance checkbox is the hosted page's too (ADR 0027 D9).
+    expect(
+      sessionCollection(
+        session({
+          consent_collection: {
+            terms_of_service: 'none',
+            immediate_performance: { terms_version: 'v1' },
+          },
+        }),
+      ).unsupported,
     ).toBe('terms');
   });
 

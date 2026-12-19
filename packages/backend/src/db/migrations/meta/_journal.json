@@ -1009,6 +1009,13 @@
       "when": 1797640345161,
       "tag": "0143_credit_reservations_validate",
       "breakpoints": true
+    },
+    {
+      "idx": 144,
+      "version": "7",
+      "when": 1797642944827,
+      "tag": "0144_eu_withdrawal",
+      "breakpoints": true
     }
   ]
 }

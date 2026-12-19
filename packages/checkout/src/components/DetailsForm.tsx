@@ -29,6 +29,8 @@ export interface DetailsDraft {
   taxIdValue: string;
   custom: Record<string, string>;
   terms: boolean;
+  /** The EU immediate-performance request (ADR 0027 D9): never ticked for the payer. */
+  immediatePerformance: boolean;
 }
 
 const EMPTY_ADDRESS: AddressDraft = {
@@ -70,6 +72,7 @@ export function draftFromSession(session: CheckoutSessionPublic): DetailsDraft {
     taxIdValue: taxId?.value ?? '',
     custom,
     terms: session.consent?.terms_of_service === 'accepted',
+    immediatePerformance: session.consent?.immediate_performance != null,
   };
 }
 
@@ -183,9 +186,14 @@ export function paramsFromDraft(
     custom.push({ key: field.key, value });
   }
   if (custom.length > 0) params.custom_fields = custom;
+  const consent: NonNullable<UpdateCheckoutSessionPublicParams['consent']> = {};
   if (session.consent_collection?.terms_of_service === 'required' && draft.terms) {
-    params.consent = { terms_of_service: 'accepted' };
+    consent.terms_of_service = 'accepted';
   }
+  if (session.consent_collection?.immediate_performance && draft.immediatePerformance) {
+    consent.immediate_performance = 'accepted';
+  }
+  if (Object.keys(consent).length > 0) params.consent = consent;
   return { params, customKeys };
 }
 
@@ -221,6 +229,9 @@ export function detailsFieldNames(session: CheckoutSessionPublic): string[] {
   for (const field of session.custom_fields) names.push(`custom_fields.${field.key}`);
   if (session.consent_collection?.terms_of_service === 'required') {
     names.push('consent.terms_of_service');
+  }
+  if (session.consent_collection?.immediate_performance) {
+    names.push('consent.immediate_performance');
   }
   return names;
 }
@@ -372,6 +383,7 @@ export function DetailsForm({
   const set = <K extends keyof DetailsDraft>(key: K, value: DetailsDraft[K]) =>
     onChange({ ...draft, [key]: value });
   const termsId = useId();
+  const immediateId = useId();
 
   return (
     <div className="details">
@@ -604,6 +616,31 @@ export function DetailsForm({
           {errorFor('consent.terms_of_service') && (
             <p className="field__error" role="alert">
               {errorFor('consent.terms_of_service')}
+            </p>
+          )}
+        </div>
+      )}
+
+      {session.consent_collection?.immediate_performance && (
+        <div className="field field--checkbox">
+          <input
+            id={immediateId}
+            type="checkbox"
+            checked={draft.immediatePerformance}
+            disabled={disabled}
+            aria-invalid={errorFor('consent.immediate_performance') !== null}
+            onChange={(event) => set('immediatePerformance', event.target.checked)}
+          />
+          <label htmlFor={immediateId}>
+            {t(
+              session.mode === 'subscription'
+                ? 'immediatePerformanceSubscription'
+                : 'immediatePerformancePayment',
+            )}
+          </label>
+          {errorFor('consent.immediate_performance') && (
+            <p className="field__error" role="alert">
+              {errorFor('consent.immediate_performance')}
             </p>
           )}
         </div>

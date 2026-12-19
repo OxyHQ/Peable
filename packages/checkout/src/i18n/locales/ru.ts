@@ -46,6 +46,10 @@ export default {
   selectOption: 'Выберите вариант',
   consentPrefix: 'Я принимаю',
   termsLink: 'условия обслуживания',
+  immediatePerformancePayment:
+    'Я хочу получить доступ сразу и понимаю, что теряю право на отказ, как только он начнётся.',
+  immediatePerformanceSubscription:
+    'Я хочу, чтобы услуга началась сразу, и понимаю, что при отказе в течение 14 дней оплачиваю уже использованное время.',
   errSessionChanged: 'Заказ изменился. Обновите страницу и повторите попытку.',
   errRateLimited: 'Слишком много запросов. Подождите немного и повторите попытку.',
   errOffline: 'Похоже, нет подключения. Проверьте соединение и повторите попытку.',
@@ -174,6 +178,8 @@ export default {
   cancelNow: 'Отменить сейчас',
   cancelSubscription: 'Отменить подписку',
   keepSubscription: 'Сохранить подписку',
+  withdraw: 'Отказаться и получить возврат',
+  withdrawUntil: 'Вы можете отказаться до {date}',
   switchTo: 'Перейти на {plan}',
   cardOnFile: '{brand} •••• {last4} (действует до {month}/{year})',
   noCardOnFile: 'Карта не сохранена.',

@@ -38,7 +38,12 @@ type CollectionInput = {
   shipping_address_collection?: { allowed_countries: string[] } | undefined;
   phone_number_collection?: { enabled: boolean } | undefined;
   tax_id_collection?: { enabled: boolean } | undefined;
-  consent_collection?: { terms_of_service?: 'none' | 'required' | undefined } | undefined;
+  consent_collection?:
+    | {
+        terms_of_service?: 'none' | 'required' | undefined;
+        immediate_performance?: { terms_version: string } | undefined;
+      }
+    | undefined;
 };
 
 /** The stored collection a request's options describe. */
@@ -52,6 +57,13 @@ export function storedCollectionOf(input: CollectionInput): StoredCheckoutCollec
     phoneNumber: input.phone_number_collection?.enabled ?? false,
     taxId: input.tax_id_collection?.enabled ?? false,
     termsOfService: input.consent_collection?.terms_of_service === 'required',
+    ...(input.consent_collection?.immediate_performance
+      ? {
+          immediatePerformance: {
+            termsVersion: input.consent_collection.immediate_performance.terms_version,
+          },
+        }
+      : {}),
   };
 }
 

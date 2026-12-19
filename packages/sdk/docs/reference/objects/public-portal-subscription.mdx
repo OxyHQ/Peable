@@ -19,6 +19,7 @@ generated: "by bun run generate:api-docs from docs/openapi.json; do not edit"
 | `cancel_at` | integer \| null | Unix seconds. |
 | `trial_end` | integer \| null | Unix seconds. |
 | `collection_method` | string | One of `charge_automatically`, `send_invoice`. |
+| `withdrawable_until` | integer \| null | Until when the customer may withdraw (the EU 14-day right, ADR 0027 D9): the portal offers it with every configuration. `null` when it is not, or no longer, open. |
 | `items` | array of object |  |
 | `items[].id` | string |  |
 | `items[].price` | string |  |
