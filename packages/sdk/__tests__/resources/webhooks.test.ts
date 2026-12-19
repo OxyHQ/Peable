@@ -459,6 +459,7 @@ const product: Product = {
   url: null,
   statement_descriptor: null,
   marketing_features: [],
+  app: null,
   created: EVENT.created,
   updated: EVENT.created,
 };

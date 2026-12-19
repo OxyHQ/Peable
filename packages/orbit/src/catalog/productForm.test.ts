@@ -27,6 +27,7 @@ const PRODUCT: Product = {
   url: null,
   statement_descriptor: 'PLUS',
   marketing_features: [],
+  app: null,
   created: 1,
   updated: 1,
 };

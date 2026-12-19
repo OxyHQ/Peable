@@ -64,13 +64,13 @@ const CALLERS = {
     ...principal,
     appId: 'app_gemies',
     appName: 'Gemies',
-    commerce: { merchant: 'oxy', app: 'gemies' },
+    commerce: { merchant: 'oxy' as const, app: 'gemies' },
   },
   mention: {
     ...principal,
     appId: 'app_mention',
     appName: 'Mention',
-    commerce: { merchant: 'oxy', app: 'mention' },
+    commerce: { merchant: 'oxy' as const, app: 'mention' },
   },
   /** The Oxy application's own workload: the merchant itself, no scope. */
   oxy: { ...principal, appId: OXY_MERCHANT_APPLICATION_ID, appName: 'Oxy' },
@@ -90,7 +90,7 @@ const CALLERS = {
     appId: 'app_gemies',
     appName: 'Gemies',
     environment: 'production',
-    commerce: { merchant: 'oxy', app: 'gemies' },
+    commerce: { merchant: 'oxy' as const, app: 'gemies' },
   },
 } satisfies Record<string, ServiceApp>;
 
@@ -100,7 +100,7 @@ const FORGED = {
   badSlug: { ...CALLERS.gemies, commerce: { merchant: 'oxy', app: 'Gemies!' } },
   external: {
     ...CALLERS.thirdParty,
-    commerce: { merchant: 'oxy', app: 'gemies' },
+    commerce: { merchant: 'oxy' as const, app: 'gemies' },
   },
 } as const;
 

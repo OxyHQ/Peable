@@ -28,6 +28,7 @@ const PRODUCT: Product = {
   url: null,
   statement_descriptor: null,
   marketing_features: [],
+  app: null,
   created: 1789776000,
   updated: 1789776000,
 };
