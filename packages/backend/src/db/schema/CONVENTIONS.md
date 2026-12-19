@@ -1029,7 +1029,7 @@ otherwise undo:
   references are plain (neither line table has an `(id, merchant_id)` key).
   There is no reference to the attachment: detaching it keeps the grants
   already paid for.
-- **Migration `0144`** (`pre` only): the additive columns (constant
+- **Migration `0147`** (`pre` only): the additive columns (constant
   defaults, no rewrite), `entitlement_grants`, the partial index, and the two
   CHECKs on `entitlement_features` / `product_features` added directly — both
   tables hold a row per feature or attachment, every existing row already
