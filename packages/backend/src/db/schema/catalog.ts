@@ -16,6 +16,8 @@ import {
 } from 'drizzle-orm/pg-core';
 import { createdAt, generatedId, inList, timestamptz, updatedAt } from '@oxy.so/db';
 import {
+  CATALOG_CHANGE_KINDS,
+  CATALOG_CHANGE_STATUSES,
   CATALOG_LIMITS,
   type PriceTier,
   type ProductMarketingFeature,
@@ -481,5 +483,84 @@ export const promotionCodes = pgTable(
       ),
     ),
     check('promotion_codes_metadata_check', sql`jsonb_typeof(${table.metadata}) = 'object'`),
+  ],
+);
+
+/**
+ * A catalog change proposal (`ccp_…`, ADR 0027 D11): on a merchant whose
+ * billing settings require catalog review, a change to what is sold is frozen
+ * here instead of applying, and applies only when a SECOND person approves it.
+ *
+ * `request` is the change's request body as proposed (wire shape) and
+ * `basis_digest` the sha256 of the catalog state it was proposed against;
+ * approval recomputes the digest under the same locks and applies only when it
+ * is unchanged (`services/catalog/catalogReview.ts`, the one writer).
+ * `target` is a PUBLIC id and not a reference: the change it names may be to
+ * an object a later change archived or deleted, and the proposal outlives it.
+ *
+ * The two-person rule is also the database's: an approved row's `decided_by`
+ * is never its `proposed_by` (`catalog_change_proposals_two_people_check`).
+ */
+export const catalogChangeProposals = pgTable(
+  'catalog_change_proposals',
+  {
+    id: generatedId(),
+    /** The public `ccp_…`. */
+    publicId: text().notNull(),
+    merchantId: text()
+      .notNull()
+      .references(() => merchants.id, { onDelete: 'restrict' }),
+    kind: text({ enum: CATALOG_CHANGE_KINDS }).notNull(),
+    target: text(),
+    request: jsonb().$type<Record<string, unknown>>().notNull(),
+    basisDigest: text().notNull(),
+    status: text({ enum: CATALOG_CHANGE_STATUSES }).notNull().default('pending'),
+    /** The Oxy user who proposed it — Oxy's key space, no foreign key. */
+    proposedBy: text().notNull(),
+    /** The Oxy user who approved or rejected it. */
+    decidedBy: text(),
+    decidedAt: timestamptz(),
+    /** Once approved: the public id of what the change created or changed. */
+    result: text(),
+    expiresAt: timestamptz().notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    unique('catalog_change_proposals_public_id_key').on(table.publicId),
+    /** Orbit's list: one merchant's proposals by status, walked by primary key. */
+    index('catalog_change_proposals_merchant_status_id_idx').on(
+      table.merchantId,
+      table.status,
+      table.id,
+    ),
+    check(
+      'catalog_change_proposals_kind_check',
+      sql.raw(`kind in (${inList(CATALOG_CHANGE_KINDS)})`),
+    ),
+    check(
+      'catalog_change_proposals_status_check',
+      sql.raw(`status in (${inList(CATALOG_CHANGE_STATUSES)})`),
+    ),
+    check(
+      'catalog_change_proposals_target_check',
+      sql`(${table.target} is null) = (${table.kind} = 'update_billing_settings')`,
+    ),
+    check('catalog_change_proposals_request_check', sql`jsonb_typeof(${table.request}) = 'object'`),
+    check('catalog_change_proposals_digest_check', sql`${table.basisDigest} ~ '^[0-9a-f]{64}$'`),
+    check(
+      'catalog_change_proposals_people_check',
+      sql`char_length(${table.proposedBy}) between 1 and 128 and (${table.decidedBy} is null or char_length(${table.decidedBy}) between 1 and 128)`,
+    ),
+    // Pending ⟺ undecided; an approval or a rejection says who; an expiry says nobody.
+    check(
+      'catalog_change_proposals_decided_check',
+      sql`(${table.status} = 'pending') = (${table.decidedAt} is null) and (${table.status} in ('approved', 'rejected')) = (${table.decidedBy} is not null) and (${table.result} is null or ${table.status} = 'approved')`,
+    ),
+    check(
+      'catalog_change_proposals_two_people_check',
+      sql`${table.status} <> 'approved' or ${table.decidedBy} <> ${table.proposedBy}`,
+    ),
+    check('catalog_change_proposals_expiry_check', sql`${table.expiresAt} > ${table.createdAt}`),
   ],
 );

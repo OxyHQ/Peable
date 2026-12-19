@@ -28,6 +28,7 @@ const SETTINGS: BillingSettings = {
     invoice_action: 'mark_uncollectible',
   },
   emails: { invoice_finalized: true, payment_failed: true },
+  catalog_review: { required: false },
   updated: 1,
 };
 

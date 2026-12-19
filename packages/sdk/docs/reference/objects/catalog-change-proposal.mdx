@@ -1,0 +1,68 @@
+---
+title: "CatalogChangeProposal"
+description: "The catalog_change_proposal object: its attributes, expandable fields and an example."
+order: 1400
+generated: "by bun run generate:api-docs from docs/openapi.json; do not edit"
+---
+
+# CatalogChangeProposal
+
+Object type: `catalog_change_proposal`.
+
+## Attributes
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | string |  |
+| `object` | `"catalog_change_proposal"` |  |
+| `livemode` | boolean | `true` in live mode, `false` in test mode. |
+| `kind` | string | What the change does. One of `create_price`, `update_price`, `update_product`, `attach_feature`, `detach_feature`, `update_feature`, `update_billing_settings`. |
+| `target` | string \| null | The object it changes: the product (`prod_…`) of a new price or a feature attachment, the price (`price_…`), the feature (`feat_…`); `null` for billing settings. |
+| `request` | map of any | The request body, frozen as it was proposed; the approval applies exactly it. |
+| `status` | string | One of `pending`, `approved`, `rejected`, `expired`. |
+| `proposed_by` | string | The Oxy user who proposed it. |
+| `decided_by` | string \| null | The Oxy user who approved or rejected it — never the proposer for an approval; `null` while pending or once expired. |
+| `result` | string \| null | Once approved: the object the change created or changed (`price_…`, `prodft_…`, `feat_…`); `null` otherwise. |
+| `created` | integer | Unix seconds. |
+| `decided_at` | integer \| null | When it left `pending`. |
+| `expires_at` | integer | Still pending then, it expires. |
+
+## Example
+
+```json
+{
+  "id": "ccp_0193b8f2c1a87d3e9f51",
+  "object": "catalog_change_proposal",
+  "livemode": true,
+  "kind": "create_price",
+  "target": "prod_0193b8f2c1a87d3e9f4a",
+  "request": {
+    "product": "prod_0193b8f2c1a87d3e9f4a",
+    "currency": "EUR",
+    "unit_amount": "499",
+    "recurring": {
+      "interval": "month"
+    },
+    "lookup_key": "plus_monthly",
+    "transfer_lookup_key": true
+  },
+  "status": "pending",
+  "proposed_by": "user_0193b8f2c1a8",
+  "decided_by": null,
+  "result": null,
+  "created": 1793750400,
+  "decided_at": null,
+  "expires_at": 1794960000
+}
+```
+
+## Events
+
+- [`catalog_change_proposal.approved`](/reference/webhook-events#catalog_change_proposalapproved)
+- [`catalog_change_proposal.created`](/reference/webhook-events#catalog_change_proposalcreated)
+- [`catalog_change_proposal.expired`](/reference/webhook-events#catalog_change_proposalexpired)
+- [`catalog_change_proposal.rejected`](/reference/webhook-events#catalog_change_proposalrejected)
+
+## Used in
+
+[Event](/reference/objects/event)

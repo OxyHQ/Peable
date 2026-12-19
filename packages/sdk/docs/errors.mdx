@@ -41,7 +41,7 @@ Too many requests (429). Back off and retry.
 
 ## All codes
 
-126 codes, alphabetically. A `card_error` can also carry the card network's own decline code, which is not listed here.
+129 codes, alphabetically. A `card_error` can also carry the card network's own decline code, which is not listed here.
 
 ### `account_invalid`
 
@@ -82,6 +82,18 @@ Registered sales need a tax provider, and this application has none: the approva
 ### `card_declined`
 
 The card was declined.
+
+### `catalog_change_self_approval`
+
+A catalog change is approved by someone other than its proposer.
+
+### `catalog_change_stale`
+
+The catalog moved since this change was proposed, or it timed out; it expired.
+
+### `catalog_review_required`
+
+The merchant requires a second person to approve this catalog change in Orbit; an API credential cannot make it.
 
 ### `checkout_session_changed`
 

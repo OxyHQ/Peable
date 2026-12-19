@@ -1171,7 +1171,7 @@ export interface ProductsResource {
   /**
    * Update a product.
    *
-   * A field sent as `""` is cleared; `metadata` is a patch.
+   * A field sent as `""` is cleared; `metadata` is a patch. On a merchant whose billing settings require catalog review, a change of `active` or `default_price` is refused to an API credential (`catalog_review_required`): it is proposed in Orbit and applies once a second owner or admin approves it (ADR 0027 D11).
    *
    * `POST /v1/products/{id}`
    */
@@ -1484,7 +1484,7 @@ export interface BillingSettingsResource {
   /**
    * Update the billing settings.
    *
-   * Invoice numbering, the default payment term, dunning and the payer emails.
+   * Invoice numbering, the default payment term, dunning, the payer emails and whether catalog changes need a second person's approval (`catalog_review`).
    *
    * `POST /v1/billing_settings`
    */

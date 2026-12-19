@@ -43,7 +43,7 @@ import {
   type BillingSettingsPatch,
   type BillingSettingsRow,
 } from '../../db/billingEngine/settingsRepository';
-import { getDb } from '../../db/postgres';
+import { getDb, type Transaction } from '../../db/postgres';
 import { newId } from '../../lib/ids';
 import { toUnix } from '../../lib/time';
 import { kickWebhookOutbox } from '../webhookOutbox';
@@ -67,6 +67,7 @@ export function toBillingSettingsDTO(row: BillingSettingsRow, livemode: boolean)
       invoice_finalized: row.emailInvoiceFinalized,
       payment_failed: row.emailPaymentFailed,
     },
+    catalog_review: { required: row.catalogReviewRequired },
     updated: toUnix(row.updatedAt),
   };
 }
@@ -75,11 +76,17 @@ export async function getBillingSettings(merchant: MerchantRow): Promise<Billing
   return ensureBillingSettings(getDb(), merchant.id);
 }
 
-export async function changeBillingSettings(
+/**
+ * In the caller's transaction, called only by the catalog review
+ * (`services/catalog/catalogReview.ts`): turning `catalog_review` off is a
+ * reviewed change (ADR 0027 D11).
+ */
+export async function changeBillingSettingsIn(
+  tx: Transaction,
   merchant: MerchantRow,
   patch: BillingSettingsPatch,
 ): Promise<BillingSettingsRow> {
-  return updateBillingSettings(getDb(), merchant.id, patch);
+  return updateBillingSettings(tx, merchant.id, patch);
 }
 
 // ---- Meters --------------------------------------------------------------------------

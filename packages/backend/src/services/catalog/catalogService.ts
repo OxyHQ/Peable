@@ -59,6 +59,7 @@ import {
 import { recordEvent } from '../events';
 import { kickWebhookOutbox } from '../webhookOutbox';
 import { findMeterForMerchant } from '../../db/billingEngine/meterRepository';
+import { catalogReviewRequired } from '../../db/billingEngine/settingsRepository';
 import type { PricingPrice } from './pricing';
 import { pricingPriceOfShape } from './pricingRows';
 
@@ -84,15 +85,23 @@ export type CatalogErrorCode =
   | 'product_has_prices'
   | 'product_in_use'
   | 'price_is_default'
-  | 'tax_behavior_locked';
+  | 'tax_behavior_locked'
+  | 'resource_conflict'
+  | 'catalog_review_required'
+  | 'catalog_change_stale'
+  | 'catalog_change_self_approval';
 
-/** A refusal naming the request field at fault — always a 400 unless `status` says 404. */
+/**
+ * A refusal naming the request field at fault — a 400 unless `status` says
+ * otherwise (403 is a `permission_error`, every other status an
+ * `invalid_request_error`).
+ */
 export class CatalogError extends Error {
   constructor(
     readonly code: CatalogErrorCode,
     message: string,
     readonly param?: string,
-    readonly status: 400 | 404 = 400,
+    readonly status: 400 | 403 | 404 | 409 = 400,
   ) {
     super(message);
     this.name = 'CatalogError';
@@ -170,10 +179,22 @@ export type NewProduct = Omit<InsertProductParams, 'publicId' | 'merchantId'> & 
   readonly defaultPrice?: PriceShape | undefined;
 };
 
-/** `product.created` (and `price.created` for a `default_price_data`). */
+/**
+ * `product.created` (and `price.created` for a `default_price_data`). On a
+ * merchant whose catalog changes are reviewed (ADR 0027 D11) a price is never
+ * created alongside: the product is created alone and its price proposed.
+ */
 export async function createProduct(merchant: MerchantRow, input: NewProduct): Promise<ProductRow> {
   const { defaultPrice, ...fields } = input;
   return committed(async (tx) => {
+    if (defaultPrice && (await catalogReviewRequired(tx, merchant.id))) {
+      throw new CatalogError(
+        'catalog_review_required',
+        "this merchant's prices need a second person's approval: create the product without default_price_data, then propose its price in Orbit",
+        'default_price_data',
+        403,
+      );
+    }
     let product = await insertProduct(tx, {
       ...fields,
       publicId: newId('prod'),
@@ -215,13 +236,19 @@ export type ProductUpdate = Omit<ProductPatch, 'defaultPriceId'> & {
 };
 
 /** `product.updated`, when anything moved. */
-export async function updateProduct(
+/**
+ * Update a product, in the caller's transaction. Reached only through
+ * `catalogReview.ts` (ADR 0027 D11): its `active` and `default_price` are
+ * reviewed on a merchant that requires it, the rest applies at once.
+ */
+export async function updateProductIn(
+  tx: Transaction,
   merchant: MerchantRow,
   publicId: string,
   input: ProductUpdate,
 ): Promise<ProductRow> {
   const { defaultPrice, ...patch } = input;
-  return committed(async (tx) => {
+  {
     const found = await findProductForMerchant(tx, publicId, merchant.id);
     const locked = found ? await lockProduct(tx, found.id) : null;
     if (!locked) throw notFound('product');
@@ -258,7 +285,7 @@ export async function updateProduct(
       toProductDTO(updated),
     );
     return updated;
-  });
+  }
 }
 
 /** `product.deleted` — only a product nothing names (no prices, no coupon). */
@@ -307,11 +334,6 @@ function lookupKeyTaken(): CatalogError {
 }
 
 /**
- * `price.created`, and `price.updated` for the price a transferred lookup key
- * was taken from. The product is LOCKED, so a concurrent delete of it cannot
- * leave the new price pointing at nothing.
- */
-/**
  * Resolve a metered shape's `mtr_…` (ADR 0018 §7): it must be an ACTIVE meter
  * of the merchant.
  */
@@ -335,31 +357,41 @@ async function withMeter(
   return { ...shape, recurring: { ...rest, meterId: meter.id } };
 }
 
-export async function createPrice(merchant: MerchantRow, input: NewPrice): Promise<PriceRow> {
-  return committed(async (tx) => {
-    input = { ...input, shape: await withMeter(tx, merchant.id, input.shape, 'recurring[meter]') };
-    const found = await findProductForMerchant(tx, input.product, merchant.id);
-    const product = found ? await lockProduct(tx, found.id) : null;
-    if (!product) {
-      throw new CatalogError('resource_missing', `no such product: '${input.product}'`, 'product');
-    }
-    const written = await insertPrice(tx, {
-      publicId: newId('price'),
-      merchantId: merchant.id,
-      productId: product.id,
-      shape: input.shape,
-      active: input.active,
-      lookupKey: input.lookupKey,
-      transferLookupKey: input.transferLookupKey,
-      nickname: input.nickname,
-      metadata: input.metadata,
-    });
-    if (written === 'lookup_key_taken') throw lookupKeyTaken();
-    if (written.displaced)
-      await recordDisplaced(tx, merchant.id, written.displaced, input.lookupKey);
-    await record(tx, merchant.id, 'price.created', toPriceDTO(written.row));
-    return written.row;
+/**
+ * `price.created`, and `price.updated` for the price a transferred lookup key
+ * was taken from. The product is LOCKED, so a concurrent delete of it cannot
+ * leave the new price pointing at nothing.
+ *
+ * In the caller's transaction, and called only by the catalog review
+ * (`catalogReview.ts`), which decides whether the change applies now, is a
+ * proposal (this is then its dry run) or is refused (ADR 0027 D11).
+ */
+export async function createPriceIn(
+  tx: Transaction,
+  merchant: MerchantRow,
+  input: NewPrice,
+): Promise<PriceRow> {
+  input = { ...input, shape: await withMeter(tx, merchant.id, input.shape, 'recurring[meter]') };
+  const found = await findProductForMerchant(tx, input.product, merchant.id);
+  const product = found ? await lockProduct(tx, found.id) : null;
+  if (!product) {
+    throw new CatalogError('resource_missing', `no such product: '${input.product}'`, 'product');
+  }
+  const written = await insertPrice(tx, {
+    publicId: newId('price'),
+    merchantId: merchant.id,
+    productId: product.id,
+    shape: input.shape,
+    active: input.active,
+    lookupKey: input.lookupKey,
+    transferLookupKey: input.transferLookupKey,
+    nickname: input.nickname,
+    metadata: input.metadata,
   });
+  if (written === 'lookup_key_taken') throw lookupKeyTaken();
+  if (written.displaced) await recordDisplaced(tx, merchant.id, written.displaced, input.lookupKey);
+  await record(tx, merchant.id, 'price.created', toPriceDTO(written.row));
+  return written.row;
 }
 
 async function recordDisplaced(
@@ -372,54 +404,48 @@ async function recordDisplaced(
 }
 
 /**
- * `price.updated`. Archiving the product's default price is refused — the
+ * `price.updated`, in the caller's transaction (only `catalogReview.ts` calls
+ * it). Archiving the product's default price is refused — the
  * default must stay sellable — and a set `tax_behavior` never changes. The
- * product is locked before the price, the order `updateProduct` takes them in.
+ * product is locked before the price, the order `updateProductIn` takes them in.
  */
-export async function updatePrice(
+export async function updatePriceIn(
+  tx: Transaction,
   merchant: MerchantRow,
   publicId: string,
   patch: PricePatch,
 ): Promise<PriceRow> {
-  return committed(async (tx) => {
-    const found = await findPriceForMerchant(tx, publicId, merchant.id);
-    if (!found) throw notFound('price');
-    const product = await lockProduct(tx, found.productId);
-    const locked = product ? await lockPrice(tx, found.id) : null;
-    if (!product || !locked) throw notFound('price');
-    if (patch.active === false && product.defaultPriceId === locked.id) {
-      throw new CatalogError(
-        'price_is_default',
-        "this price is its product's default_price; set another default_price (or clear it) before archiving it",
-        'active',
-      );
-    }
-    if (
-      patch.taxBehavior !== undefined &&
-      locked.taxBehavior !== 'unspecified' &&
-      patch.taxBehavior !== locked.taxBehavior
-    ) {
-      throw new CatalogError(
-        'tax_behavior_locked',
-        `tax_behavior is already '${locked.taxBehavior}' and can no longer change`,
-        'tax_behavior',
-      );
-    }
-    const written = await updatePriceRow(tx, locked, patch);
-    if (written === 'limit_exceeded') throw metadataLimit();
-    if (written === 'lookup_key_taken') throw lookupKeyTaken();
-    if (written.displaced) {
-      await recordDisplaced(tx, merchant.id, written.displaced, patch.lookupKey ?? null);
-    }
-    await recordUpdate(
-      tx,
-      merchant.id,
-      'price.updated',
-      toPriceDTO(locked),
-      toPriceDTO(written.row),
+  const found = await findPriceForMerchant(tx, publicId, merchant.id);
+  if (!found) throw notFound('price');
+  const product = await lockProduct(tx, found.productId);
+  const locked = product ? await lockPrice(tx, found.id) : null;
+  if (!product || !locked) throw notFound('price');
+  if (patch.active === false && product.defaultPriceId === locked.id) {
+    throw new CatalogError(
+      'price_is_default',
+      "this price is its product's default_price; set another default_price (or clear it) before archiving it",
+      'active',
     );
-    return written.row;
-  });
+  }
+  if (
+    patch.taxBehavior !== undefined &&
+    locked.taxBehavior !== 'unspecified' &&
+    patch.taxBehavior !== locked.taxBehavior
+  ) {
+    throw new CatalogError(
+      'tax_behavior_locked',
+      `tax_behavior is already '${locked.taxBehavior}' and can no longer change`,
+      'tax_behavior',
+    );
+  }
+  const written = await updatePriceRow(tx, locked, patch);
+  if (written === 'limit_exceeded') throw metadataLimit();
+  if (written === 'lookup_key_taken') throw lookupKeyTaken();
+  if (written.displaced) {
+    await recordDisplaced(tx, merchant.id, written.displaced, patch.lookupKey ?? null);
+  }
+  await recordUpdate(tx, merchant.id, 'price.updated', toPriceDTO(locked), toPriceDTO(written.row));
+  return written.row;
 }
 
 /**

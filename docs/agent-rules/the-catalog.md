@@ -23,3 +23,27 @@ reused (deleted coupons are tombstones), a promotion code is unique among
 ACTIVE codes case-insensitively, and there is no `price.deleted` /
 `promotion_code.deleted` — those objects are archived, not deleted.
 
+**Catalog review: a price change needs a second person (ADR 0027 D11).** On a
+merchant whose billing settings require it (`billing_settings.catalog_review`,
+off by default), a new price, a price's `active` / `lookup_key` (set, clear or
+`transfer_lookup_key`) / `tax_behavior` moving, a product's `active` or
+`default_price` moving (what people can buy, and at what price), attaching or detaching a
+product's feature, a feature's `active` and turning review off are PROPOSALS
+(`catalog_change_proposals`, `ccp_…`). `services/catalog/catalogReview.ts` is
+the ONE way those writes happen — every route hands it the change, and the
+writers it calls (`createPriceIn`, `updatePriceIn`, `updateProductIn`, `attachProductFeatureIn`,
+`detachProductFeatureIn`, `updateFeatureFieldsIn`, `changeBillingSettingsIn`)
+run in its transaction and judge nothing (`catalogReviewIsTheOnlyPath.test.ts`).
+A person in Orbit gets 202 with the proposal: its request body frozen, a digest
+of the catalog it was proposed against, and a dry run of the change under a
+rolled-back savepoint, so a change that would be refused is refused now. A
+service credential gets 403 `catalog_review_required` (and so does
+`default_price_data` on a product create): a proposal needs a person behind it,
+and a credential's could be approved by ONE admin. A decision is Orbit's
+(`…/catalog_change_proposals/:id/approve|reject`, `money`); approval is never
+the proposer's (also `catalog_change_proposals_two_people_check`), recomputes
+the digest under the change's locks and applies only when it is unchanged —
+otherwise, or after 14 days, the proposal EXPIRES (`catalog_change_stale`) and
+nothing applies. The proposal, the decision and the applied change's own events
+commit together. `nickname`, `metadata`, a product's other fields and anything that moves
+nothing are not reviewed and apply at once.

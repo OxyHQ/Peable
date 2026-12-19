@@ -44,7 +44,6 @@ import { type DatabaseOrTransaction, getDb, type Transaction } from '../../db/po
 import { newId } from '../../lib/ids';
 import { toUnix } from '../../lib/time';
 import { recordEvent } from '../events';
-import { kickWebhookOutbox } from '../webhookOutbox';
 import { BillingEngineError, invalid, missing } from './errors';
 import { eq } from 'drizzle-orm';
 
@@ -140,12 +139,6 @@ async function refreshMany(tx: Transaction, merchantId: string, customerIds: rea
   for (const customerId of customerIds) await refreshEntitlementSummary(tx, merchantId, customerId);
 }
 
-async function committed<T>(work: (tx: Transaction) => Promise<T>): Promise<T> {
-  const result = await getDb().transaction(work);
-  kickWebhookOutbox();
-  return result;
-}
-
 export async function createFeature(
   merchant: MerchantRow,
   input: { lookupKey: string; name: string; metadata: Record<string, string> },
@@ -165,64 +158,67 @@ export async function createFeature(
   return row;
 }
 
-/** Archiving a feature (`active: false`) withdraws it from every summary that held it. */
-export async function updateFeatureFields(
+/**
+ * Archiving a feature (`active: false`) withdraws it from every summary that
+ * held it. The writes below run in the caller's transaction and are called
+ * only by the catalog review (`services/catalog/catalogReview.ts`), which
+ * decides whether a change applies now, is proposed or is refused (ADR 0027
+ * D11).
+ */
+export async function updateFeatureFieldsIn(
+  tx: Transaction,
   merchant: MerchantRow,
   publicId: string,
   patch: { name?: string; active?: boolean; metadata?: MetadataPatch },
 ): Promise<FeatureRow> {
-  return committed(async (tx) => {
-    const feature = await findFeatureForMerchant(tx, publicId, merchant.id);
-    if (!feature) throw missing('feature');
-    const updated = await updateFeature(tx, feature.id, patch);
-    if (updated === 'limit_exceeded') throw invalid('metadata limit exceeded', 'metadata');
-    if (patch.active !== undefined && patch.active !== feature.active) {
-      await refreshMany(tx, merchant.id, await customersGrantedFeature(tx, feature.id));
-    }
-    return updated;
-  });
+  const feature = await findFeatureForMerchant(tx, publicId, merchant.id);
+  if (!feature) throw missing('feature');
+  const updated = await updateFeature(tx, feature.id, patch);
+  if (updated === 'limit_exceeded') throw invalid('metadata limit exceeded', 'metadata');
+  if (patch.active !== undefined && patch.active !== feature.active) {
+    await refreshMany(tx, merchant.id, await customersGrantedFeature(tx, feature.id));
+  }
+  return updated;
 }
 
-export async function attachProductFeature(
+export async function attachProductFeatureIn(
+  tx: Transaction,
   merchant: MerchantRow,
   productPublicId: string,
   featurePublicId: string,
 ): Promise<{ attachment: ProductFeatureRow; feature: FeatureRow }> {
-  return committed(async (tx) => {
-    const product = await findProductForMerchant(tx, productPublicId, merchant.id);
-    if (!product) throw missing('product');
-    const feature = await findFeatureForMerchant(tx, featurePublicId, merchant.id);
-    if (!feature) throw missing('feature', 'entitlement_feature');
-    const attachment = await attachFeature(tx, {
-      publicId: newId('prodft'),
-      merchantId: merchant.id,
-      productId: product.id,
-      featureId: feature.id,
-    });
-    if (attachment === 'already_attached') {
-      throw new BillingEngineError(
-        'resource_already_exists',
-        'this product already grants this feature',
-        'entitlement_feature',
-      );
-    }
-    await refreshMany(tx, merchant.id, await customersSubscribedToProduct(tx, product.id));
-    return { attachment, feature };
+  const product = await findProductForMerchant(tx, productPublicId, merchant.id);
+  if (!product) throw missing('product');
+  const feature = await findFeatureForMerchant(tx, featurePublicId, merchant.id);
+  if (!feature) throw missing('feature', 'entitlement_feature');
+  const attachment = await attachFeature(tx, {
+    publicId: newId('prodft'),
+    merchantId: merchant.id,
+    productId: product.id,
+    featureId: feature.id,
   });
+  if (attachment === 'already_attached') {
+    throw new BillingEngineError(
+      'resource_already_exists',
+      'this product already grants this feature',
+      'entitlement_feature',
+    );
+  }
+  await refreshMany(tx, merchant.id, await customersSubscribedToProduct(tx, product.id));
+  return { attachment, feature };
 }
 
-export async function detachProductFeature(
+export async function detachProductFeatureIn(
+  tx: Transaction,
   merchant: MerchantRow,
   productPublicId: string,
   attachmentPublicId: string,
 ): Promise<ProductFeatureRow> {
-  return committed(async (tx) => {
-    const product = await findProductForMerchant(tx, productPublicId, merchant.id);
-    if (!product) throw missing('product');
-    const attachment = await findProductFeature(tx, attachmentPublicId, product.id);
-    if (!attachment) throw missing('product feature');
-    await detachFeature(tx, attachment.id);
-    await refreshMany(tx, merchant.id, await customersSubscribedToProduct(tx, product.id));
-    return attachment;
-  });
+  const product = await findProductForMerchant(tx, productPublicId, merchant.id);
+  if (!product) throw missing('product');
+  const attachment = await findProductFeature(tx, attachmentPublicId, product.id);
+  if (!attachment) throw missing('product feature');
+  await detachFeature(tx, attachment.id);
+  await refreshMany(tx, merchant.id, await customersSubscribedToProduct(tx, product.id));
+  return attachment;
 }

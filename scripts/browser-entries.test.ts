@@ -135,8 +135,10 @@ const ENTRIES: Readonly<Record<string, Entry>> = {
 // identity verification (ADR 0023): `checkout/ui` reads the error vocabulary,
 // a closed list every feature appends a code to, and it had reached 14,3xx
 // bytes; the ceiling exists to catch a BARREL import (tens of KiB, see the
-// last test), which 15 KiB still does by a factor of two.
-const CEILING_BYTES = 15 * 1024;
+// last test), which 15 KiB still does by a factor of two. Raised to 16 KiB
+// with catalog review (ADR 0027 D11), whose three codes took it to 15,4xx
+// for the same reason; a barrel is still nearly three times that.
+const CEILING_BYTES = 16 * 1024;
 
 describe('browser and React Native entries', () => {
   for (const [name, { source, peable }] of Object.entries(ENTRIES)) {

@@ -53,6 +53,7 @@ import { mountReportingDashboardRoutes } from './reporting';
 import { mountIdentityDashboardRoutes } from './identity';
 import { mountTerminalDashboardRoutes } from './terminal';
 import { mountCatalogDashboardRoutes } from './catalogRoutes';
+import { mountCatalogChangeProposalDashboardRoutes } from './catalogChangeProposals';
 import { answerRequestLogList, retrieveRequestLog } from './requestLogs';
 import { checkoutSessionRoutes } from './checkoutSessions';
 import { paymentLinkRoutes } from './paymentLinks';
@@ -293,6 +294,8 @@ export function createDashboardRouter(deps: {
     gate,
     write: 'configure',
   });
+  // Catalog review (ADR 0027 D11): the proposals a catalog write made, and their decision.
+  mountCatalogChangeProposalDashboardRoutes(router, { base, requireOxyUser, gate });
   // Checkout (Orbit Phase 3): the same session and payment-link cores as the API.
   mountCatalogDashboardRoutes(
     router,

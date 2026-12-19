@@ -247,6 +247,7 @@ The rest:
     - a new price;
     - a `transfer_lookup_key`;
     - a price's `active` flag;
+    - a product's `active` flag and its `default_price` (owner, 2026-12-19: they change what people can buy and at what price);
     - a change to what a product grants.
   - It applies only when a second owner or admin, not the proposer, approves it in Orbit.
   - The proposal, the approval and the applied change are recorded as events.

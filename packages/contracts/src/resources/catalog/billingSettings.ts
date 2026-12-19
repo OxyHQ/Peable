@@ -23,6 +23,12 @@ import {
  *    retry fails; `dunning.invoice_action`: `mark_uncollectible`.
  *  - emails on: the payer is told when an invoice is finalized for them
  *    (`send_invoice`) and when a payment fails.
+ *  - `catalog_review.required`: off. On (ADR 0027 D11), a change to what is
+ *    sold — a new price, a price's `active`, `lookup_key` or `tax_behavior`,
+ *    what a product grants, a feature's `active` — is a PROPOSAL that applies
+ *    only when a second owner or admin approves it in Orbit, and an API
+ *    credential cannot make it (`catalog_review_required`). Turning it on
+ *    applies at once; turning it off is itself such a change.
  */
 export const billingSettingsSchema = defineObject(
   'billing_settings',
@@ -56,6 +62,15 @@ export const billingSettingsSchema = defineObject(
           payment_failed: z.boolean(),
         })
         .strict(),
+      catalog_review: z
+        .object({
+          required: z
+            .boolean()
+            .describe(
+              "Whether a catalog change needs a second person's approval in Orbit (ADR 0027 D11).",
+            ),
+        })
+        .strict(),
       updated: unixSeconds,
     })
     .strict(),
@@ -73,6 +88,7 @@ export const billingSettingsSchema = defineObject(
           invoice_action: 'mark_uncollectible',
         },
         emails: { invoice_finalized: true, payment_failed: true },
+        catalog_review: { required: false },
         updated: 1793750400,
       },
     ],
@@ -114,6 +130,13 @@ export const updateBillingSettingsParams = z
       .object({ invoice_finalized: z.boolean().optional(), payment_failed: z.boolean().optional() })
       .strict()
       .optional(),
+    catalog_review: z
+      .object({ required: z.boolean() })
+      .strict()
+      .optional()
+      .describe(
+        '`true` applies at once. `false` on a merchant that requires review is refused to an API credential (`catalog_review_required`): a second person approves it in Orbit.',
+      ),
   })
   .strict();
 export type UpdateBillingSettingsParams = z.input<typeof updateBillingSettingsParams>;
@@ -137,7 +160,8 @@ export const billingSettingsRoutes = [
     path: '/v1/billing_settings',
     tag: 'Billing settings',
     summary: 'Update the billing settings',
-    description: 'Invoice numbering, the default payment term, dunning and the payer emails.',
+    description:
+      "Invoice numbering, the default payment term, dunning, the payer emails and whether catalog changes need a second person's approval (`catalog_review`).",
     auth: 'service',
     scope: 'payments:write',
     idempotent: true,

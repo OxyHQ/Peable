@@ -125,6 +125,12 @@ export const ERROR_CODE_DESCRIPTIONS = {
   rule_set_version_unavailable: 'The tax rule set version is not available.',
   subscription_line_invalid: 'A subscription line item is not valid for Checkout.',
   tax_behavior_locked: "The price's `tax_behavior` cannot change once set.",
+  // Catalog review (ADR 0027 D11): a second person approves price changes.
+  catalog_review_required:
+    'The merchant requires a second person to approve this catalog change in Orbit; an API credential cannot make it.',
+  catalog_change_stale:
+    'The catalog moved since this change was proposed, or it timed out; it expired.',
+  catalog_change_self_approval: 'A catalog change is approved by someone other than its proposer.',
   tax_calculation_unavailable: 'Tax could not be calculated; a covered sale fails closed.',
   tax_provider_registration_mismatch:
     "The provider's registrations disagree with the ones Peable has approved.",

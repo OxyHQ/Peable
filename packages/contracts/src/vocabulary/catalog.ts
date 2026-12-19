@@ -114,6 +114,44 @@ export const BILLING_SETTINGS_LIMITS = Object.freeze({
   invoicePrefixPattern: '^[A-Z0-9]{3,12}$',
 });
 
+// ---- Catalog review (ADR 0027 D11) -------------------------------------------
+
+/**
+ * What a second person must approve on a merchant whose billing settings
+ * require catalog review (`catalog_review.required`): every change to what is
+ * sold, at what price, under which lookup key, and what a product grants.
+ *
+ *  - `create_price`: a new price (`POST /v1/prices`).
+ *  - `update_price`: a price's `active`, `lookup_key` (a set, a clear or a
+ *    `transfer_lookup_key`) or `tax_behavior` moving; `nickname` and
+ *    `metadata` alone apply at once.
+ *  - `attach_feature` / `detach_feature`: what a product grants.
+ *  - `update_feature`: a feature's `active` moving (archiving one withdraws it
+ *    from every product that grants it).
+ *  - `update_billing_settings`: turning `catalog_review` off.
+ */
+export const CATALOG_CHANGE_KINDS = [
+  'create_price',
+  'update_price',
+  'update_product',
+  'attach_feature',
+  'detach_feature',
+  'update_feature',
+  'update_billing_settings',
+] as const;
+export type CatalogChangeKind = (typeof CATALOG_CHANGE_KINDS)[number];
+
+/**
+ * `pending` until a second owner or admin approves it (applied), anyone
+ * allowed rejects it, or it expires: its time ran out, or the catalog moved
+ * since it was proposed, so it can no longer apply as proposed.
+ */
+export const CATALOG_CHANGE_STATUSES = ['pending', 'approved', 'rejected', 'expired'] as const;
+export type CatalogChangeStatus = (typeof CATALOG_CHANGE_STATUSES)[number];
+
+/** How long a proposal waits for its decision: fourteen days. */
+export const CATALOG_CHANGE_TTL_SECONDS = 14 * 24 * 60 * 60;
+
 // ---- Meters ------------------------------------------------------------------
 
 /** How a meter combines a period's events into the quantity billed. */

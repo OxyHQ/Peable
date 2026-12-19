@@ -25,6 +25,8 @@ Object type: `billing_settings`.
 | `emails` | object |  |
 | `emails.invoice_finalized` | boolean |  |
 | `emails.payment_failed` | boolean |  |
+| `catalog_review` | object |  |
+| `catalog_review.required` | boolean | Whether a catalog change needs a second person's approval in Orbit (ADR 0027 D11). |
 | `updated` | integer | Unix seconds. |
 
 ## Example
@@ -49,6 +51,9 @@ Object type: `billing_settings`.
   "emails": {
     "invoice_finalized": true,
     "payment_failed": true
+  },
+  "catalog_review": {
+    "required": false
   },
   "updated": 1793750400
 }

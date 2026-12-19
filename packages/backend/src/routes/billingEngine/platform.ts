@@ -39,16 +39,17 @@ import { answerList, parseQuery, surfaceQuery } from '../../lib/list';
 import { toTestClockDTO } from '../../lib/serializeBilling';
 import {
   activeEntitlements,
-  attachProductFeature,
   createFeature,
-  detachProductFeature,
   toFeatureDTO,
   toProductFeatureDTO,
-  updateFeatureFields,
 } from '../../services/billingEngine/entitlements';
+import {
+  changeRequestOf,
+  submitCatalogChange,
+  toCatalogChangeProposalDTO,
+} from '../../services/catalog/catalogReview';
 import { BillingEngineError, missing } from '../../services/billingEngine/errors';
 import {
-  changeBillingSettings,
   changeMeter,
   createMeter,
   getBillingSettings,
@@ -157,19 +158,18 @@ const settingsRoutes: CatalogRoute[] = [
   {
     method: 'post',
     path: '/billing_settings',
-    core: async (req, res, merchant) => {
-      const body = parseBody(req, res, updateBillingSettingsParams);
-      if (!body) return;
-      const row = await changeBillingSettings(merchant, {
-        invoicePrefix: body.invoice_prefix,
-        defaultDaysUntilDue: body.default_days_until_due,
-        retryScheduleDays: body.dunning?.retry_schedule_days,
-        finalAction: body.dunning?.final_action,
-        invoiceAction: body.dunning?.invoice_action,
-        emailInvoiceFinalized: body.emails?.invoice_finalized,
-        emailPaymentFailed: body.emails?.payment_failed,
+    core: async (req, res, merchant, _surface, actor) => {
+      if (!parseBody(req, res, updateBillingSettingsParams)) return;
+      const submitted = await submitCatalogChange(merchant, actor, {
+        kind: 'update_billing_settings',
+        target: null,
+        request: changeRequestOf(req.body),
       });
-      res.status(200).json(toBillingSettingsDTO(row, merchant.livemode));
+      if ('proposed' in submitted) {
+        res.status(202).json(toCatalogChangeProposalDTO(submitted.proposed));
+        return;
+      }
+      res.status(200).json(toBillingSettingsDTO(submitted.applied, merchant.livemode));
     },
   },
 ];
@@ -363,30 +363,39 @@ const entitlementRoutes: CatalogRoute[] = [
   {
     method: 'post',
     path: '/entitlements/features/:id',
-    core: async (req, res, merchant) => {
+    core: async (req, res, merchant, _surface, actor) => {
       const id = idParam(req, res);
       const body = id ? parseBody(req, res, updateEntitlementFeatureParams) : null;
       if (!id || !body) return;
-      const row = await updateFeatureFields(merchant, id, {
-        ...(body.name ? { name: body.name } : {}),
-        ...(body.active !== undefined ? { active: body.active } : {}),
-        ...(body.metadata ? { metadata: body.metadata } : {}),
+      const submitted = await submitCatalogChange(merchant, actor, {
+        kind: 'update_feature',
+        target: id,
+        request: changeRequestOf(req.body),
       });
-      res.status(200).json(toFeatureDTO(row));
+      if ('proposed' in submitted) {
+        res.status(202).json(toCatalogChangeProposalDTO(submitted.proposed));
+        return;
+      }
+      res.status(200).json(toFeatureDTO(submitted.applied));
     },
   },
   {
     method: 'post',
     path: '/products/:id/features',
-    core: async (req, res, merchant) => {
+    core: async (req, res, merchant, _surface, actor) => {
       const id = idParam(req, res);
       const body = id ? parseBody(req, res, attachProductFeatureParams) : null;
       if (!id || !body) return;
-      const { attachment, feature } = await attachProductFeature(
-        merchant,
-        id,
-        body.entitlement_feature,
-      );
+      const submitted = await submitCatalogChange(merchant, actor, {
+        kind: 'attach_feature',
+        target: id,
+        request: changeRequestOf(req.body),
+      });
+      if ('proposed' in submitted) {
+        res.status(202).json(toCatalogChangeProposalDTO(submitted.proposed));
+        return;
+      }
+      const { attachment, feature } = submitted.applied;
       res.status(200).json(toProductFeatureDTO(attachment, feature));
     },
   },
@@ -424,12 +433,22 @@ const entitlementRoutes: CatalogRoute[] = [
   {
     method: 'delete',
     path: '/products/:id/features/:feature',
-    core: async (req, res, merchant) => {
+    core: async (req, res, merchant, _surface, actor) => {
       const id = idParam(req, res);
       const attachment = idParam(req, res, 'feature');
       if (!id || !attachment) return;
-      const row = await detachProductFeature(merchant, id, attachment);
-      res.status(200).json({ id: row.publicId, object: 'product_feature', deleted: true });
+      const submitted = await submitCatalogChange(merchant, actor, {
+        kind: 'detach_feature',
+        target: id,
+        request: { product_feature: attachment },
+      });
+      if ('proposed' in submitted) {
+        res.status(202).json(toCatalogChangeProposalDTO(submitted.proposed));
+        return;
+      }
+      res
+        .status(200)
+        .json({ id: submitted.applied.publicId, object: 'product_feature', deleted: true });
     },
   },
   {

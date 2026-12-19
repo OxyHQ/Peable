@@ -3,6 +3,11 @@
 // sets from its zod-free vocabulary.
 export {
   BILLING_SETTINGS_LIMITS,
+  CATALOG_CHANGE_KINDS,
+  CATALOG_CHANGE_STATUSES,
+  CATALOG_CHANGE_TTL_SECONDS,
+  type CatalogChangeKind,
+  type CatalogChangeStatus,
   CREDIT_GRANT_CATEGORIES,
   CREDIT_GRANT_PRIORITY,
   CREDIT_GRANT_SOURCE_TYPES,
@@ -31,6 +36,7 @@ export type {
   BillingMeterEventSummaryParams,
   BillingMeterListParams,
   BillingSettings,
+  CatalogChangeProposal,
   CreateBillingMeterEventParams,
   CreateBillingMeterParams,
   CreateCreditGrantParams,

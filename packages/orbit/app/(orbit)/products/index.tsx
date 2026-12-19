@@ -2,7 +2,7 @@ import { type ReactNode, useState } from 'react';
 import { View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { Product } from '@peable.to/shared-types';
+import type { CreateProductParams, Product } from '@peable.to/shared-types';
 import { Badge } from '@oxy.so/bloom/badge';
 import { Button } from '@oxy.so/bloom/button';
 import {
@@ -19,6 +19,9 @@ import { Text } from '@oxy.so/bloom/typography';
 import { dashboardApi } from '@/api/client';
 import type { DashboardScope } from '@/api/dashboard';
 import { describeError } from '@/api/transport';
+import { useBillingSettings } from '@/billing/useBilling';
+import { PendingChanges } from '@/catalog/PendingChanges';
+import { isProposal } from '@/catalog/proposals';
 import { PriceFields } from '@/catalog/PriceFields';
 import {
   buildCreateProductBody,
@@ -76,17 +79,32 @@ function AddProduct({ scope }: { scope: DashboardScope }) {
   const [invalid, setInvalid] = useState<ProductFormError | null>(null);
   const set = (field: keyof ProductForm) => (value: string) =>
     setForm((prior) => ({ ...prior, [field]: value }));
+  // On a merchant whose catalog changes are reviewed (ADR 0027 D11), a price
+  // never comes along with its product: the product is created, and its price
+  // proposed for a second person's approval.
+  const reviewed = useBillingSettings(scope).data?.catalog_review.required === true;
   const create = useMutation({
-    mutationFn: (body: Parameters<typeof dashboardApi.products.create>[1]) =>
-      dashboardApi.products.create(scope, body),
-    onSuccess: (product) => {
-      toast.success(t('products.added'));
+    mutationFn: async (body: CreateProductParams) => {
+      const { default_price_data: first, ...alone } = body;
+      if (!(reviewed && first)) {
+        return { product: await dashboardApi.products.create(scope, body), proposed: false };
+      }
+      const product = await dashboardApi.products.create(scope, alone);
+      const answer = await dashboardApi.prices.create(scope, { product: product.id, ...first });
+      return { product, proposed: isProposal(answer) };
+    },
+    onSuccess: ({ product, proposed }) => {
+      toast.success(proposed ? t('catalogReview.productSentForApproval') : t('products.added'));
       setForm(EMPTY_PRODUCT_FORM);
       setPrice(EMPTY_PRICE_FORM);
       void queryClient.invalidateQueries({ queryKey: catalogKeys.all(scope) });
       router.push({ pathname: '/products/[id]', params: { id: product.id } });
     },
-    onError: (error) => toast.error(describeError(error, t('error.generic'))),
+    onError: (error) => {
+      toast.error(describeError(error, t('error.generic')));
+      // A product made before its price was refused is still a product.
+      void queryClient.invalidateQueries({ queryKey: catalogKeys.all(scope) });
+    },
   });
   const submit = () => {
     const result = buildCreateProductBody(form, withPrice ? price : null);
@@ -233,6 +251,7 @@ function ProductList({
   return (
     <View className="gap-6">
       <PermissionNotice action="configure" />
+      <PendingChanges scope={scope} />
       {adding && can('configure') ? <AddProduct scope={scope} /> : null}
       <View className="gap-4">
         <ProductsTable

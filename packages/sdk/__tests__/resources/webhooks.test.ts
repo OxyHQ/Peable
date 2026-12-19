@@ -73,6 +73,23 @@ const TERMINAL_READER = {
   metadata: {},
 };
 
+/** A proposal as an event carries it (ADR 0027 D11): the frozen request, two people. */
+const CATALOG_CHANGE_PROPOSAL = {
+  id: 'ccp_fixture',
+  object: 'catalog_change_proposal' as const,
+  livemode: false,
+  kind: 'create_price' as const,
+  target: 'prod_fixture',
+  request: { product: 'prod_fixture', currency: 'EUR', unit_amount: '499' },
+  status: 'pending' as const,
+  proposed_by: 'user_a',
+  decided_by: null,
+  result: null,
+  created: 1_700_000_000,
+  decided_at: null,
+  expires_at: 1_701_209_600,
+};
+
 const SECRET = 'whsec_test_secret';
 const TIMESTAMP = 1700000000;
 
@@ -662,6 +679,25 @@ const payloads = {
   },
   'identity.verification_session.canceled': { ...VERIFICATION_SESSION, status: 'canceled' },
   'terminal.reader.action_succeeded': TERMINAL_READER,
+  'catalog_change_proposal.created': CATALOG_CHANGE_PROPOSAL,
+  'catalog_change_proposal.approved': {
+    ...CATALOG_CHANGE_PROPOSAL,
+    status: 'approved',
+    decided_by: 'user_b',
+    result: 'price_fixture',
+    decided_at: 1_700_000_100,
+  },
+  'catalog_change_proposal.rejected': {
+    ...CATALOG_CHANGE_PROPOSAL,
+    status: 'rejected',
+    decided_by: 'user_b',
+    decided_at: 1_700_000_100,
+  },
+  'catalog_change_proposal.expired': {
+    ...CATALOG_CHANGE_PROPOSAL,
+    status: 'expired',
+    decided_at: 1_701_209_600,
+  },
   'terminal.reader.action_failed': {
     ...TERMINAL_READER,
     action: {

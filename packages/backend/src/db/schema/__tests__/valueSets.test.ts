@@ -67,8 +67,9 @@ describe('closed value sets', () => {
     // engine's 34 (ADR 0018) + business compliance's three (ADR 0020) + the
     // quotes' four (ADR 0018 §5) + identity verification's six (ADR 0023) + the
     // review pair (ADR 0022)
-    // + Terminal's two (ADR 0024) + the credit grant pair (ADR 0027 D6).
-    expect(WEBHOOK_EVENT_TYPES).toHaveLength(109);
+    // + Terminal's two (ADR 0024) + the credit grant pair (ADR 0027 D6)
+    // + catalog review's four (ADR 0027 D11).
+    expect(WEBHOOK_EVENT_TYPES).toHaveLength(113);
     for (const retired of [
       'billing.observation.updated',
       'payment_intent.settled',

@@ -418,6 +418,13 @@ export const WEBHOOK_EVENT_DESCRIPTIONS: Readonly<Record<WebhookEventType, strin
     'A reader finished its action: the PaymentIntent it collected moves on its own events.',
   'terminal.reader.action_failed':
     'A reader action failed (`action.failure_code`); the PaymentIntent stays payable.',
+  'catalog_change_proposal.created':
+    "A catalog change was proposed in Orbit on a merchant that requires catalog review; it waits for a second person's approval.",
+  'catalog_change_proposal.approved':
+    'A second owner or admin approved a catalog change, and it applied: its own events (`price.created`, …) are in the same transaction.',
+  'catalog_change_proposal.rejected': 'A proposed catalog change was rejected; nothing applied.',
+  'catalog_change_proposal.expired':
+    'A proposed catalog change expired without applying: its time ran out, or the catalog moved since it was proposed.',
   'webhook_endpoint.test':
     'A test event, sent to ONE endpoint when its owner asks. It cannot be subscribed to.',
 };

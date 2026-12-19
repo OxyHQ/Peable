@@ -51,6 +51,8 @@ export function newId(
     // Billing credits (ADR 0027 D6): credit types and credit grants.
     | 'crtyp'
     | 'credgr'
+    // Catalog review (ADR 0027 D11): a proposed catalog change.
+    | 'ccp'
     | 'bpc'
     | 'bps'
     | 'evt'
