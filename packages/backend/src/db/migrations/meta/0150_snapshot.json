@@ -1,5 +1,5 @@
 {
-  "id": "d3481684-8354-4b01-be13-4f4d88090170",
+  "id": "b60bacf8-9359-4894-b581-fac9f355c1e5",
   "prevId": "7931c5b0-20e2-4078-88ae-f21af6fb6702",
   "version": "7",
   "dialect": "postgresql",
@@ -4222,45 +4222,6 @@
           "tableTo": "credit_grants",
           "columnsFrom": [
             "credit_grant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "credit_grant_voids_refund_fkey": {
-          "name": "credit_grant_voids_refund_fkey",
-          "tableFrom": "credit_grant_voids",
-          "tableTo": "refunds",
-          "columnsFrom": [
-            "refund_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "credit_grant_voids_credit_note_fkey": {
-          "name": "credit_grant_voids_credit_note_fkey",
-          "tableFrom": "credit_grant_voids",
-          "tableTo": "credit_notes",
-          "columnsFrom": [
-            "credit_note_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "credit_grant_voids_dispute_fkey": {
-          "name": "credit_grant_voids_dispute_fkey",
-          "tableFrom": "credit_grant_voids",
-          "tableTo": "disputes",
-          "columnsFrom": [
-            "dispute_id"
           ],
           "columnsTo": [
             "id"

@@ -1154,9 +1154,14 @@ table references them. Decisions a reader would otherwise undo:
   rows belong to a reservation (`credit_reservation_id` is NOT NULL and part
   of their unique key) and are on the wire as Stripe's credit balance
   transactions, while these are an internal record of the money's way back.
-  The references are by id alone (FKs to `credit_grants`, `refunds`,
-  `credit_notes`, `disputes`), like the ledger's grant reference; rows are
-  written only under the grant's row lock. Not money: no money table reads it.
+  The grant reference is a plain FK on `id`, like the ledger's. The refund,
+  note and dispute ids carry NO foreign key, on purpose: an insert's key check
+  takes a KEY SHARE lock on the referenced row, and credit code never takes a
+  money lock (`voidCreditNote` holds its note `FOR UPDATE` while it waits for
+  the grants, so a refund's pass inserting that note's row would deadlock
+  with it). The service reads each id from its row in the same transaction,
+  and no money row is ever deleted. Rows are written only under the grant's
+  row lock. Not money: no money table reads it.
 - **`price_credit_grants` is one row per price** (primary key `price_id`),
   written by `insertPrice` in the price's transaction and never updated,
   like `price_currency_options`; `(price_id, merchant_id) → prices` and
@@ -1205,8 +1210,9 @@ table references them. Decisions a reader would otherwise undo:
   grants and never voids, so it cannot break them, and nothing queued behind
   waits for a post phase.
 - **Migration `0150`, `pre`.** `credit_grant_voids`, a new table with its
-  CHECKs, unique and foreign keys: the running image never reads or writes
-  it, and the keys validate an empty table, so nothing needs a post phase.
+  CHECKs, unique and grant foreign key: the running image never reads or
+  writes it, and the key validates an empty table, so nothing needs a post
+  phase.
 
 ## Withdrawal (ADR 0027 D9)
 

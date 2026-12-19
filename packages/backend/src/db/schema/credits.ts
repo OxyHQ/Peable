@@ -14,13 +14,11 @@ import {
 } from 'drizzle-orm/pg-core';
 import { createdAt, generatedId, inList, timestamptz, updatedAt } from '@oxy.so/db';
 import { APP_SCOPE_SOURCE } from '@peable.to/contracts/vocabulary';
-import { creditNotes, invoiceLineItems } from './billingEngine';
+import { invoiceLineItems } from './billingEngine';
 import { prices } from './catalog';
 import { checkoutSessionLineItems } from './checkout';
 import { customers } from './customers';
-import { disputes } from './disputes';
 import { merchants } from './merchants';
-import { refunds } from './refunds';
 import {
   CREDIT_BALANCE_TRANSACTION_TYPES,
   CREDIT_GRANT_CATEGORIES,
@@ -196,7 +194,7 @@ export const creditGrants = pgTable(
  * (`restored_at`): its `amount` leaves the grant's `amount_voided`, and a
  * restored source never voids that grant again. One row per (grant, source),
  * by a unique index; written only under the grant's row lock by
- * `paidCredits.ts`. The grant's `amount_voided` is the sum of its unrestored
+ * `paidCredits.ts`. The source ids carry no foreign key (see below). The grant's `amount_voided` is the sum of its unrestored
  * rows (plus what was voided before this table existed). Internal: not on the
  * wire, and not the reservation ledger (`credit_balance_transactions`).
  */
@@ -221,21 +219,11 @@ export const creditGrantVoids = pgTable(
       columns: [table.creditGrantId],
       foreignColumns: [creditGrants.id],
     }).onDelete('restrict'),
-    foreignKey({
-      name: 'credit_grant_voids_refund_fkey',
-      columns: [table.refundId],
-      foreignColumns: [refunds.id],
-    }).onDelete('restrict'),
-    foreignKey({
-      name: 'credit_grant_voids_credit_note_fkey',
-      columns: [table.creditNoteId],
-      foreignColumns: [creditNotes.id],
-    }).onDelete('restrict'),
-    foreignKey({
-      name: 'credit_grant_voids_dispute_fkey',
-      columns: [table.disputeId],
-      foreignColumns: [disputes.id],
-    }).onDelete('restrict'),
+    // The refund, note or dispute by id with NO foreign key, on purpose: an
+    // insert's key check takes a KEY SHARE lock on the referenced row, and
+    // credit code never takes a money lock (a note being voided holds its row
+    // while it waits for the grants). The service reads each id from its row
+    // in the same transaction.
     // One row per (grant, source); also the read of a grant's rows (its prefix).
     unique('credit_grant_voids_grant_source_key')
       .on(table.creditGrantId, table.refundId, table.creditNoteId, table.disputeId)

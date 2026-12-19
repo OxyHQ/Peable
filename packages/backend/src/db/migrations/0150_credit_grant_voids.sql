@@ -3,7 +3,8 @@
 -- new table recording what each refund, credit note or lost dispute voided of
 -- each paid credit grant, so a refund that fails, a credit note voided or a
 -- dispute won restores exactly that. A new table only: the running image never
--- reads it, and the foreign keys to existing tables validate an empty table.
+-- reads it, and its one foreign key (to credit_grants) validates an empty table.
+-- The source ids carry no foreign key on purpose (CONVENTIONS.md §Billing credits).
 CREATE TABLE "credit_grant_voids" (
 	"id" text PRIMARY KEY NOT NULL,
 	"credit_grant_id" text NOT NULL,
@@ -22,7 +23,4 @@ CREATE TABLE "credit_grant_voids" (
 	CONSTRAINT "credit_grant_voids_amount_check" CHECK (amount = '0' or amount ~ '^[1-9][0-9]*$')
 );
 --> statement-breakpoint
-ALTER TABLE "credit_grant_voids" ADD CONSTRAINT "credit_grant_voids_credit_grant_fkey" FOREIGN KEY ("credit_grant_id") REFERENCES "public"."credit_grants"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "credit_grant_voids" ADD CONSTRAINT "credit_grant_voids_refund_fkey" FOREIGN KEY ("refund_id") REFERENCES "public"."refunds"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "credit_grant_voids" ADD CONSTRAINT "credit_grant_voids_credit_note_fkey" FOREIGN KEY ("credit_note_id") REFERENCES "public"."credit_notes"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "credit_grant_voids" ADD CONSTRAINT "credit_grant_voids_dispute_fkey" FOREIGN KEY ("dispute_id") REFERENCES "public"."disputes"("id") ON DELETE restrict ON UPDATE no action;
+ALTER TABLE "credit_grant_voids" ADD CONSTRAINT "credit_grant_voids_credit_grant_fkey" FOREIGN KEY ("credit_grant_id") REFERENCES "public"."credit_grants"("id") ON DELETE restrict ON UPDATE no action;
