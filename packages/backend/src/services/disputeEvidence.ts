@@ -57,6 +57,7 @@ import { getDb } from '../db/postgres';
 import { disputes } from '../db/schema';
 import { and, eq } from 'drizzle-orm';
 import { toDisputeDTO } from '../lib/serialize';
+import { followMoneyOnPayment } from './billingEngine/paidCredits';
 import { recordDisputeEvent } from './intentTransition';
 import type { OxyFilesClient } from './oxyFiles/client';
 import { FileRequestError, readFileBytes } from './files';
@@ -438,6 +439,8 @@ export async function closeDispute(dispute: DisputeRow): Promise<UpdateDisputeRe
     const row = await closeDisputeAsLost(tx, dispute.id);
     if (!row) return null;
     const intent = await intentOf(row);
+    // Lost: the credits the payment bought go back with the disputed money (ADR 0027 D6).
+    await followMoneyOnPayment(tx, intent);
     await recordDisputeEvent(
       tx,
       intent,

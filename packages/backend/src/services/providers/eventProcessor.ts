@@ -38,6 +38,7 @@ import {
 } from '../../db/refunds/refundRepository';
 import { newId } from '../../lib/ids';
 import { emitRefundEvents, settleRefundFromProvider } from '../refunds/refundService';
+import { followMoneyOnPayment } from '../billingEngine/paidCredits';
 import { syncChargeFromProvider, syncChargeSnapshot } from '../charges';
 import { saveIntentPaymentMethod } from '../customers/paymentMethodService';
 import { applySetupResult } from '../customers/setupIntentService';
@@ -1028,6 +1029,12 @@ async function handleDisputeEvent(
     // `closed` only when the outcome is NEWS: the merchant's own `…/close`
     // already recorded it (and told them) before the provider's event arrived.
     const changed = before !== null && before.status !== upserted.dispute.status;
+    // A dispute LOST takes the credits the payment bought back with the
+    // disputed money; one that leaves `lost` (won after all) brings back what
+    // it voided (ADR 0027 D6). Credits only, idempotent.
+    if (upserted.dispute.status === 'lost' || before?.status === 'lost') {
+      await followMoneyOnPayment(tx, intent);
+    }
     const funds = DISPUTE_FUNDS_EVENTS.has(event.type as 'charge.dispute.funds_withdrawn')
       ? (event.type as 'charge.dispute.funds_withdrawn' | 'charge.dispute.funds_reinstated')
       : null;

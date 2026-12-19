@@ -70,6 +70,7 @@ export { billingMeters } from './meters';
 export {
   creditBalanceTransactions,
   creditGrants,
+  creditGrantVoids,
   creditReservations,
   creditTypes,
   priceCreditGrants,

@@ -586,6 +586,13 @@ export type InvoiceLineType = (typeof INVOICE_LINE_TYPES)[number];
 export const CREDIT_NOTE_LINE_TYPES = ['invoice_line_item', 'custom_line_item'] as const;
 
 /**
+ * What paid a buyer back and voided part of a paid credit grant
+ * (`credit_grant_voids.source_type`, ADR 0027 D6). Internal: never on the wire.
+ */
+export const CREDIT_GRANT_VOID_SOURCE_TYPES = ['refund', 'credit_note', 'dispute'] as const;
+export type CreditGrantVoidSourceType = (typeof CREDIT_GRANT_VOID_SOURCE_TYPES)[number];
+
+/**
  * The highest derivation index this schema can store — `int4`'s ceiling, and
  * NOT a coincidence: it is exactly the highest legal non-hardened BIP32 child
  * index, `HARDENED_OFFSET - 1`.
