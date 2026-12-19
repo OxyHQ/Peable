@@ -22,7 +22,7 @@ import { ImageResolverProvider } from '@oxy.so/bloom/image-resolver';
 import { oxyServices } from '@/api/client';
 import { OXY_AUTH_REDIRECT_URI, OXY_CLIENT_ID } from '@/config';
 import { FALLBACK_LOCALE, setLocale, SUPPORTED_LOCALES, useLocale } from '@/i18n';
-import { queryClient } from '@/query';
+import { AccountQueries } from '@/AccountQueries';
 import { OrbitScopeProvider } from '@/scope/ScopeProvider';
 
 /** Oxy tells Orbit which language to render (`OxyProvider`'s `language.onChange`, Oxy ADR 0022). */
@@ -52,25 +52,26 @@ export default function RootLayout() {
             clientId={OXY_CLIENT_ID}
             authRedirectUri={OXY_AUTH_REDIRECT_URI}
             storageKeyPrefix="peable-orbit"
-            queryClient={queryClient}
             language={{
               supportedLocales: SUPPORTED_LOCALES,
               fallbackLocale: FALLBACK_LOCALE,
               onChange: followOxyLanguage,
             }}
           >
-            <ImageResolverProvider
-              value={(id, variant) => oxyServices.assets.publicUrl(id, variant)}
-            >
-              <PortalProvider>
-                <OverlayInertBoundary>
-                  <OrbitScopeProvider>
-                    <LocalizedSlot />
-                  </OrbitScopeProvider>
-                </OverlayInertBoundary>
-                <PortalOutlet />
-              </PortalProvider>
-            </ImageResolverProvider>
+            <AccountQueries>
+              <ImageResolverProvider
+                value={(id, variant) => oxyServices.assets.publicUrl(id, variant)}
+              >
+                <PortalProvider>
+                  <OverlayInertBoundary>
+                    <OrbitScopeProvider>
+                      <LocalizedSlot />
+                    </OrbitScopeProvider>
+                  </OverlayInertBoundary>
+                  <PortalOutlet />
+                </PortalProvider>
+              </ImageResolverProvider>
+            </AccountQueries>
           </OxyProvider>
         </BloomProvider>
       </SafeAreaProvider>

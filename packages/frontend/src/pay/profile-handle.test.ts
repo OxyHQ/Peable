@@ -1,9 +1,9 @@
 import { test, expect } from 'bun:test';
-import { parseProfileHandle } from './profile-handle';
+import { lowercaseProfileHandle, lowercaseProfilePath, parseProfileHandle } from './profile-handle';
 
 test('reads the handle out of an @-prefixed segment', () => {
   expect(parseProfileHandle('@john')).toBe('john');
-  expect(parseProfileHandle('@Nate_99')).toBe('Nate_99');
+  expect(parseProfileHandle('@nate_99')).toBe('nate_99');
   expect(parseProfileHandle('@a-b-c')).toBe('a-b-c');
 });
 
@@ -27,4 +27,17 @@ test('handles a missing or repeated segment', () => {
   // expo-router hands a repeated param through as an array.
   expect(parseProfileHandle(['@john', '@jane'])).toBe('john');
   expect(parseProfileHandle([])).toBeNull();
+});
+
+test('a capital is no handle: it names the lowercase one the URL redirects to (oxy ADR 0074)', () => {
+  expect(parseProfileHandle('@Nate_99')).toBeNull();
+  expect(lowercaseProfileHandle('@Nate_99')).toBe('nate_99');
+  expect(lowercaseProfileHandle('@nate_99')).toBeNull();
+  expect(lowercaseProfileHandle('Nate_99')).toBeNull();
+  expect(lowercaseProfileHandle('@AB')).toBeNull();
+  expect(lowercaseProfilePath('/@Nate_99/')).toBe('/@nate_99');
+  expect(lowercaseProfilePath('/%40Nate_99')).toBe('/@nate_99');
+  expect(lowercaseProfilePath('/@nate_99')).toBeNull();
+  expect(lowercaseProfilePath('/Chain')).toBeNull();
+  expect(lowercaseProfilePath('/@Nate_99/extra')).toBeNull();
 });

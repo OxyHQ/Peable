@@ -15,7 +15,7 @@ import { REPORT_SCHEDULE_MAX_RECIPIENTS } from '@peable.to/shared-types/reportin
 import { Admonition, AdmonitionText } from '@oxy.so/bloom/admonition';
 import { AlertDialog } from '@oxy.so/bloom/alert-dialog';
 import { Badge } from '@oxy.so/bloom/badge';
-import { Button, LinkButton } from '@oxy.so/bloom/button';
+import { Button } from '@oxy.so/bloom/button';
 import { EmptyState } from '@oxy.so/bloom/empty-state';
 import {
   SegmentedControl,
@@ -477,7 +477,9 @@ export function ScheduledReports({
               <TableCell {...COLUMNS.actions}>
                 <View className="flex-row flex-wrap gap-2">
                   {scheduleActions(schedule.status).map((action) => (
-                    <LinkButton
+                    <Button
+                      appearance="plain"
+                      linkTone="primary"
                       key={action}
                       size="sm"
                       disabled={!mayConfigure || act.isPending}
@@ -489,16 +491,18 @@ export function ScheduledReports({
                       }}
                     >
                       {t(`reports.schedules.action.${action}`)}
-                    </LinkButton>
+                    </Button>
                   ))}
-                  <LinkButton
+                  <Button
+                    appearance="plain"
+                    linkTone="primary"
                     size="sm"
                     onPress={() => onShowRuns(showingRunsOf === schedule.id ? null : schedule.id)}
                   >
                     {showingRunsOf === schedule.id
                       ? t('reports.schedules.action.allRuns')
                       : t('reports.schedules.action.runs')}
-                  </LinkButton>
+                  </Button>
                 </View>
               </TableCell>
             </TableRow>

@@ -24,3 +24,28 @@ export function parseProfileHandle(segment: string | string[] | undefined): stri
   const handle = raw.slice(1);
   return checkContract(usernameCheck, handle) === null ? null : handle;
 }
+
+/**
+ * The lowercase handle a profile segment with a capital stands for (`@Nate_99` → `nate_99`), or `null` when the segment
+ * has no capital or is no handle in lowercase either. A username is lowercase and a capital is never folded into a lookup
+ * (oxy ADR 0074): such a URL answers with a redirect to the lowercase one (the Worker's 301, the screen's replace).
+ */
+export function lowercaseProfileHandle(segment: string | string[] | undefined): string | null {
+  const raw = Array.isArray(segment) ? segment[0] : segment;
+  if (typeof raw !== 'string' || raw === raw.toLowerCase()) return null;
+  return parseProfileHandle(raw.toLowerCase());
+}
+
+/** The lowercase profile path a request path with a capital redirects to (`/@Nate_99/` → `/@nate_99`), or `null`. */
+export function lowercaseProfilePath(pathname: string): string | null {
+  const match = /^\/([^/]+)\/?$/.exec(pathname);
+  if (!match) return null;
+  let segment: string;
+  try {
+    segment = decodeURIComponent(match[1]);
+  } catch {
+    return null;
+  }
+  const handle = lowercaseProfileHandle(segment);
+  return handle === null ? null : `/@${handle}`;
+}

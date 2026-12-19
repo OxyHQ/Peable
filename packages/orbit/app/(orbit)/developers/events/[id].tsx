@@ -2,7 +2,7 @@ import { View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import type { WebhookEvent } from '@peable.to/shared-types';
-import { LinkButton } from '@oxy.so/bloom/button';
+import { Button } from '@oxy.so/bloom/button';
 import { Text } from '@oxy.so/bloom/typography';
 import { dashboardApi } from '@/api/client';
 import type { DashboardScope } from '@/api/dashboard';
@@ -88,13 +88,15 @@ function EventDetail({ scope, event }: { scope: DashboardScope; event: WebhookEv
           label={t('developers.eventDetail.request')}
           value={
             requestId ? (
-              <LinkButton
+              <Button
+                appearance="plain"
+                linkTone="primary"
                 size="sm"
                 accessibilityLabel={t('developers.event.request', { id: requestId })}
                 onPress={() => router.push(requestLogPath(requestId))}
               >
                 {requestId}
-              </LinkButton>
+              </Button>
             ) : (
               t('developers.eventDetail.noRequest')
             )

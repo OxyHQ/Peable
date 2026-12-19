@@ -73,10 +73,10 @@
     "@peable.to/sdk": "workspace:*",
     "react": "19.3.0",
     "react-dom": "19.3.0",
-    "@oxy.so/bloom": "21.7.1"
+    "@oxy.so/bloom": "24.5.0"
   },
   "dependencies": {
-    "@oxy.so/contracts": "7.2.0",
-    "@oxy.so/core": "7.52.0"
+    "@oxy.so/contracts": "7.31.0",
+    "@oxy.so/core": "7.94.0"
   }
 }
