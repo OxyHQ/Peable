@@ -32,11 +32,12 @@ import {
 import {
   applyRefundState,
   findRefundByProviderObject,
+  findRefundByPublicIdForProvider,
   importProviderRefund,
   type RefundStatus,
 } from '../../db/refunds/refundRepository';
 import { newId } from '../../lib/ids';
-import { emitRefundEvents } from '../refunds/refundService';
+import { emitRefundEvents, settleRefundFromProvider } from '../refunds/refundService';
 import { syncChargeFromProvider, syncChargeSnapshot } from '../charges';
 import { saveIntentPaymentMethod } from '../customers/paymentMethodService';
 import { applySetupResult } from '../customers/setupIntentService';
@@ -607,6 +608,8 @@ async function handleRefundEvent(
   const refund = await findRefundByProviderObject(db, provider, refundObjectId);
 
   if (!refund) {
+    const linked = await linkOwnRefundFromEvent(db, event, refundObjectId, detail);
+    if (linked) return linked;
     const imported = await importRefundFromEvent(db, event, refundObjectId, detail);
     if (!imported) return { kind: 'unmatched' };
     if ('failed' in imported) return imported.failed;
@@ -748,11 +751,52 @@ async function handleBalanceAvailableEvent(
   return { kind: 'noop', intentId: account.publicId };
 }
 
+/**
+ * A refund event about a refund THIS gateway made, whose provider id it never
+ * stored: the create call timed out after the provider made it. The row is
+ * found by the `peable_refund_id` every refund carries in its metadata and
+ * settled from the event (`settleRefundFromProvider`, compare-and-swaps on the
+ * row having no provider object) — never imported beside it, which would show
+ * the merchant two refunds for one and leave the retrier's next answer with
+ * nowhere to go. `null` when the event is not about such a row.
+ */
+async function linkOwnRefundFromEvent(
+  db: ReturnType<typeof getDb>,
+  event: ProviderEventRow,
+  refundObjectId: string,
+  detail: RefundDetail,
+): Promise<ProcessOutcome | null> {
+  if (detail.peableRefundId === null) return null;
+  const own = await findRefundByPublicIdForProvider(db, detail.peableRefundId);
+  if (own?.origin !== 'merchant' || own.providerObjectId !== null) return null;
+  if (own.provider !== event.provider) return null;
+  const intent = await findIntentById(db, own.paymentIntentId);
+  if (!intent) return null;
+  // The event's payment, when it names one, must be this row's.
+  const paymentObjectId = event.objectIds[PAYMENT_OBJECT_KEY];
+  if (paymentObjectId !== undefined && paymentObjectId !== intent.providerObjectId) return null;
+  const crossed = await refuseCrossMode(db, event, intent);
+  if (crossed) return crossed;
+  const settled = await settleRefundFromProvider(own, intent, {
+    providerObjectId: refundObjectId,
+    // Absent a status, `pending`: claiming money came back is the answer
+    // that is expensive to be wrong about, and the next event corrects it.
+    state: detail.status ?? 'pending',
+    ...(detail.failureCode !== null ? { failureCode: detail.failureCode } : {}),
+  });
+  await markProviderEventProcessed(db, event.id);
+  kickWebhookOutbox();
+  if (settled.status === 'succeeded') await syncLedgerFor(db, intent);
+  return { kind: 'applied', intentId: intent.id, status: settled.status };
+}
+
 /** What a refund payload says, narrowed to what a row needs. */
 interface RefundDetail {
   readonly amount: string | null;
   readonly status: RefundStatus | null;
   readonly failureCode: string | null;
+  /** The `re_…` this gateway put in the refund's metadata, when it made it. */
+  readonly peableRefundId: string | null;
 }
 
 /**
@@ -766,7 +810,12 @@ interface RefundDetail {
  * had been silently redacted, so a failed refund's reason was unreadable.
  */
 function readRefundDetail(payload: Record<string, unknown>): RefundDetail {
-  const empty: RefundDetail = { amount: null, status: null, failureCode: null };
+  const empty: RefundDetail = {
+    amount: null,
+    status: null,
+    failureCode: null,
+    peableRefundId: null,
+  };
   const data = payload.data;
   if (typeof data !== 'object' || data === null) return empty;
   const object = (data as Record<string, unknown>).object;
@@ -780,10 +829,21 @@ function readRefundDetail(payload: Record<string, unknown>): RefundDetail {
       : null;
 
   const failure = fields.failure_reason;
+  const metadata = fields.metadata;
+  const peableRefundId =
+    typeof metadata === 'object' && metadata !== null
+      ? (metadata as Record<string, unknown>).peable_refund_id
+      : undefined;
   return {
     amount,
     status: toRefundStatus(fields.status),
     failureCode: typeof failure === 'string' && failure.length > 0 ? failure : null,
+    // `re_…` only: a redacted value (`[redacted]`, a payload stored before
+    // the key was allowed) or anything else matches no row.
+    peableRefundId:
+      typeof peableRefundId === 'string' && peableRefundId.startsWith('re_')
+        ? peableRefundId
+        : null,
   };
 }
 

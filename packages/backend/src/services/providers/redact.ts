@@ -100,6 +100,9 @@ const ALLOWED_KEYS: ReadonlySet<string> = new Set([
   // these an event can only be matched by provider object id, which is exactly
   // the lookup that fails when the object was created by a call that timed out.
   'peableintentid',
+  // A refund's: the drain matches a refund whose create call timed out by it
+  // (`peable_refund_id`), so a retried refund is never imported a second time.
+  'peablerefundid',
   'peabletransferid',
   'peableaccountid',
   'peablecustomerid',

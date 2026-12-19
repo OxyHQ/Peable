@@ -80,6 +80,7 @@ const { gatewayDb, seedMerchant, useGatewayDatabase } = await import(
   '../../__tests__/helpers/gatewayTestDatabase'
 );
 const { POSTGRES_TESTS_ENABLED } = await import('../../db/testDatabase');
+const { must } = await import('../../__tests__/helpers/must');
 const { useStripeKeys } = await import('../../__tests__/helpers/stripeModes');
 const { uuidv7 } = await import('@oxy.so/db');
 const { transitionIntent } = await import('../intentTransition');
@@ -325,6 +326,59 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('refund events', () => {
 
     expect((await listRefundsForIntent(gatewayDb(), intent.id))[0]?.status).toBe('succeeded');
     expect(await sumSucceededRefunds(gatewayDb(), intent.id)).toBe('5000');
+  });
+
+  /**
+   * A refund THIS gateway made whose create call timed out: the provider made
+   * it, its id never reached the row, and its event arrives first.
+   *
+   * It used to be IMPORTED beside the row (`origin: 'provider'`), so the
+   * merchant saw two refunds for one, both counted against the payment, and
+   * the retrier's next answer — the same provider refund, under the same key —
+   * had nowhere to go (`refunds_provider_object_key`). The event is matched by
+   * the `peable_refund_id` every refund carries, which redaction now keeps.
+   */
+  test("settles this gateway's own unsent refund from its event, never importing a second", async () => {
+    const { intent, suffix } = await settledIntent('10000');
+    const inserted = must(
+      await insertRefund(gatewayDb(), {
+        publicId: `re_own_${suffix}`,
+        merchantId: merchant.id,
+        paymentIntentId: intent.id,
+        externalRef: `order_own_${suffix}`,
+        amount: '4000',
+        currency: 'EUR',
+        provider: 'stripe',
+        nextActionAt: new Date(Date.now() + 60_000),
+      }),
+    );
+
+    const eventId = await storeEvent(
+      'refund.created',
+      { refund: `re_stripe_own_${suffix}`, payment_intent: `pi_stripe_revt_${suffix}` },
+      {
+        id: `re_stripe_own_${suffix}`,
+        object: 'refund',
+        amount: 4000,
+        status: 'succeeded',
+        metadata: { peable_refund_id: inserted.publicId },
+      },
+    );
+    const outcome = await processOne(eventId);
+    expect(outcome.kind).toBe('applied');
+
+    const rows = await listRefundsForIntent(gatewayDb(), intent.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      id: inserted.id,
+      origin: 'merchant',
+      status: 'succeeded',
+      providerObjectId: `re_stripe_own_${suffix}`,
+      // Nothing is left for the retrier to send.
+      nextActionAt: null,
+    });
+    expect(await sumSucceededRefunds(gatewayDb(), intent.id)).toBe('4000');
+    expect(await eventTypesFor(intent.id)).toContain('charge.refunded');
   });
 
   /**

@@ -63,7 +63,7 @@ export const refundSchema = defineObject(
         ),
       reason: z.enum(REFUND_REASONS).nullable(),
       failure_code: nullableString.describe(
-        "The provider's machine-readable reason, when it failed.",
+        "The provider's machine-readable reason, when it failed. On a `pending` refund, `provider_unavailable`: Peable could not reach the provider for five attempts and keeps retrying it under the same idempotency key; cleared when the provider answers.",
       ),
       metadata,
       created: unixSeconds,

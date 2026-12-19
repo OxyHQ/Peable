@@ -20,6 +20,8 @@ interface Recorded {
 const calls: Recorded[] = [];
 let paymentIntentResponse: Record<string, unknown> = {};
 let refundResponse: Record<string, unknown> = {};
+/** The pages `listStripeRefunds` answers, in order. */
+let refundPages: { data: Record<string, unknown>[]; has_more: boolean }[] = [];
 let transferResponse: Record<string, unknown> = {};
 /** What `retrieveStripeTransfer` answers, when the adapter has to ask. */
 let retrievedTransferResponse: Record<string, unknown> = {};
@@ -113,6 +115,10 @@ mock.module('../client', () => ({
   retrieveStripeRefund: async (...args: unknown[]) => {
     record('retrieveStripeRefund', args);
     return refundResponse;
+  },
+  listStripeRefunds: async (...args: unknown[]) => {
+    record('listStripeRefunds', args);
+    return refundPages.shift() ?? { data: [], has_more: false };
   },
   createStripeTransfer: async (...args: unknown[]) => {
     record('createStripeTransfer', args);
@@ -231,6 +237,7 @@ describe('StripePaymentProvider', () => {
       client_secret: 'pi_1_secret_x',
     };
     refundResponse = { id: 're_1', status: 'succeeded' };
+    refundPages = [];
     transferResponse = { id: 'tr_1', reversed: false, amount: 500 };
     accountResponse = {
       id: 'acct_1',
@@ -280,16 +287,45 @@ describe('StripePaymentProvider', () => {
       idempotencyKey: 'refund:direct',
       metadata: {},
     });
+    await seller.findRefund({ paymentObjectId: 'pi_direct', refundId: 're_direct' });
     expect(calls.map((call) => [call.fn, call.mode])).toEqual([
       ['createStripePaymentIntent', { mode: 'test', account: 'acct_seller1' }],
       ['retrieveStripePaymentIntent', { mode: 'test', account: 'acct_seller1' }],
       ['createStripeRefund', { mode: 'test', account: 'acct_seller1' }],
+      ['listStripeRefunds', { mode: 'test', account: 'acct_seller1' }],
     ]);
     const [params] = argsOf('createStripePaymentIntent') as [Record<string, unknown>];
     expect(params.application_fee_amount).toBe(50);
     expect(params.transfer_data).toBeUndefined();
     expect(params.on_behalf_of).toBeUndefined();
     expect(params.transfer_group).toBeUndefined();
+  });
+
+  test("finds a refund by the gateway's id in its metadata, across pages, or answers none", async () => {
+    const provider = new StripePaymentProvider({ mode: 'test' });
+    refundPages = [
+      {
+        data: [{ id: 're_s_3', status: 'succeeded', metadata: { peable_refund_id: 're_other' } }],
+        has_more: true,
+      },
+      {
+        data: [{ id: 're_s_1', status: 'pending', metadata: { peable_refund_id: 're_mine' } }],
+        has_more: false,
+      },
+    ];
+    expect(await provider.findRefund({ paymentObjectId: 'pi_1', refundId: 're_mine' })).toEqual({
+      providerObjectId: 're_s_1',
+      state: 'pending',
+    });
+    const lists = calls
+      .filter((call) => call.fn === 'listStripeRefunds')
+      .map((call) => call.args[0]);
+    expect(lists).toEqual([
+      { payment_intent: 'pi_1', limit: 100 },
+      { payment_intent: 'pi_1', limit: 100, starting_after: 're_s_3' },
+    ]);
+    refundPages = [{ data: [], has_more: false }];
+    expect(await provider.findRefund({ paymentObjectId: 'pi_1', refundId: 're_mine' })).toBeNull();
   });
 
   test("creates a payment with the gateway's intent id in metadata and transfer_group", async () => {
