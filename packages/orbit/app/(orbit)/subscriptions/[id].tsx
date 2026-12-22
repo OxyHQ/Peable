@@ -3,7 +3,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { Invoice, Subscription } from '@peable.to/shared-types';
 import { Badge } from '@oxy.so/bloom/badge';
-import { Button, LinkButton } from '@oxy.so/bloom/button';
+import { Button } from '@oxy.so/bloom/button';
 import { toast } from '@oxy.so/bloom/toast';
 import { Text } from '@oxy.so/bloom/typography';
 import { dashboardApi } from '@/api/client';
@@ -90,12 +90,14 @@ function LatestInvoice({ invoice }: { invoice: Subscription['latest_invoice'] })
   return (
     <View className="flex-row flex-wrap items-center gap-2">
       {expanded ? <InvoiceStatusBadge status={expanded.status} /> : null}
-      <LinkButton
+      <Button
+        appearance="plain"
+        linkTone="primary"
         size="sm"
         onPress={() => router.push({ pathname: '/invoices/[id]', params: { id } })}
       >
         {expanded?.number ?? id}
-      </LinkButton>
+      </Button>
       {expanded ? (
         <Text variant="body-2-regular">
           {formatSignedAmount(expanded.total, expanded.currency)}
@@ -146,14 +148,16 @@ function SubscriptionDetail({
               label={t('subscription.field.customer')}
               value={
                 customerId ? (
-                  <LinkButton
+                  <Button
+                    appearance="plain"
+                    linkTone="primary"
                     size="sm"
                     onPress={() =>
                       router.push({ pathname: '/customers/[id]', params: { id: customerId } })
                     }
                   >
                     {customerId}
-                  </LinkButton>
+                  </Button>
                 ) : (
                   '—'
                 )

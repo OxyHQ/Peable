@@ -3,7 +3,7 @@ import { View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { CheckoutLineItem, Price, Quote } from '@peable.to/shared-types';
-import { Button, LinkButton } from '@oxy.so/bloom/button';
+import { Button } from '@oxy.so/bloom/button';
 import { toast } from '@oxy.so/bloom/toast';
 import { Text } from '@oxy.so/bloom/typography';
 import { dashboardApi } from '@/api/client';
@@ -200,14 +200,16 @@ function QuoteDetail({
               label={t('quote.field.customer')}
               value={
                 customerId ? (
-                  <LinkButton
+                  <Button
+                    appearance="plain"
+                    linkTone="primary"
                     size="sm"
                     onPress={() =>
                       router.push({ pathname: '/customers/[id]', params: { id: customerId } })
                     }
                   >
                     {customerId}
-                  </LinkButton>
+                  </Button>
                 ) : (
                   '—'
                 )
@@ -217,14 +219,16 @@ function QuoteDetail({
               <Field
                 label={t('quote.field.invoice')}
                 value={
-                  <LinkButton
+                  <Button
+                    appearance="plain"
+                    linkTone="primary"
                     size="sm"
                     onPress={() =>
                       router.push({ pathname: '/invoices/[id]', params: { id: invoiceId } })
                     }
                   >
                     {invoiceId}
-                  </LinkButton>
+                  </Button>
                 }
               />
             ) : null}
@@ -232,7 +236,9 @@ function QuoteDetail({
               <Field
                 label={t('quote.field.subscription')}
                 value={
-                  <LinkButton
+                  <Button
+                    appearance="plain"
+                    linkTone="primary"
                     size="sm"
                     onPress={() =>
                       router.push({
@@ -242,7 +248,7 @@ function QuoteDetail({
                     }
                   >
                     {subscriptionId}
-                  </LinkButton>
+                  </Button>
                 }
               />
             ) : null}

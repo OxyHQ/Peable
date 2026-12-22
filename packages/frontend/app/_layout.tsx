@@ -34,6 +34,7 @@ import type { ThemeMode } from '@oxy.so/bloom/theme';
 import { ImageResolverProvider } from '@oxy.so/bloom/image-resolver';
 import { parseFairCoinURI } from '@fairco.in/core';
 import { parsePaymentRequest, paymentRequestRouteParams } from '../src/pay/payment-request';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from '../src/services/query-client';
 import { oxyServices } from '../src/services/oxy-services';
 import { OXY_CLIENT_ID, OXY_AUTH_REDIRECT_URI } from '../src/config';
@@ -326,7 +327,6 @@ export default function RootLayout() {
             clientId={OXY_CLIENT_ID}
             authRedirectUri={OXY_AUTH_REDIRECT_URI}
             storageKeyPrefix="peable"
-            queryClient={queryClient}
             language={{
               supportedLocales: TRANSLATED_LANGUAGE_CODES,
               fallbackLocale: DEFAULT_LANGUAGE,
@@ -334,35 +334,38 @@ export default function RootLayout() {
               onError: handleLanguageError,
             }}
           >
-            <ImageResolverProvider
-              value={(id, variant) => oxyServices.assets.publicUrl(id, variant)}
-            >
-              <BottomSheetModalProvider>
-                {/* Native Bloom `Portal` (GemieChatSheet's BottomSheet) only
+            {/* Services 15 mounts no query client: the wallet's own server state lives in its one client. */}
+            <QueryClientProvider client={queryClient}>
+              <ImageResolverProvider
+                value={(id, variant) => oxyServices.assets.publicUrl(id, variant)}
+              >
+                <BottomSheetModalProvider>
+                  {/* Native Bloom `Portal` (GemieChatSheet's BottomSheet) only
                     renders into a PortalProvider + ONE PortalOutlet. The
                     outlet comes after the content it paints over; everything
                     but the outlet sits in OverlayInertBoundary so a modal
                     surface keeps a screen reader inside it. */}
-                <PortalProvider>
-                  <OverlayInertBoundary>
-                    {/* Inside the theme provider so the fallback screen is themed,
+                  <PortalProvider>
+                    <OverlayInertBoundary>
+                      {/* Inside the theme provider so the fallback screen is themed,
                         and around AppContent so a throw in any screen is contained
                         instead of unmounting the app to a black screen. */}
-                    <ErrorBoundary>
-                      <AppContent
-                        key={language}
-                        ready={fontsLoaded && themeReady && languageReady}
-                      />
-                    </ErrorBoundary>
-                  </OverlayInertBoundary>
-                  <PortalOutlet />
-                </PortalProvider>
-                {/* Global toast outlet (Bloom + sonner-native). Sibling of the
+                      <ErrorBoundary>
+                        <AppContent
+                          key={language}
+                          ready={fontsLoaded && themeReady && languageReady}
+                        />
+                      </ErrorBoundary>
+                    </OverlayInertBoundary>
+                    <PortalOutlet />
+                  </PortalProvider>
+                  {/* Global toast outlet (Bloom + sonner-native). Sibling of the
                     app content so toasts survive the language-key remount and
                     overlay every screen. */}
-                <ToastOutlet />
-              </BottomSheetModalProvider>
-            </ImageResolverProvider>
+                  <ToastOutlet />
+                </BottomSheetModalProvider>
+              </ImageResolverProvider>
+            </QueryClientProvider>
           </OxyProvider>
         </BloomProvider>
       </SafeAreaProvider>

@@ -15,6 +15,7 @@
  * any other it is a document, and `renderDocument` gives it the status and head
  * of its path.
  */
+import { lowercaseProfilePath } from '../src/pay/profile-handle';
 import { renderDocument } from './seo';
 
 const HASHED_PREFIX = '/_expo/static/';
@@ -37,6 +38,14 @@ export default {
           headers: { Location: 'https://oxy.so/transparency/legal/privacy/' },
         });
       }
+    }
+    // A username is lowercase: a profile URL with a capital is the lowercase one (oxy ADR 0074).
+    const profile =
+      request.method === 'GET' || request.method === 'HEAD'
+        ? lowercaseProfilePath(url.pathname)
+        : null;
+    if (profile !== null) {
+      return new Response(null, { status: 301, headers: { Location: profile + url.search } });
     }
     const response = await env.ASSETS.fetch(request);
     const isHtml = (response.headers.get('content-type') ?? '').startsWith('text/html');

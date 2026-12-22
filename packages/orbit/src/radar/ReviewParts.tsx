@@ -4,7 +4,7 @@ import { useRouter } from 'expo-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { Review } from '@peable.to/shared-types';
 import { AlertDialog } from '@oxy.so/bloom/alert-dialog';
-import { Button, LinkButton } from '@oxy.so/bloom/button';
+import { Button } from '@oxy.so/bloom/button';
 import { toast } from '@oxy.so/bloom/toast';
 import { Text } from '@oxy.so/bloom/typography';
 import { dashboardApi } from '../api/client';
@@ -187,13 +187,15 @@ export function ReviewCard({ scope, review }: { scope: DashboardScope; review: R
             })}
       </Text>
       <View className="flex-row flex-wrap items-center justify-between gap-2">
-        <LinkButton
+        <Button
+          appearance="plain"
+          linkTone="primary"
           size="sm"
           accessibilityLabel={`${t('review.title')} ${review.id}`}
           onPress={() => router.push({ pathname: '/reviews/[id]', params: { id: review.id } })}
         >
           {review.id}
-        </LinkButton>
+        </Button>
         <ReviewActions scope={scope} review={review} />
       </View>
     </View>

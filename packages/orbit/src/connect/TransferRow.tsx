@@ -6,7 +6,7 @@ import * as Crypto from 'expo-crypto';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { Transfer } from '@peable.to/shared-types';
 import { Admonition, AdmonitionText } from '@oxy.so/bloom/admonition';
-import { Button, LinkButton } from '@oxy.so/bloom/button';
+import { Button } from '@oxy.so/bloom/button';
 import { toast } from '@oxy.so/bloom/toast';
 import { Text } from '@oxy.so/bloom/typography';
 import { dashboardApi } from '../api/client';
@@ -252,21 +252,25 @@ export function TransferRow({
         <Text variant="caption-1-regular" selectable className="text-muted-foreground font-mono">
           {transfer.id} · {transfer.external_ref}
         </Text>
-        <LinkButton
+        <Button
+          appearance="plain"
+          linkTone="primary"
           size="sm"
           accessibilityLabel={`${t('payment.title')} ${payment}`}
           onPress={() => router.push({ pathname: '/payments/[id]', params: { id: payment } })}
         >
           {payment}
-        </LinkButton>
+        </Button>
         {showSeller ? (
-          <LinkButton
+          <Button
+            appearance="plain"
+            linkTone="primary"
             size="sm"
             accessibilityLabel={`${t('connect.seller')} ${seller}`}
             onPress={() => router.push(sellerPath(seller))}
           >
             {seller}
-          </LinkButton>
+          </Button>
         ) : null}
       </View>
       {transfer.failure_message ? (

@@ -2,7 +2,7 @@ import { View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { Invoice } from '@peable.to/shared-types';
-import { Button, LinkButton } from '@oxy.so/bloom/button';
+import { Button } from '@oxy.so/bloom/button';
 import { toast } from '@oxy.so/bloom/toast';
 import { Text } from '@oxy.so/bloom/typography';
 import { dashboardApi } from '@/api/client';
@@ -101,14 +101,16 @@ function InvoiceDetail({ scope, invoice }: { scope: DashboardScope; invoice: Inv
               label={t('invoice.field.customer')}
               value={
                 customerId ? (
-                  <LinkButton
+                  <Button
+                    appearance="plain"
+                    linkTone="primary"
                     size="sm"
                     onPress={() =>
                       router.push({ pathname: '/customers/[id]', params: { id: customerId } })
                     }
                   >
                     {invoice.customer_name ?? invoice.customer_email ?? customerId}
-                  </LinkButton>
+                  </Button>
                 ) : (
                   '—'
                 )
@@ -118,7 +120,9 @@ function InvoiceDetail({ scope, invoice }: { scope: DashboardScope; invoice: Inv
               <Field
                 label={t('invoice.field.subscription')}
                 value={
-                  <LinkButton
+                  <Button
+                    appearance="plain"
+                    linkTone="primary"
                     size="sm"
                     onPress={() =>
                       router.push({
@@ -128,7 +132,7 @@ function InvoiceDetail({ scope, invoice }: { scope: DashboardScope; invoice: Inv
                     }
                   >
                     {subscriptionId}
-                  </LinkButton>
+                  </Button>
                 }
               />
             ) : null}

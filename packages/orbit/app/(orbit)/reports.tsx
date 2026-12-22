@@ -11,7 +11,7 @@ import type {
 } from '@peable.to/shared-types';
 import { Admonition, AdmonitionText } from '@oxy.so/bloom/admonition';
 import { Badge } from '@oxy.so/bloom/badge';
-import { Button, LinkButton } from '@oxy.so/bloom/button';
+import { Button } from '@oxy.so/bloom/button';
 import { EmptyState } from '@oxy.so/bloom/empty-state';
 import {
   SegmentedControl,
@@ -366,7 +366,9 @@ function DownloadCell({ scope, run }: { scope: DashboardScope; run: ReportRun })
     );
   }
   return (
-    <LinkButton
+    <Button
+      appearance="plain"
+      linkTone="primary"
       size="sm"
       disabled={busy}
       accessibilityLabel={`${t('reports.download')} ${run.id}`}
@@ -383,7 +385,7 @@ function DownloadCell({ scope, run }: { scope: DashboardScope; run: ReportRun })
       }}
     >
       {t('reports.download')}
-    </LinkButton>
+    </Button>
   );
 }
 
@@ -535,9 +537,9 @@ function Reports({ scope }: { scope: DashboardScope }) {
       >
         {runsOf === null ? null : (
           <View className="flex-row justify-end">
-            <LinkButton size="sm" onPress={() => setRunsOf(null)}>
+            <Button appearance="plain" linkTone="primary" size="sm" onPress={() => setRunsOf(null)}>
               {t('reports.schedules.action.allRuns')}
-            </LinkButton>
+            </Button>
           </View>
         )}
         <RunsTable scope={scope} runs={runs.data?.data ?? []} types={reportTypes} />

@@ -11,7 +11,7 @@ import type {
 import { Admonition, AdmonitionText } from '@oxy.so/bloom/admonition';
 import { AlertDialog } from '@oxy.so/bloom/alert-dialog';
 import { Badge } from '@oxy.so/bloom/badge';
-import { Button, LinkButton } from '@oxy.so/bloom/button';
+import { Button } from '@oxy.so/bloom/button';
 import { toast } from '@oxy.so/bloom/toast';
 import { Text } from '@oxy.so/bloom/typography';
 import { dashboardApi } from '@/api/client';
@@ -72,13 +72,15 @@ function DisputeFacts({ dispute }: { dispute: Dispute }) {
         <Field
           label={t('dispute.field.payment')}
           value={
-            <LinkButton
+            <Button
+              appearance="plain"
+              linkTone="primary"
               size="sm"
               accessibilityLabel={`${t('payment.title')} ${intentId}`}
               onPress={() => router.push({ pathname: '/payments/[id]', params: { id: intentId } })}
             >
               {intentId}
-            </LinkButton>
+            </Button>
           }
         />
       ) : null}
