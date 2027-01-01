@@ -1072,6 +1072,13 @@
       "when": 1798800184111,
       "tag": "0152_checkout_sessions_application_fee",
       "breakpoints": true
+    },
+    {
+      "idx": 153,
+      "version": "7",
+      "when": 1798844931180,
+      "tag": "0153_connected_accounts_direct_charges",
+      "breakpoints": true
     }
   ]
 }

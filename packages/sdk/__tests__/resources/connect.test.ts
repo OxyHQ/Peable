@@ -43,6 +43,8 @@ const SELLER: ConnectedAccount = {
   country: null,
   default_currency: null,
   payable: false,
+  direct_charges_ready: false,
+  direct_charges_blocker: 'not_synced',
   payouts_enabled: false,
   charges_enabled: false,
   transfers_capability: null,

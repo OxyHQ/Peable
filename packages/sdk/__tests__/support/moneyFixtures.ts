@@ -49,6 +49,8 @@ export function accountFixture(overrides: Partial<Account> = {}): Account {
     capabilities: { card_payments: 'active', transfers: 'active' },
     requirements: requirementsFixture(),
     charges_enabled: true,
+    direct_charges_ready: true,
+    direct_charges_blocker: null,
     payouts_enabled: true,
     settings: {
       payouts: {

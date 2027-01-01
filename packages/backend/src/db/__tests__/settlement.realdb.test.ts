@@ -6,6 +6,7 @@
  * it complete, is it going backwards — is wrong under text ordering in a way
  * that refuses legitimate refunds. None of that is visible to a mock.
  */
+import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { must } from '../../__tests__/helpers/must';
 import { isCheckViolation, uuidv7 } from '@oxy.so/db';
@@ -59,6 +60,7 @@ const EMPTY_SNAPSHOT: AccountSnapshot = {
   chargesEnabled: false,
   transfersCapability: null,
   cardPaymentsCapability: null,
+  directChargesConfigured: false,
   currentlyDue: [],
   eventuallyDue: [],
   pastDue: [],
@@ -271,6 +273,41 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('connected accounts and transfers', () 
     const queue = await findAccountsToSync(must(suite).db, 'stripe', 100, [false, true]);
     const ids = queue.map((row) => row.id);
     expect(ids.indexOf(never.id)).toBeLessThan(ids.indexOf(stale.id));
+  });
+
+  /**
+   * Every account that predates `direct_charges_configured` has it NULL, and the
+   * public `direct_charges_ready` cannot answer for it until it is read. Those
+   * go before everything else, whatever their last sync: the backfill of
+   * existing accounts is then the sweep's first work after the deploy.
+   */
+  it('reads accounts not yet read for direct charges before any other', async () => {
+    const known = await seedAccount('store_dc_known');
+    const unread = await seedAccount('store_dc_unread');
+    // `known` was read long ago, and `direct_charges_configured` is set.
+    await applyAccountSnapshot(
+      must(suite).db,
+      known.id,
+      EMPTY_SNAPSHOT,
+      new Date(Date.now() - 7 * 86_400_000),
+    );
+    // `unread` was read a minute ago, before the column: set, then cleared.
+    await applyAccountSnapshot(must(suite).db, unread.id, EMPTY_SNAPSHOT, new Date());
+    await must(suite).db.execute(
+      sql`update connected_accounts set direct_charges_configured = null where id = ${unread.id}`,
+    );
+
+    const ids = (await findAccountsToSync(must(suite).db, 'stripe', 100, [false, true])).map(
+      (row) => row.id,
+    );
+    expect(ids.indexOf(unread.id)).toBeLessThan(ids.indexOf(known.id));
+
+    // Once read, it takes its place by sync time again.
+    await applyAccountSnapshot(must(suite).db, unread.id, EMPTY_SNAPSHOT, new Date());
+    const after = (await findAccountsToSync(must(suite).db, 'stripe', 100, [false, true])).map(
+      (row) => row.id,
+    );
+    expect(after.indexOf(known.id)).toBeLessThan(after.indexOf(unread.id));
   });
 
   // ── transfers ────────────────────────────────────────────────────────────

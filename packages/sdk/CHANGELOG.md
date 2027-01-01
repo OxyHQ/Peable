@@ -1,5 +1,30 @@
 # Changelog
 
+## 8.3.0 — is this seller ready to charge?
+
+Additive. The response types gain two fields the server always sends, so a
+test fixture typed as `ConnectedAccount` or `Account` must add them; no method,
+request field or export was removed or changed.
+
+Added:
+
+- **`direct_charges_ready`** and **`direct_charges_blocker`** on
+  `ConnectedAccount` (`connectedAccounts.*`, `connected_account.updated`) and on
+  `Account` (`account.retrieve`). `direct_charges_ready` is `true` when a card
+  payment can be charged directly on the account right now: the same check a
+  payment or Checkout Session makes when it is created, read from the last
+  provider read. `direct_charges_blocker` is `null` then, else what is missing
+  first: `no_card_account`, `provider_unavailable`, `terms_not_accepted`,
+  `not_synced`, `account_not_configured`, `card_payments_not_active` or
+  `charges_disabled`.
+- `DIRECT_CHARGE_BLOCKERS` and `DirectChargeBlocker` in
+  `@peable.to/contracts/vocabulary/connect`.
+
+Use `direct_charges_ready`, not `payable` or `transfers_capability`, to decide
+whether a seller can take card payments. Those describe settling to a seller by
+transfer and are unchanged; a direct-charge account asks for `card_payments` only
+and is never `payable`.
+
 ## 8.2.0 — a platform sets the application fee of its sellers' direct charges
 
 Everything is additive: no method, field or export was removed or changed in

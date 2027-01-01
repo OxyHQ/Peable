@@ -9,6 +9,7 @@ import {
   ACCOUNT_CAPABILITY_STATUSES,
   CONNECTED_ACCOUNT_FAIRCOIN_STATUSES,
   CONNECTED_ACCOUNT_RAILS,
+  DIRECT_CHARGE_BLOCKERS,
   PEABLE_MERCHANT_TERMS_VERSION,
 } from '../../vocabulary/connect';
 import { NETWORK_TYPES } from '../../vocabulary/money';
@@ -87,7 +88,18 @@ export const connectedAccountSchema = defineObject(
       payable: z
         .boolean()
         .describe(
-          'Whether this seller can receive a CARD settlement (a transfer) right now. A convenience: every field it is derived from is here too. Always `false` on a FairCoin-only seller.',
+          'Whether this seller can receive a CARD settlement (a transfer) right now. A convenience: every field it is derived from is here too. Always `false` on a FairCoin-only seller. It says nothing about direct charges: see `direct_charges_ready`.',
+        ),
+      direct_charges_ready: z
+        .boolean()
+        .describe(
+          'Whether a card payment can be charged directly on this seller right now (ADR 0015): the same check a payment or Checkout Session makes when it is created, read from the last provider read (`last_synced_at`); creating the payment reads the provider again. Independent of `payable` and `transfers_capability`, which are about settling to the seller by transfer.',
+        ),
+      direct_charges_blocker: z
+        .enum(DIRECT_CHARGE_BLOCKERS)
+        .nullable()
+        .describe(
+          'Why `direct_charges_ready` is `false`: the first thing that is missing, in order (`no_card_account`, `provider_unavailable`, `terms_not_accepted`, `not_synced`, `account_not_configured`, `card_payments_not_active`, `charges_disabled`). `null` exactly when it is `true`.',
         ),
       payouts_enabled: z.boolean(),
       charges_enabled: z.boolean(),
@@ -124,6 +136,8 @@ export const connectedAccountSchema = defineObject(
         country: 'DE',
         default_currency: 'EUR',
         payable: true,
+        direct_charges_ready: true,
+        direct_charges_blocker: null,
         payouts_enabled: true,
         charges_enabled: true,
         transfers_capability: 'active',

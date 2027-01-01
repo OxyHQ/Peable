@@ -47,6 +47,8 @@ export interface ConnectedAccountRow {
   readonly chargesEnabled: boolean;
   readonly transfersCapability: CapabilityStatus | null;
   readonly cardPaymentsCapability: CapabilityStatus | null;
+  /** Whether the provider account takes direct charges; `null` until its first read since the column. */
+  readonly directChargesConfigured: boolean | null;
   readonly currentlyDue: readonly string[];
   readonly eventuallyDue: readonly string[];
   readonly pastDue: readonly string[];
@@ -111,6 +113,7 @@ const ACCOUNT_COLUMNS = {
   chargesEnabled: connectedAccounts.chargesEnabled,
   transfersCapability: connectedAccounts.transfersCapability,
   cardPaymentsCapability: connectedAccounts.cardPaymentsCapability,
+  directChargesConfigured: connectedAccounts.directChargesConfigured,
   currentlyDue: connectedAccounts.currentlyDue,
   eventuallyDue: connectedAccounts.eventuallyDue,
   pastDue: connectedAccounts.pastDue,
@@ -525,6 +528,7 @@ export interface AccountSnapshot {
   readonly chargesEnabled: boolean;
   readonly transfersCapability: CapabilityStatus | null;
   readonly cardPaymentsCapability: CapabilityStatus | null;
+  readonly directChargesConfigured: boolean;
   readonly currentlyDue: readonly string[];
   readonly eventuallyDue: readonly string[];
   readonly pastDue: readonly string[];
@@ -563,6 +567,7 @@ export type SnapshotWrittenField =
   | 'chargesEnabled'
   | 'transfersCapability'
   | 'cardPaymentsCapability'
+  | 'directChargesConfigured'
   | 'currentlyDue'
   | 'eventuallyDue'
   | 'pastDue'
@@ -586,6 +591,7 @@ export async function applyAccountSnapshot(
       chargesEnabled: snapshot.chargesEnabled,
       transfersCapability: snapshot.transfersCapability,
       cardPaymentsCapability: snapshot.cardPaymentsCapability,
+      directChargesConfigured: snapshot.directChargesConfigured,
       currentlyDue: [...snapshot.currentlyDue],
       eventuallyDue: [...snapshot.eventuallyDue],
       pastDue: [...snapshot.pastDue],
@@ -636,6 +642,11 @@ export async function findAccountsToSync(
       ),
     )
     .orderBy(
+      // An account not yet read for `direct_charges_configured` (every row that
+      // predates the column) goes before everything else, so the backfill of
+      // existing accounts is the first thing the sweep does after a deploy and
+      // not a wait behind every account already known to be fine.
+      sql`(${connectedAccounts.directChargesConfigured} is null) desc`,
       sql`${connectedAccounts.lastSyncedAt} asc nulls first`,
       asc(connectedAccounts.createdAt),
     )

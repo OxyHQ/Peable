@@ -2,7 +2,7 @@
 
 **Status:** accepted for implementation. Third-party live payments remain gated.
 **Refines:** [ADR 0009](0009-peable-holds-the-provider-credentials.md).
-**Date:** 2026-11-03. Amended 2026-12-02, 2026-12-03 and 2027-01-01.
+**Date:** 2026-11-03. Amended 2026-12-02, 2026-12-03, 2027-01-01 and 2027-01-02.
 
 ## Context
 
@@ -218,3 +218,35 @@ refund (`application_fee.refunded`, `amount_refunded`); it never computes the
 share itself. This is tested against the fake provider and the provider
 adapter's request; the proportion itself is the provider's documented
 behaviour and has not been exercised against a live account.
+
+## Amendment (2027-01-02): whether a seller can take a direct charge is one rule, and the account says it
+
+`payable` (payouts enabled and `transfers` active) is about settling to a seller
+by transfer, the separate-charges model this ADR replaced. A direct-charge
+account asks for `card_payments` only, so it is never `payable` and it sells. A
+platform that gated its sellers on `payable` or `transfers_capability` kept
+every such seller out.
+
+- **One rule.** `directChargeBlocker` (`services/money/directChargeReadiness.ts`)
+  is the only statement of what a direct card charge needs: a card half, a card
+  provider on for the account's mode, the current payment terms accepted, the
+  provider account opened for direct charges, `card_payments` active, and
+  charges enabled. The charge (`assertDirectChargeReady`, a fresh provider read,
+  when a payment or Checkout Session is created) and the accounts' public fields
+  both call it; they can differ only in how fresh the facts are.
+- **On the wire**, additive, on `connected_account` and `account`:
+  `direct_charges_ready` (boolean) and `direct_charges_blocker`, `null` exactly
+  when ready, else the first missing thing, in order: `no_card_account`,
+  `provider_unavailable`, `terms_not_accepted`, `not_synced`,
+  `account_not_configured`, `card_payments_not_active`, `charges_disabled`.
+  They are read from the last provider read (`last_synced_at`); nothing in them
+  names a provider. `payable`, `transfers_capability` and `payouts_enabled` are
+  unchanged and keep their meaning for transfers.
+- **Stored.** `connected_accounts.direct_charges_configured` (migration 0153, a
+  nullable column: NULL is "not read yet", not `false`, which is an older,
+  transfer-only account). It is written with every provider read; a change in it
+  is a `connected_account.updated`. Existing rows are NULL, so they report
+  `not_synced` until read; the account sync reads those first (before any
+  other, whatever their last sync), and `POST /v1/connected_accounts/{id}/refresh`
+  reads one at once. `not_synced` is the only state in which the field is `false`
+  and a charge would succeed, because the charge reads the provider itself.

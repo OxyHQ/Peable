@@ -291,6 +291,32 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('settlement events and the sync sweep',
   });
 
   /**
+   * Whether the account takes direct charges is something a marketplace gates
+   * on (`direct_charges_ready`), so its changing alone is news, even when no
+   * other readiness field moved.
+   */
+  test('tells the merchant when only the direct-charge configuration changes', async () => {
+    await seedAccount('store_evt_direct', 'acct_evt_direct');
+    const own = () =>
+      accountDeliveries().then((rows) =>
+        rows.filter((row) => row.event.data.object.external_ref === 'store_evt_direct'),
+      );
+
+    accountReadiness = { directChargesConfigured: false };
+    await storeEvent('account.updated', { account: 'acct_evt_direct' });
+    await runProviderEventDrainPass();
+    const first = await own();
+    expect(first).toHaveLength(1);
+    expect(first[0]?.event.data.object.direct_charges_blocker).not.toBeNull();
+
+    // Nothing but the direct-charge configuration moves.
+    accountReadiness = { directChargesConfigured: true };
+    await storeEvent('account.updated', { account: 'acct_evt_direct' });
+    await runProviderEventDrainPass();
+    expect(await own()).toHaveLength(2);
+  });
+
+  /**
    * `capability.updated` is handled too, and it is not decoration: on a
    * recipient-only account it can be the ONLY signal Stripe sends. Mercaria's
    * ADR 0008 D2-D is the record of that costing six hours.
@@ -445,6 +471,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('settlement events and the sync sweep',
         chargesEnabled: false,
         transfersCapability: null,
         cardPaymentsCapability: null,
+        directChargesConfigured: false,
         currentlyDue: [],
         eventuallyDue: [],
         pastDue: [],

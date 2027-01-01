@@ -41,7 +41,15 @@ const next = () => String(++counter);
 /** What the fake provider holds, per provider account (`null` is the platform). */
 const accountState = new Map<
   string,
-  { chargesEnabled: boolean; payoutsEnabled: boolean; interval: 'manual' | 'daily' }
+  {
+    chargesEnabled: boolean;
+    payoutsEnabled: boolean;
+    interval: 'manual' | 'daily';
+    /** Overrides of what the provider reports, for the direct-charge readiness matrix. */
+    directCharges?: boolean;
+    cardPayments?: 'active' | 'pending' | 'inactive' | null;
+    transfers?: 'active' | 'pending' | 'inactive';
+  }
 >();
 const providerTxns = new Map<string | null, ProviderBalanceTransaction[]>();
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
@@ -60,11 +68,16 @@ function snapshotOf(id: string): ProviderAccountSnapshot {
   };
   return {
     providerAccountId: id,
-    directChargesConfigured: true,
+    directChargesConfigured: state.directCharges ?? true,
     payoutsEnabled: state.payoutsEnabled,
     chargesEnabled: state.chargesEnabled,
-    transfersCapability: state.chargesEnabled ? 'active' : 'pending',
-    cardPaymentsCapability: state.chargesEnabled ? 'active' : 'pending',
+    transfersCapability: state.transfers ?? (state.chargesEnabled ? 'active' : 'pending'),
+    cardPaymentsCapability:
+      state.cardPayments === undefined
+        ? state.chargesEnabled
+          ? 'active'
+          : 'pending'
+        : state.cardPayments,
     currentlyDue: state.chargesEnabled ? [] : ['business_profile.url'],
     eventuallyDue: [],
     pastDue: [],
@@ -2053,6 +2066,208 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)("Orbit's money model (ADR 0015)", () =>
         expect(calls.some((entry) => entry.name === 'test:closeDispute')).toBe(true);
         expect(scoped()).toContain(account);
       });
+    });
+  });
+  describe('direct_charges_ready: the charge-time rule, on the account objects (ADR 0015)', () => {
+    type Provider = NonNullable<ReturnType<typeof accountState.get>>;
+    const states: {
+      readonly name: string;
+      readonly provider: Partial<Provider> & { chargesEnabled: boolean };
+      readonly ready: boolean;
+      readonly blocker: string | null;
+      readonly payable: boolean;
+    }[] = [
+      {
+        name: 'charges on, transfers active, payouts on: everything',
+        provider: { chargesEnabled: true, payoutsEnabled: true },
+        ready: true,
+        blocker: null,
+        payable: true,
+      },
+      {
+        // The Mercaria case: a direct-charge account asked for `card_payments`
+        // only. It never gets transfers or payouts, and it sells.
+        name: 'card payments only: no transfers, no payouts',
+        provider: {
+          chargesEnabled: true,
+          payoutsEnabled: false,
+          transfers: 'inactive',
+        },
+        ready: true,
+        blocker: null,
+        payable: false,
+      },
+      {
+        name: 'an older transfer-only account, not opened for direct charges',
+        provider: { chargesEnabled: true, payoutsEnabled: true, directCharges: false },
+        ready: false,
+        blocker: 'account_not_configured',
+        payable: true,
+      },
+      {
+        name: 'card payments still pending (onboarding unfinished)',
+        provider: { chargesEnabled: false, payoutsEnabled: false, cardPayments: 'pending' },
+        ready: false,
+        blocker: 'card_payments_not_active',
+        payable: false,
+      },
+      {
+        name: 'card payments declined',
+        provider: { chargesEnabled: true, payoutsEnabled: false, cardPayments: 'inactive' },
+        ready: false,
+        blocker: 'card_payments_not_active',
+        payable: false,
+      },
+      {
+        name: 'card payments never requested',
+        provider: { chargesEnabled: true, payoutsEnabled: false, cardPayments: null },
+        ready: false,
+        blocker: 'card_payments_not_active',
+        payable: false,
+      },
+      {
+        name: 'capability active but the provider will not let the account charge',
+        provider: { chargesEnabled: false, payoutsEnabled: false, cardPayments: 'active' },
+        ready: false,
+        blocker: 'charges_disabled',
+        payable: false,
+      },
+    ];
+
+    async function seller(platformId: string, ref: string) {
+      const created = await call('POST', '/v1/connected_accounts', {
+        external_ref: ref,
+        country: 'ES',
+        business_type: 'individual',
+        tos_acceptance: testAcceptance(),
+      });
+      expect(created.status).toBe(201);
+      return must(await findAccountByPublicId(gatewayDb(), platformId, String(created.json.id)));
+    }
+    const refresh = (publicId: string) =>
+      call('POST', `/v1/connected_accounts/${publicId}/refresh`);
+    const charge = (publicId: string) =>
+      call('POST', '/v1/payment_intents', {
+        amount: '5000',
+        rail: 'card',
+        currency: 'EUR',
+        connected_account: publicId,
+      });
+
+    test.each(states)(
+      'the field and the charge agree: $name',
+      async ({ provider, ready, blocker, payable }) => {
+        const appId = `app_ready_${next()}`;
+        as(appId, 'development', true);
+        const platform = await seedMerchant({ oxyAppId: appId });
+        const row = await seller(platform.id, `ready_${next()}`);
+        accountState.set(must(row.providerAccountId), {
+          payoutsEnabled: false,
+          interval: 'daily',
+          ...provider,
+        });
+        const refreshed = await refresh(row.publicId);
+        expect(refreshed.status).toBe(200);
+        expect(refreshed.json).toMatchObject({
+          direct_charges_ready: ready,
+          direct_charges_blocker: blocker,
+          payable,
+        });
+        // The same fields on a plain read and the seller read as an `account`.
+        const read = await call('GET', `/v1/connected_accounts/${row.publicId}`);
+        expect(read.json).toMatchObject({
+          direct_charges_ready: ready,
+          direct_charges_blocker: blocker,
+        });
+        const asAccount = await call('GET', '/v1/account', undefined, {
+          'Peable-Account': row.publicId,
+        });
+        expect(asAccount.json).toMatchObject({
+          direct_charges_ready: ready,
+          direct_charges_blocker: blocker,
+        });
+        // ...and the charge decides the same way.
+        const attempt = await charge(row.publicId);
+        if (ready) {
+          expect(attempt.status).toBe(201);
+        } else {
+          expect(attempt.status).toBe(409);
+          expect(attempt.json.error?.code).toBe('account_not_ready');
+        }
+      },
+    );
+
+    test('a seller that has not accepted the current terms is blocked, and the charge refuses it', async () => {
+      as('app_ready_terms', 'development', true);
+      const platform = await seedMerchant({ oxyAppId: 'app_ready_terms' });
+      const row = await seller(platform.id, 'ready_terms');
+      accountState.set(must(row.providerAccountId), {
+        chargesEnabled: true,
+        payoutsEnabled: false,
+        interval: 'daily',
+      });
+      expect((await refresh(row.publicId)).json.direct_charges_ready).toBe(true);
+      await gatewayDb().execute(
+        sql`update account_terms_acceptances set terms_version = '2020-01-01.0' where connected_account_id = ${row.id}`,
+      );
+      const read = await call('GET', `/v1/connected_accounts/${row.publicId}`);
+      expect(read.json).toMatchObject({
+        direct_charges_ready: false,
+        direct_charges_blocker: 'terms_not_accepted',
+      });
+      const attempt = await charge(row.publicId);
+      expect(attempt.status).toBe(409);
+      expect(attempt.json.error?.code).toBe('account_not_ready');
+    });
+
+    test('a row not read since the column existed says not_synced, and a refresh settles it', async () => {
+      as('app_ready_unsynced', 'development', true);
+      const platform = await seedMerchant({ oxyAppId: 'app_ready_unsynced' });
+      const row = await seller(platform.id, 'ready_unsynced');
+      accountState.set(must(row.providerAccountId), {
+        chargesEnabled: true,
+        payoutsEnabled: false,
+        interval: 'daily',
+      });
+      await refresh(row.publicId);
+      // What every existing account looks like right after the deploy.
+      await gatewayDb().execute(
+        sql`update connected_accounts set direct_charges_configured = null where id = ${row.id}`,
+      );
+      const before = await call('GET', `/v1/connected_accounts/${row.publicId}`);
+      expect(before.json).toMatchObject({
+        direct_charges_ready: false,
+        direct_charges_blocker: 'not_synced',
+      });
+      // The charge reads the provider itself, so the account is not held back.
+      expect((await charge(row.publicId)).status).toBe(201);
+      const after = await refresh(row.publicId);
+      expect(after.json).toMatchObject({
+        direct_charges_ready: true,
+        direct_charges_blocker: null,
+      });
+    });
+
+    test('a FairCoin-only seller has no card account to charge', async () => {
+      as('app_ready_faircoin', 'development', true);
+      await seedMerchant({ oxyAppId: 'app_ready_faircoin' });
+      const created = await call('POST', '/v1/connected_accounts', {
+        external_ref: 'ready_faircoin',
+        faircoin: { network: 'testnet', oxy_user_id: 'oxy_user_1' },
+      });
+      expect(created.status).toBe(201);
+      expect(created.json).toMatchObject({
+        payable: false,
+        direct_charges_ready: false,
+        direct_charges_blocker: 'no_card_account',
+      });
+    });
+
+    test("the merchant's own account carries the same fields", async () => {
+      await onboardedMerchant('app_ready_own');
+      const own = await call('GET', '/v1/account');
+      expect(own.status).toBe(200);
+      expect(own.json).toMatchObject({ direct_charges_ready: true, direct_charges_blocker: null });
     });
   });
 });

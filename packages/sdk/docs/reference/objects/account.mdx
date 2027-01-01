@@ -26,6 +26,8 @@ Object type: `account`.
 | `requirements` | [AccountRequirements](/reference/objects/account-requirements) |  |
 | `charges_enabled` | boolean | Whether the account can take payments as merchant of record (`on_behalf_of`). |
 | `payouts_enabled` | boolean | Whether the provider will pay this account's balance out. |
+| `direct_charges_ready` | boolean | Whether a card payment can be charged directly on this account right now (ADR 0015): the same check a payment or Checkout Session makes when it is created, read from the last provider read (`last_synced_at`); creating the payment reads the provider again. |
+| `direct_charges_blocker` | string \| null | Why `direct_charges_ready` is `false`: the first thing that is missing, in order (`no_card_account`, `provider_unavailable`, `terms_not_accepted`, `not_synced`, `account_not_configured`, `card_payments_not_active`, `charges_disabled`). `null` exactly when it is `true`. |
 | `settings` | [AccountSettings](/reference/objects/account-settings) |  |
 | `tos_acceptance` | [AccountTosAcceptance](/reference/objects/account-tos-acceptance) \| null |  |
 | `last_synced_at` | integer \| null | The last provider read; `null` before the first one completed. |
@@ -62,6 +64,8 @@ Object type: `account`.
   },
   "charges_enabled": true,
   "payouts_enabled": true,
+  "direct_charges_ready": true,
+  "direct_charges_blocker": null,
   "settings": {
     "payouts": {
       "schedule": {

@@ -10,6 +10,34 @@ export type AccountBusinessType = (typeof ACCOUNT_BUSINESS_TYPES)[number];
 export const ACCOUNT_CAPABILITY_STATUSES = ['active', 'pending', 'inactive'] as const;
 export type AccountCapabilityStatus = (typeof ACCOUNT_CAPABILITY_STATUSES)[number];
 
+/**
+ * What keeps an account from taking a direct card charge right now (ADR 0015).
+ * The first that applies, in this order; `null` on the wire means none does.
+ *
+ * - `no_card_account`: the seller has no card half (a FairCoin-only seller).
+ * - `provider_unavailable`: this deployment has no card provider on for the
+ *   account's mode.
+ * - `terms_not_accepted`: the account holder has not accepted the current
+ *   payment terms (`PEABLE_MERCHANT_TERMS_VERSION`).
+ * - `not_synced`: the account has not been read from the provider since this
+ *   readiness was introduced; refresh it, or wait for the sync.
+ * - `account_not_configured`: the provider account was not opened for direct
+ *   charges (an older, transfer-only account).
+ * - `card_payments_not_active`: the card payments capability is not active yet
+ *   (never requested, `pending` or `inactive`): onboarding is not finished.
+ * - `charges_disabled`: the provider does not allow the account to charge.
+ */
+export const DIRECT_CHARGE_BLOCKERS = [
+  'no_card_account',
+  'provider_unavailable',
+  'terms_not_accepted',
+  'not_synced',
+  'account_not_configured',
+  'card_payments_not_active',
+  'charges_disabled',
+] as const;
+export type DirectChargeBlocker = (typeof DIRECT_CHARGE_BLOCKERS)[number];
+
 /** Whose account an `account` is: the merchant's own, or one of its marketplace sellers. */
 export const ACCOUNT_TYPES = ['merchant', 'connected'] as const;
 export type AccountType = (typeof ACCOUNT_TYPES)[number];
