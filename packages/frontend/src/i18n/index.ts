@@ -151,7 +151,7 @@ const translations: Record<TranslatedLanguage, Record<string, string>> = {
     'wallet.defaultName': 'Peable',
 
     // ---------- Alia ----------
-    'alia.ask': 'Ask Alia',
+    'alia.ask': 'Ask Gemies',
     'alia.clientContext':
       'The person is using Peable, a FairCoin payment gateway and self-custodial wallet. They are looking at {screen}. Never ask for, repeat or handle their recovery phrase, PIN or private keys.',
     'alia.screen.overview': 'the wallet home, on the Overview tab (the FairCoin holding and price)',
@@ -1088,7 +1088,7 @@ const translations: Record<TranslatedLanguage, Record<string, string>> = {
     'wallet.defaultName': 'Peable',
 
     // ---------- Alia ----------
-    'alia.ask': 'Preguntar a Alia',
+    'alia.ask': 'Preguntar a Gemies',
     'alia.clientContext':
       'La persona usa Peable, una pasarela de pagos de FairCoin y cartera de autocustodia. Est\u00e1 viendo {screen}. Nunca pidas, repitas ni gestiones su frase de recuperaci\u00f3n, su PIN ni sus claves privadas.',
     'alia.screen.overview':

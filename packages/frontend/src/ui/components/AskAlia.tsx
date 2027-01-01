@@ -1,10 +1,10 @@
 /**
- * AskAlia — the header button that opens Alia's chat sheet.
+ * AskAlia — the header button that opens the Gemies chat sheet.
  *
- * Alia is the Oxy assistant, reached through `@gemies/sdk`. The sheet mounts only for a
- * signed-in person, because it talks to Alia on their account; a signed-out
+ * Gemies is the Oxy assistant, reached through `@gemies/sdk`. The sheet mounts only for a
+ * signed-in person, because it talks to Gemies on their account; a signed-out
  * press opens the Oxy sign-in instead. `screen` says what the person is
- * looking at, so Alia answers about that and not about wallets in general.
+ * looking at, so Gemies answers about that and not about wallets in general.
  */
 
 import { useCallback, useMemo, useRef } from 'react';

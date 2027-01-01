@@ -109,7 +109,7 @@
       [
         "react-native-audio-api",
         {
-          "iosMicrophonePermission": "Peable uses the microphone so you can dictate and talk to Alia.",
+          "iosMicrophonePermission": "Peable uses the microphone so you can dictate and talk to Gemies.",
           "iosBackgroundMode": false,
           "androidForegroundService": false,
           "androidPermissions": ["android.permission.RECORD_AUDIO"]
