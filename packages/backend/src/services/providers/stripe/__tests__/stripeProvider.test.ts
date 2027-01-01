@@ -301,6 +301,40 @@ describe('StripePaymentProvider', () => {
     expect(params.transfer_group).toBeUndefined();
   });
 
+  test("a direct charge's refund asks the provider to refund the application fee only when told to", async () => {
+    const seller = new StripePaymentProvider({ mode: 'test' }).forAccount('acct_seller1');
+    const refund = (refundId: string, extra: { refundApplicationFee?: boolean } = {}) =>
+      seller.refund({
+        intentId: 'pi_direct',
+        refundId,
+        providerObjectId: 'pi_direct',
+        amount: { amount: '4000', currency: 'EUR' },
+        idempotencyKey: `refund:${refundId}`,
+        metadata: {},
+        ...extra,
+      });
+    await refund('re_keeps_fee');
+    await refund('re_returns_fee', { refundApplicationFee: true });
+    const refunds = calls.filter((call) => call.fn === 'createStripeRefund');
+    // Both run on the seller's account. `refund_application_fee` is the
+    // provider's own proportional refund: a share of the fee equal to the share
+    // of the charge refunded, and all of it on a full refund. It is sent only
+    // when the merchant asked; never as a default.
+    expect(refunds.map((call) => call.mode)).toEqual([
+      { mode: 'test', account: 'acct_seller1' },
+      { mode: 'test', account: 'acct_seller1' },
+    ]);
+    const [keeps, returns] = refunds.map((call) => call.args[0] as Record<string, unknown>);
+    expect(keeps).toMatchObject({ payment_intent: 'pi_direct', amount: 4000 });
+    expect(keeps).not.toHaveProperty('refund_application_fee');
+    expect(returns).toMatchObject({
+      payment_intent: 'pi_direct',
+      amount: 4000,
+      refund_application_fee: true,
+    });
+    expect(returns).not.toHaveProperty('reverse_transfer');
+  });
+
   test("finds a refund by the gateway's id in its metadata, across pages, or answers none", async () => {
     const provider = new StripePaymentProvider({ mode: 'test' });
     refundPages = [

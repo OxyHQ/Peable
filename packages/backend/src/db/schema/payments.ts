@@ -811,6 +811,13 @@ export const checkoutSessions = pgTable(
      * the session creates. NULL when the merchant sent none.
      */
     paymentIntentMetadata: jsonb().$type<Record<string, string>>(),
+    /**
+     * `payment_intent_data.application_fee_amount` (ADR 0015 §3): the fee the
+     * platform sets on the direct charge this session creates for its seller.
+     * NULL: Peable's default fee. Validated at create and again at confirm,
+     * against the total the payer actually pays.
+     */
+    paymentIntentApplicationFeeAmount: text(),
     successUrl: text(),
     cancelUrl: text(),
     /** NULL only on a row that predates the order model, until its backfill. */

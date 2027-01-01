@@ -80,6 +80,25 @@ describe('seller payments', () => {
     ]);
   });
 
+  test('a platform that sets its own fee names the column and shows the amount without Peable’s rate', async () => {
+    const window = new Window();
+    const view = renderSellerPayments(
+      window.document as unknown as Document,
+      'ca_seller',
+      async () => {
+        const { application_fee_rate_bps: _rate, ...own } = payment;
+        return { data: [{ ...own, application_fee_amount: '1500' }], has_more: false };
+      },
+      undefined,
+      'Mercaria commission',
+    );
+    await Promise.resolve();
+    expect(view.querySelector('thead')?.textContent).toContain('Mercaria commission');
+    expect(view.querySelector('tbody tr td:nth-child(3)')?.textContent).toBe('15.00 EUR');
+    expect(view.querySelector('details dl')?.textContent).toContain('Mercaria commission15.00 EUR');
+    expect(view.textContent).not.toContain('Peable application fee');
+  });
+
   test('never renders a page containing another seller’s payment', async () => {
     const window = new Window();
     const view = renderSellerPayments(

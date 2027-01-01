@@ -9,6 +9,13 @@ account. A mixed-seller order can use the multi-recipient FairCoin path when
 the platform offers FairCoin only. Hosted and SDK card fields use the
 `provider_account` context issued to the payer alongside the public key.
 
+A platform sets its commission as the direct charge's application fee with
+`payment_intent_data.application_fee_amount` (ADR 0015, amendment 2027-01-01):
+stored on the session, re-judged at confirm against the total the payer pays,
+and a payer edit that would bring the order below it is refused. Omitted, the
+default fee applies. A card-only seller named by `connected_account` is stored
+on the lines, because a session stores a seller only with its FairCoin network.
+
 
 A Checkout Session is an ORDER (`services/checkout/`): priced lines
 (`checkout_session_line_items`, each keeping a snapshot of the price it was

@@ -30,6 +30,7 @@ import type {
   ProviderBalanceTransaction,
   ProviderMode,
   ProviderPayout,
+  ProviderSettlement,
 } from '../../services/providers/provider';
 
 /** Every provider call, `<mode>:<fn>`, and the request it carried. */
@@ -251,6 +252,57 @@ function fakeProviderFor(mode: ProviderMode) {
       record('cancelRefund', request);
       return { providerObjectId: request.providerObjectId, state: 'canceled' as const };
     },
+    // Settlement reads and dispute answers: what a seller's direct charge
+    // reaches on ITS account (the registry mock records the account scope).
+    getSettlement: async (chargeId: string) => {
+      record('getSettlement', chargeId);
+      return settlementFigures('10000', '320');
+    },
+    getRefundSettlement: async (refundId: string) => {
+      record('getRefundSettlement', refundId);
+      return settlementFigures('5000', '0', -1n);
+    },
+    getDisputeSettlement: async (disputeId: string) => {
+      record('getDisputeSettlement', disputeId);
+      return settlementFigures('10000', '1500', -1n);
+    },
+    getDispute: async (id: string) => {
+      record('getDispute', id);
+      return disputeSnapshot(id, 'needs_response');
+    },
+    updateDisputeEvidence: async () => {
+      throw new Error('not used');
+    },
+    uploadDisputeEvidenceFile: async () => {
+      throw new Error('not used');
+    },
+    closeDispute: async (request: { providerObjectId: string }) => {
+      record('closeDispute', request);
+      return disputeSnapshot(request.providerObjectId, 'lost');
+    },
+  };
+}
+
+/** A settlement as the provider reports it: `gross` a magnitude, `net` signed. */
+function settlementFigures(gross: string, fee: string, sign: 1n | -1n = 1n): ProviderSettlement {
+  return {
+    status: 'available',
+    gross,
+    fee,
+    net: String(sign * (BigInt(gross) - sign * BigInt(fee))),
+    currency: 'EUR',
+    availableOn: new Date('2026-11-10T00:00:00Z'),
+    exchangeRate: null,
+  };
+}
+
+function disputeSnapshot(_id: string, status: 'needs_response' | 'lost') {
+  return {
+    status,
+    hasEvidence: false,
+    submissionCount: 0,
+    isChargeRefundable: false,
+    evidence: {} as never,
   };
 }
 
@@ -286,6 +338,7 @@ const { setStripeModes, stripeModeFixture } = await import('../../__tests__/help
 const { createPaymentIntentsRouter } = await import('../paymentIntents');
 const { createCheckoutSessionsRouter } = await import('../checkoutSessions');
 const { createRefundsRouter } = await import('../refunds');
+const { createDisputesRouter } = await import('../disputes');
 const { createConnectedAccountsRouter } = await import('../connectedAccounts');
 const { createMoneyRouter, refuseMisplacedPeableAccount } = await import('../money');
 const { gatewayDb, seedIntent, seedMerchant, storedEvents, useGatewayDatabase } = await import(
@@ -393,6 +446,7 @@ async function storeEvent(
   type: string,
   objectIds: Record<string, string>,
   providerAccountId: string | null = null,
+  payload: Record<string, unknown> = {},
 ) {
   const eventId = `evt_money_${next()}`;
   const id = await insertProviderEvent(gatewayDb(), {
@@ -403,7 +457,7 @@ async function storeEvent(
     livemode: false,
     apiVersion: '2026-07-29.dahlia',
     objectIds,
-    payload: { id: eventId, object: 'event' },
+    payload: { id: eventId, object: 'event', ...payload },
   });
   return must(id ? await findProviderEventById(gatewayDb(), id) : null);
 }
@@ -434,6 +488,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)("Orbit's money model (ADR 0015)", () =>
       }),
     );
     app.use(createRefundsRouter({ requireMerchant: stubRequireMerchant }));
+    app.use(createDisputesRouter({ requireMerchant: stubRequireMerchant }));
     app.use(createConnectedAccountsRouter({ requireMerchant: stubRequireMerchant }));
     app.use(createMoneyRouter({ requireMerchant: stubRequireMerchant }));
     app.use(
@@ -1375,6 +1430,629 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)("Orbit's money model (ADR 0015)", () =>
       });
       expect(misplaced.status).toBe(400);
       expect(misplaced.json.error?.param).toBe('Peable-Account');
+    });
+  });
+  describe("a platform sets the application fee on its sellers' direct charges (ADR 0015 §3)", () => {
+    /** A platform merchant (the credential now speaking for it) with one chargeable seller. */
+    async function platformWithSeller(appId: string, firstParty: boolean, ref = 'store_fee') {
+      as(appId, 'development', firstParty);
+      const platform = await seedMerchant({ oxyAppId: appId });
+      const seller = await openSeller(platform.id, ref);
+      return { platform, seller };
+    }
+    async function openSeller(merchantId: string, ref: string, chargeable = true) {
+      const created = await call('POST', '/v1/connected_accounts', {
+        external_ref: ref,
+        country: 'ES',
+        business_type: 'individual',
+        tos_acceptance: testAcceptance(),
+      });
+      expect(created.status).toBe(201);
+      const row = must(
+        await findAccountByPublicId(gatewayDb(), merchantId, String(created.json.id)),
+      );
+      accountState.set(must(row.providerAccountId), {
+        chargesEnabled: chargeable,
+        payoutsEnabled: false,
+        interval: 'daily',
+      });
+      return row;
+    }
+    const card = (amount: string, extra: Record<string, unknown> = {}) => ({
+      amount,
+      rail: 'card',
+      currency: 'EUR',
+      ...extra,
+    });
+    const providerPayment = () =>
+      calls.find((entry) => entry.name === 'test:createPayment')?.request as Record<
+        string,
+        unknown
+      >;
+    /** Mark a created direct charge captured, as the provider's success event would. */
+    async function succeed(publicId: string, amount: string, charge: string) {
+      const intent = must(await findIntentByPublicId(gatewayDb(), publicId));
+      await linkProviderCharge(gatewayDb(), intent.id, 'stripe', charge);
+      await updateIntentState(gatewayDb(), intent.id, {
+        from: 'requires_payment_method',
+        status: 'succeeded',
+        amountReceived: amount,
+      });
+      return must(await findIntentByPublicId(gatewayDb(), publicId));
+    }
+
+    test('an Oxy first-party platform sets its own commission, and the provider is sent exactly it', async () => {
+      const { seller } = await platformWithSeller('app_fee_oxy', true);
+      calls.length = 0;
+      const created = await call(
+        'POST',
+        '/v1/payment_intents',
+        card('5000', { connected_account: seller.publicId, application_fee_amount: '750' }),
+      );
+      expect(created.status).toBe(201);
+      expect(created.json).toMatchObject({
+        connected_account: seller.publicId,
+        application_fee_amount: '750',
+        transfer_data: null,
+        on_behalf_of: null,
+      });
+      // A fee the platform set is not Peable's rate, and is not presented as it.
+      expect(created.json).not.toHaveProperty('application_fee_rate_bps');
+      expect(providerPayment()).toMatchObject({ applicationFeeAmount: '750' });
+      expect(calls.find((entry) => entry.name === 'test:account_scope')?.request).toBe(
+        seller.providerAccountId,
+      );
+      const stored = must(await findIntentByPublicId(gatewayDb(), String(created.json.id)));
+      expect(stored.applicationFeeAmount).toBe('750');
+      expect(stored.chargeAccountId).toBe(seller.id);
+    });
+
+    test('without application_fee_amount Peable’s default applies, and names its rate', async () => {
+      const { seller } = await platformWithSeller('app_fee_default', true);
+      const created = await call(
+        'POST',
+        '/v1/payment_intents',
+        card('5025', { connected_account: seller.publicId }),
+      );
+      expect(created.status).toBe(201);
+      expect(created.json).toMatchObject({
+        application_fee_amount: '101',
+        application_fee_rate_bps: 200,
+      });
+      // Setting the default explicitly is the default: the rate stays true.
+      const explicit = await call(
+        'POST',
+        '/v1/payment_intents',
+        card('5025', { connected_account: seller.publicId, application_fee_amount: '101' }),
+      );
+      expect(explicit.json).toMatchObject({
+        application_fee_amount: '101',
+        application_fee_rate_bps: 200,
+      });
+    });
+
+    test('a fee of 0 takes no fee, and the whole amount is a legal fee', async () => {
+      const { seller } = await platformWithSeller('app_fee_bounds', true);
+      calls.length = 0;
+      const none = await call(
+        'POST',
+        '/v1/payment_intents',
+        card('5000', { connected_account: seller.publicId, application_fee_amount: '0' }),
+      );
+      expect(none.status).toBe(201);
+      expect(none.json.application_fee_amount).toBeNull();
+      expect(none.json).not.toHaveProperty('application_fee_rate_bps');
+      expect(providerPayment()).not.toHaveProperty('applicationFeeAmount');
+      const all = await call(
+        'POST',
+        '/v1/payment_intents',
+        card('5000', { connected_account: seller.publicId, application_fee_amount: '5000' }),
+      );
+      expect(all.status).toBe(201);
+      expect(all.json.application_fee_amount).toBe('5000');
+    });
+
+    test('refuses a fee that is not a canonical non-negative integer string or exceeds the amount', async () => {
+      const { seller } = await platformWithSeller('app_fee_invalid', true);
+      calls.length = 0;
+      for (const fee of ['-1', '1.5', '01', '1e3', '', ' 5', 'abc']) {
+        const refused = await call(
+          'POST',
+          '/v1/payment_intents',
+          card('5000', { connected_account: seller.publicId, application_fee_amount: fee }),
+        );
+        expect(refused.status).toBe(400);
+      }
+      const numeric = await call(
+        'POST',
+        '/v1/payment_intents',
+        card('5000', { connected_account: seller.publicId, application_fee_amount: 100 }),
+      );
+      expect(numeric.status).toBe(400);
+      const over = await call(
+        'POST',
+        '/v1/payment_intents',
+        card('5000', { connected_account: seller.publicId, application_fee_amount: '5001' }),
+      );
+      expect(over.status).toBe(400);
+      expect(over.json.error).toMatchObject({
+        code: 'parameter_invalid',
+        param: 'application_fee_amount',
+      });
+      expect(calls.some((entry) => entry.name === 'test:createPayment')).toBe(false);
+    });
+
+    test('a fee needs the platform’s own seller: none, another platform’s and an unready one are refused', async () => {
+      const { platform, seller: _own } = await platformWithSeller('app_fee_owner', true);
+      const unready = await openSeller(platform.id, 'store_unready', false);
+      // Another platform's seller.
+      as('app_fee_foreign', 'development', true);
+      const foreign = await seedMerchant({ oxyAppId: 'app_fee_foreign' });
+      const foreignSeller = await openSeller(foreign.id, 'store_foreign');
+      as('app_fee_owner', 'development', true);
+      calls.length = 0;
+
+      const withoutSeller = await call(
+        'POST',
+        '/v1/payment_intents',
+        card('5000', { application_fee_amount: '500' }),
+      );
+      expect(withoutSeller.status).toBe(400);
+      expect(withoutSeller.json.error?.param).toBe('application_fee_amount');
+
+      const unowned = await call(
+        'POST',
+        '/v1/payment_intents',
+        card('5000', { connected_account: foreignSeller.publicId, application_fee_amount: '500' }),
+      );
+      expect(unowned.status).toBe(400);
+      expect(unowned.json.error?.code).toBe('resource_missing');
+
+      const notReady = await call(
+        'POST',
+        '/v1/payment_intents',
+        card('5000', { connected_account: unready.publicId, application_fee_amount: '500' }),
+      );
+      expect(notReady.status).toBe(409);
+      expect(notReady.json.error?.code).toBe('account_not_ready');
+      expect(calls.some((entry) => entry.name === 'test:createPayment')).toBe(false);
+    });
+
+    test('an independent merchant charging its own account cannot set a fee', async () => {
+      await onboardedMerchant('app_fee_independent');
+      const refused = await call(
+        'POST',
+        '/v1/payment_intents',
+        card('5000', { application_fee_amount: '0' }),
+      );
+      expect(refused.status).toBe(400);
+      expect(refused.json.error?.param).toBe('application_fee_amount');
+    });
+
+    test('another platform sets a fee of at least Peable’s default, never less', async () => {
+      const { seller } = await platformWithSeller('app_fee_third_party', false);
+      const below = await call(
+        'POST',
+        '/v1/payment_intents',
+        card('5000', { connected_account: seller.publicId, application_fee_amount: '99' }),
+      );
+      expect(below.status).toBe(400);
+      expect(below.json.error).toMatchObject({
+        code: 'parameter_invalid',
+        param: 'application_fee_amount',
+      });
+      const zero = await call(
+        'POST',
+        '/v1/payment_intents',
+        card('5000', { connected_account: seller.publicId, application_fee_amount: '0' }),
+      );
+      expect(zero.status).toBe(400);
+      const atDefault = await call(
+        'POST',
+        '/v1/payment_intents',
+        card('5000', { connected_account: seller.publicId, application_fee_amount: '100' }),
+      );
+      expect(atDefault.status).toBe(201);
+      const above = await call(
+        'POST',
+        '/v1/payment_intents',
+        card('5000', { connected_account: seller.publicId, application_fee_amount: '900' }),
+      );
+      expect(above.status).toBe(201);
+      expect(above.json.application_fee_amount).toBe('900');
+    });
+
+    test('the legacy destination-charge parameters stay refused beside a fee', async () => {
+      const { seller } = await platformWithSeller('app_fee_legacy', true);
+      for (const extra of [
+        { transfer_data: { destination: seller.publicId } },
+        { on_behalf_of: seller.publicId },
+      ]) {
+        const refused = await call(
+          'POST',
+          '/v1/payment_intents',
+          card('5000', {
+            connected_account: seller.publicId,
+            application_fee_amount: '500',
+            ...extra,
+          }),
+        );
+        expect(refused.status).toBe(400);
+      }
+    });
+
+    test('a FairCoin payment takes no application fee', async () => {
+      await platformWithSeller('app_fee_faircoin', true);
+      const refused = await call('POST', '/v1/payment_intents', {
+        amount: '100000000',
+        rail: 'faircoin',
+        network: 'testnet',
+        application_fee_amount: '500',
+      });
+      expect(refused.status).toBe(400);
+      expect(refused.json.error?.param).toBe('application_fee_amount');
+    });
+
+    test('a replayed operation key with a different fee is a conflict, with the same fee it is the payment', async () => {
+      const { platform, seller } = await platformWithSeller('app_fee_replay', true);
+      const { createIntent } = await import('../../services/createIntent');
+      const input = {
+        merchant: platform,
+        amount: '5000',
+        rail: 'card' as const,
+        currency: 'EUR' as const,
+        connectedAccount: seller.publicId,
+        idempotencyKey: 'fee-replay-1',
+      };
+      const first = await createIntent({ ...input, applicationFeeAmount: '700' });
+      const again = await createIntent({ ...input, applicationFeeAmount: '700' });
+      expect(again.reused).toBe(true);
+      expect(again.intent.publicId).toBe(first.intent.publicId);
+      expect(createIntent({ ...input, applicationFeeAmount: '701' })).rejects.toThrow(
+        /different application fee/,
+      );
+      expect(createIntent(input)).rejects.toThrow(/different application fee/);
+    });
+
+    describe('Checkout Sessions', () => {
+      const line = (
+        connected_account?: string,
+        quantity = 1,
+        extra: Record<string, unknown> = {},
+      ) => ({
+        ...(connected_account ? { connected_account } : {}),
+        quantity,
+        price_data: { currency: 'EUR', unit_amount: '5000', product_data: { name: 'Item' } },
+        ...extra,
+      });
+      const session = (body: Record<string, unknown>) =>
+        call('POST', '/v1/checkout_sessions', {
+          success_url: 'https://marketplace.example/order',
+          ...body,
+        });
+      const payerOf = (created: { json: Json }) => {
+        const secret = decodeURIComponent(String(created.json.url).split('#cs=')[1] ?? '');
+        return {
+          path: `/v1/checkout_sessions/${String(created.json.id)}/public`,
+          headers: { 'X-Peable-Client-Secret': secret },
+        };
+      };
+
+      test('the platform’s fee rides the session to the direct charge it creates', async () => {
+        const { seller } = await platformWithSeller('app_fee_checkout', true);
+        calls.length = 0;
+        const created = await session({
+          connected_account: seller.publicId,
+          line_items: [line()],
+          payment_intent_data: { application_fee_amount: '600', metadata: { order: 'o_1' } },
+        });
+        expect(created.status).toBe(201);
+        // Nothing reaches the provider until the payer confirms.
+        expect(calls.some((entry) => entry.name === 'test:createPayment')).toBe(false);
+        const { path, headers } = payerOf(created);
+        await call('POST', path, { customer_details: { email: 'payer@example.test' } }, headers);
+        const paid = await call('POST', `${path}/confirm`, {}, headers);
+        expect(paid.status).toBe(200);
+        expect(paid.json.payment_intent).toMatchObject({
+          connected_account: seller.publicId,
+          application_fee_amount: '600',
+          transfer_data: null,
+        });
+        expect(paid.json.payment_intent).not.toHaveProperty('application_fee_rate_bps');
+        expect(providerPayment()).toMatchObject({ applicationFeeAmount: '600' });
+        expect(calls.find((entry) => entry.name === 'test:account_scope')?.request).toBe(
+          seller.providerAccountId,
+        );
+
+        // The provider's events are accepted from the seller's account only.
+        const intent = must(
+          await findIntentByPublicId(gatewayDb(), String((paid.json.payment_intent as Json).id)),
+        );
+        const ids = { payment_intent: must(intent.providerObjectId) };
+        expect(
+          (
+            await processProviderEvent(
+              await storeEvent('payment_intent.succeeded', ids, 'acct_wrong'),
+            )
+          ).kind,
+        ).toBe('failed');
+        expect(
+          (
+            await processProviderEvent(
+              await storeEvent('payment_intent.succeeded', ids, seller.providerAccountId),
+            )
+          ).kind,
+        ).toBe('applied');
+      });
+
+      test('a line-level seller is the seller; omitted, the default fee applies', async () => {
+        const { seller } = await platformWithSeller('app_fee_checkout_line', true);
+        const created = await session({
+          line_items: [line(seller.publicId)],
+          payment_intent_data: { application_fee_amount: '0' },
+        });
+        expect(created.status).toBe(201);
+        const { path, headers } = payerOf(created);
+        await call('POST', path, { customer_details: { email: 'payer@example.test' } }, headers);
+        const paid = await call('POST', `${path}/confirm`, {}, headers);
+        expect(paid.json.payment_intent).toMatchObject({ application_fee_amount: null });
+        const plain = await session({ connected_account: seller.publicId, line_items: [line()] });
+        const second = payerOf(plain);
+        await call(
+          'POST',
+          second.path,
+          { customer_details: { email: 'p@example.test' } },
+          second.headers,
+        );
+        const defaulted = await call('POST', `${second.path}/confirm`, {}, second.headers);
+        // The payer's view carries the amount and never Peable's rate.
+        expect(defaulted.json.payment_intent).toMatchObject({ application_fee_amount: '100' });
+        expect(defaulted.json.payment_intent).not.toHaveProperty('application_fee_rate_bps');
+      });
+
+      test('refuses a fee the order cannot carry, naming the field', async () => {
+        const { platform, seller } = await platformWithSeller('app_fee_checkout_bad', true);
+        const other = await openSeller(platform.id, 'store_other');
+        const field = 'payment_intent_data[application_fee_amount]';
+        const over = await session({
+          connected_account: seller.publicId,
+          line_items: [line()],
+          payment_intent_data: { application_fee_amount: '5001' },
+        });
+        expect(over.status).toBe(400);
+        expect(over.json.error?.param).toBe(field);
+        const noSeller = await session({
+          line_items: [line()],
+          payment_intent_data: { application_fee_amount: '100' },
+        });
+        expect(noSeller.status).toBe(400);
+        expect(noSeller.json.error?.param).toBe(field);
+        // A FairCoin order (or a FairCoin-only one) has no card charge to take it on.
+        const faircoinOrder = await session({
+          line_items: [
+            {
+              quantity: 1,
+              price_data: {
+                currency: 'FAIR',
+                unit_amount: '100000000',
+                product_data: { name: 'Item' },
+              },
+            },
+          ],
+          payment_intent_data: { application_fee_amount: '100' },
+        });
+        expect(faircoinOrder.status).toBe(400);
+        expect(faircoinOrder.json.error?.param).toBe(field);
+        const malformed = await session({
+          connected_account: seller.publicId,
+          line_items: [line()],
+          payment_intent_data: { application_fee_amount: '1.5' },
+        });
+        expect(malformed.status).toBe(400);
+        // A card session still belongs to ONE seller, fee or not.
+        const mixed = await session({
+          line_items: [line(seller.publicId), line(other.publicId)],
+          payment_intent_data: { application_fee_amount: '100' },
+        });
+        expect(mixed.status).toBe(409);
+        expect(mixed.json.error?.param).toBe('line_items');
+        const setup = await call('POST', '/v1/checkout_sessions', {
+          mode: 'setup',
+          currency: 'EUR',
+          success_url: 'https://marketplace.example/order',
+          payment_intent_data: { application_fee_amount: '100' },
+        });
+        expect(setup.status).toBe(400);
+        expect(calls.some((entry) => entry.name === 'test:createPayment')).toBe(false);
+      });
+
+      test('a payer edit that brings the order below the fee is refused; above it, allowed', async () => {
+        const { seller } = await platformWithSeller('app_fee_checkout_edit', true);
+        const created = await session({
+          connected_account: seller.publicId,
+          line_items: [
+            line(undefined, 2, { adjustable_quantity: { enabled: true, minimum: 1, maximum: 3 } }),
+          ],
+          payment_intent_data: { application_fee_amount: '8000' },
+        });
+        expect(created.status).toBe(201);
+        const { path, headers } = payerOf(created);
+        const items = await call(
+          'GET',
+          `/v1/checkout_sessions/${String(created.json.id)}/line_items`,
+        );
+        const lineId = String(((items.json.data as Json[])[0] as Json).id);
+        const shrink = await call(
+          'POST',
+          path,
+          { line_items: [{ id: lineId, quantity: 1 }] },
+          headers,
+        );
+        expect(shrink.status).toBe(400);
+        expect(shrink.json.error?.code).toBe('parameter_invalid');
+        const grow = await call(
+          'POST',
+          path,
+          { line_items: [{ id: lineId, quantity: 3 }] },
+          headers,
+        );
+        expect(grow.status).toBe(200);
+      });
+    });
+
+    describe('the seller’s direct charge through its whole life', () => {
+      test('refunds, application fees, settlement reads and disputes all run on the seller’s account', async () => {
+        const { seller } = await platformWithSeller('app_fee_life', true);
+        const account = must(seller.providerAccountId);
+        const created = await call(
+          'POST',
+          '/v1/payment_intents',
+          card('10000', { connected_account: seller.publicId, application_fee_amount: '1500' }),
+        );
+        expect(created.status).toBe(201);
+        const intent = await succeed(String(created.json.id), '10000', 'ch_direct_life');
+        const scoped = () =>
+          calls
+            .filter((entry) => entry.name === 'test:account_scope')
+            .map((entry) => entry.request);
+
+        // A partial refund that asks for the fee back: the provider is told, on
+        // the seller's account, and gives the fee back in proportion.
+        calls.length = 0;
+        const refund = await call('POST', '/v1/refunds', {
+          payment_intent: intent.publicId,
+          external_ref: 'life_refund_1',
+          amount: '4000',
+          refund_application_fee: true,
+        });
+        expect(refund.status).toBe(201);
+        expect(calls.find((entry) => entry.name === 'test:refund')?.request).toMatchObject({
+          amount: { amount: '4000' },
+          refundApplicationFee: true,
+        });
+        expect(scoped()).toContain(account);
+        // Without the flag the fee stays with the platform.
+        calls.length = 0;
+        const keep = await call('POST', '/v1/refunds', {
+          payment_intent: intent.publicId,
+          external_ref: 'life_refund_2',
+          amount: '1000',
+        });
+        expect(keep.status).toBe(201);
+        expect(calls.find((entry) => entry.name === 'test:refund')?.request).not.toHaveProperty(
+          'refundApplicationFee',
+        );
+
+        // The provider's fee record, taken from the seller's account: 1500, of
+        // which 40% was refunded with the 4000 refund.
+        providerFees.set('fee_life_1', {
+          providerObjectId: 'fee_life_1',
+          amount: '1500',
+          currency: 'EUR',
+          chargeObjectId: 'ch_direct_life',
+          accountObjectId: account,
+          refunds: [],
+          created: new Date(),
+        });
+        await processProviderEvent(
+          await storeEvent('application_fee.created', { application_fee: 'fee_life_1' }, account),
+        );
+        must(providerFees.get('fee_life_1')).refunds.push({
+          providerObjectId: 'fr_life_1',
+          amount: '600',
+          currency: 'EUR',
+          created: new Date(),
+        });
+        await processProviderEvent(
+          await storeEvent('application_fee.refunded', { application_fee: 'fee_life_1' }, account),
+        );
+        const fees = await call('GET', `/v1/application_fees?payment_intent=${intent.publicId}`);
+        expect(fees.status).toBe(200);
+        expect(fees.json.data).toMatchObject([
+          {
+            amount: '1500',
+            amount_refunded: '600',
+            account: seller.publicId,
+            payment_intent: intent.publicId,
+          },
+        ]);
+        // A fee the provider reports from another account is not this payment's.
+        providerFees.set('fee_other_1', {
+          providerObjectId: 'fee_other_1',
+          amount: '1500',
+          currency: 'EUR',
+          chargeObjectId: 'ch_direct_life',
+          accountObjectId: 'acct_someone_else',
+          refunds: [],
+          created: new Date(),
+        });
+        await processProviderEvent(
+          await storeEvent('application_fee.created', { application_fee: 'fee_other_1' }, account),
+        );
+        expect(((await call('GET', '/v1/application_fees')).json.data as unknown[]).length).toBe(1);
+
+        // Settlement reads: the payment's and the refund's, on the seller's account.
+        calls.length = 0;
+        const settlement = await call('GET', `/v1/payment_intents/${intent.publicId}/settlement`);
+        expect(settlement.status).toBe(200);
+        expect(settlement.json).toMatchObject({ status: 'available', gross: '10000', fee: '320' });
+        expect(calls.find((entry) => entry.name === 'test:getSettlement')?.request).toBe(
+          'ch_direct_life',
+        );
+        expect(scoped()).toEqual([account]);
+        calls.length = 0;
+        const refundSettlement = await call(
+          'GET',
+          `/v1/refunds/${String(refund.json.id)}/settlement`,
+        );
+        expect(refundSettlement.status).toBe(200);
+        expect(scoped()).toEqual([account]);
+
+        // A dispute on the charge: only the seller's account's events count, and
+        // answering it goes to that account too.
+        const dispute = {
+          data: {
+            object: {
+              amount: 10000,
+              reason: 'fraudulent',
+              status: 'needs_response',
+              evidence_details: { due_by: Math.floor(Date.now() / 1000) + 7 * 86_400 },
+            },
+          },
+        };
+        const ids = { dispute: 'dp_life_1', payment_intent: must(intent.providerObjectId) };
+        expect(
+          (
+            await processProviderEvent(
+              await storeEvent('charge.dispute.created', ids, 'acct_wrong', dispute),
+            )
+          ).kind,
+        ).toBe('failed');
+        const opened = await processProviderEvent(
+          await storeEvent('charge.dispute.created', ids, account, dispute),
+        );
+        expect(opened.kind).not.toBe('failed');
+        const disputes = await call('GET', `/v1/payment_intents/${intent.publicId}/disputes`);
+        expect(disputes.status).toBe(200);
+        const disputeId = String(((disputes.json.data as Json[])[0] as Json).id);
+        calls.length = 0;
+        const withdrawn = await call('GET', `/v1/disputes/${disputeId}/settlement`);
+        expect(withdrawn.status).toBe(200);
+        expect(withdrawn.json).toMatchObject({ gross: '10000', fee: '1500' });
+        expect(scoped()).toEqual([account]);
+        calls.length = 0;
+        const closed = await call(
+          'POST',
+          `/v1/disputes/${disputeId}/close`,
+          {},
+          {
+            'Idempotency-Key': 'life-close-1',
+          },
+        );
+        expect(closed.status).toBe(200);
+        expect(calls.some((entry) => entry.name === 'test:closeDispute')).toBe(true);
+        expect(scoped()).toContain(account);
+      });
     });
   });
 });

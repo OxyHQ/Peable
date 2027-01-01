@@ -19,7 +19,8 @@ export type ListSellerPayments = (query: {
   starting_after?: string;
 }) => Promise<{ data: readonly SellerPayment[]; has_more: boolean }>;
 
-const FEE_LABEL = 'Peable application fee';
+/** What the fee column is called unless the platform names it: Peable's own default fee. */
+export const DEFAULT_FEE_LABEL = 'Peable application fee';
 
 function formatAmount(amount: string, currency: SellerPayment['currency']): string {
   const places = CURRENCY_DECIMALS[currency];
@@ -34,12 +35,14 @@ export function renderSellerPayments(
   account: string,
   listPayments: ListSellerPayments,
   locale?: string,
+  /** A platform that sets its own application fee names it (its commission). */
+  feeLabel: string = DEFAULT_FEE_LABEL,
 ): HTMLElement {
   const section = document.createElement('section');
   const table = document.createElement('table');
   table.createCaption().textContent = 'Payments';
   const header = table.createTHead().insertRow();
-  for (const title of ['Payment', 'Amount', FEE_LABEL, 'Status', 'Date']) {
+  for (const title of ['Payment', 'Amount', feeLabel, 'Status', 'Date']) {
     const cell = document.createElement('th');
     cell.scope = 'col';
     cell.textContent = title;
@@ -73,7 +76,7 @@ export function renderSellerPayments(
     for (const [label, value] of [
       ['Payment ID', payment.id],
       ['Amount', amount],
-      [FEE_LABEL, fee],
+      [feeLabel, fee],
       ['Status', paymentStatus],
       ['Date', created],
     ]) {

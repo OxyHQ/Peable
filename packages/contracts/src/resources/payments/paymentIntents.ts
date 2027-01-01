@@ -333,7 +333,7 @@ export const paymentIntentSchema = defineObject(
       application_fee_amount: amount
         .nullable()
         .describe(
-          "Peable's application fee on this card payment, charged when the payment succeeds. `null` means no fee amount was sent to the provider.",
+          "The application fee on this card payment, charged when the payment succeeds: the amount the platform set with `application_fee_amount`, else Peable's default. `null` means no fee amount was sent to the provider.",
         ),
       application_fee_rate_bps: z
         .number()
@@ -342,7 +342,7 @@ export const paymentIntentSchema = defineObject(
         .max(10000)
         .optional()
         .describe(
-          "Peable's fixed application fee rate in basis points for a direct card payment (ADR 0015). When present, a null fee amount means the fee rounded to zero.",
+          "Peable's default application fee rate in basis points, present on a direct card payment only while its fee IS the default (ADR 0015); absent when the platform set a different fee. When present, a null fee amount means the fee rounded to zero.",
         ),
       transfer_data: paymentIntentTransferDataSchema.nullable(),
       on_behalf_of: nullableString.describe(
@@ -538,12 +538,12 @@ export const createPaymentIntentParams = z
     return_url: returnUrl
       .optional()
       .describe('Card only, with `confirm`: where a redirect-based challenge returns.'),
-    // A destination charge for one of the platform's connected accounts
-    // (ADR 0015 §2). Card only; the service decides the routing.
+    // The fee a platform sets on a direct charge for one of its sellers
+    // (ADR 0015 §3). Card only; the service decides the routing.
     application_fee_amount: amountParam('application_fee_amount')
       .optional()
       .describe(
-        'Legacy destination-charge parameter. Peable computes the fee for new direct card charges.',
+        "Card only: the application fee a platform collects on this direct charge for its seller (`connected_account`, required with it), in base units of `currency` as a canonical integer string, at most `amount`. Taken when the payment succeeds. Omitted: Peable's default fee. `\"0\"` takes no fee. A platform other than Oxy's own applications sets at least Peable's default. Refused without `connected_account` and on the FairCoin rail.",
       ),
     transfer_data: z
       .object({

@@ -2,7 +2,7 @@
 
 **Status:** accepted for implementation. Third-party live payments remain gated.
 **Refines:** [ADR 0009](0009-peable-holds-the-provider-credentials.md).
-**Date:** 2026-11-03. Amended 2026-12-02.
+**Date:** 2026-11-03. Amended 2026-12-02, 2026-12-03 and 2027-01-01.
 
 ## Context
 
@@ -75,10 +75,14 @@ with the connected account's payment method settings.
 
 ### 3. Fees and release
 
-Peable charges 2% using Stripe's `application_fee_amount`, rounded half up
-in base units. Stripe deducts its processor fee from the connected account
-and records Peable's fee separately. Fee and fee-refund records come from
-Stripe events and are reconciled against the payment's account.
+A direct charge carries one application fee, in base units of the charge's
+currency, taken when the payment succeeds. Peable's default is 2%, rounded half
+up, and no fee is sent when it rounds to zero. An authenticated platform that
+owns the seller account may set the fee itself with `application_fee_amount`
+(see the amendment of 2027-01-01). The provider deducts its processor fee from
+the connected account and records the application fee separately. Fee and
+fee-refund records come from the provider's events and are reconciled against
+the payment's account.
 
 Keep `ORBIT_THIRD_PARTY_LIVE_PAYMENTS` off until all release conditions are
 met. Stripe must enable Connect on Peable's platform and accept the requested
@@ -166,3 +170,51 @@ fee was never set (zero), so `config.orbit` now holds the constants
 `thirdPartyLivePayments: true`, `defaultFeePercentBps: 0` and
 `defaultFeeFixed: {}`. A fee that an agreement names belongs in `fee_schedules`.
 To close the gate again, change the constant and deploy.
+
+## Amendment (2027-01-01): a marketplace sets its commission as the application fee
+
+**Decision.** A marketplace platform that owns the seller account sets the
+application fee of a direct charge itself, so its own commission is the fee.
+Peable's API and SDK say `application_fee_amount`; which provider moves the
+money is Peable's concern, and nothing provider-specific reaches the platform.
+
+- **Where.** `application_fee_amount` on `POST /v1/payment_intents`, and
+  `payment_intent_data.application_fee_amount` on `POST /v1/checkout_sessions`
+  (the PaymentIntent a session creates is created later, when the payer
+  confirms, so the session stores the fee: `checkout_sessions.payment_intent_application_fee_amount`).
+- **What counts.** A canonical non-negative base-unit integer string, at most
+  the amount of the payment; `"0"` takes no fee and is stored as none.
+  Omitted, Peable's default applies, exactly as before. The fee is judged
+  against the amount the payer actually pays: again at confirm, and a payer
+  edit (quantity, promotion code) that would bring the order below the fee is
+  refused, so an order the payer can see is always one that can be charged.
+- **Who.** Only for a seller the authenticated platform owns: the request must
+  name `connected_account`, and an unowned, unready, or unknown seller is
+  refused as before. A card Checkout Session still belongs to one seller; a
+  multi-seller card cart is still refused. An independent merchant charging
+  its own account, and the FairCoin rail, take no such fee. An Oxy first-party
+  platform sets any fee within those bounds. Any other platform sets at least
+  Peable's default, so the fee Peable earns cannot be bargained away by a
+  request. The legacy `transfer_data` and `on_behalf_of` stay refused.
+- **What it is not.** A fee the platform set is not Peable's rate:
+  `application_fee_rate_bps` is present on a payment only while its stored fee
+  IS the default. A different idempotent replay (same `Idempotency-Key`,
+  another fee) is a conflict.
+- **A seller with no FairCoin wallet.** A session names its seller in
+  `checkout_sessions.connected_account_id` only together with the FairCoin
+  network the seller is paid on. A card-only seller named by the session's
+  `connected_account` is therefore recorded on each line, as a per-line seller
+  already is; before this amendment that request failed with a 500.
+
+**Refunds, disputes, webhooks and settlement reads** need no new path: every
+call about a direct charge, and about its refunds and disputes, is sent to the
+account the payment stored (`payment_intents.charge_account_id`), and a
+provider event naming another account is refused. `POST /v1/refunds` with
+`refund_application_fee: true` asks the provider to give the application fee
+back in proportion to the amount refunded: the whole fee on a full refund, a
+share on a partial one, whoever set the fee. Without it the fee stays with the
+platform. Peable sends the instruction and records the provider's own fee
+refund (`application_fee.refunded`, `amount_refunded`); it never computes the
+share itself. This is tested against the fake provider and the provider
+adapter's request; the proportion itself is the provider's documented
+behaviour and has not been exercised against a live account.

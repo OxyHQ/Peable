@@ -72,7 +72,7 @@ generated: "by bun run generate:api-docs from docs/openapi.json; do not edit"
 | `shipping[carrier]` | string | At most 200 characters. |
 | `shipping[tracking_number]` | string | At most 200 characters. |
 | `return_url` | string (uri) | Card only, with `confirm`: where a redirect-based challenge returns. At most 2048 characters. |
-| `application_fee_amount` | string | Legacy destination-charge parameter. Peable computes the fee for new direct card charges. |
+| `application_fee_amount` | string | Card only: the application fee a platform collects on this direct charge for its seller (`connected_account`, required with it), in base units of `currency` as a canonical integer string, at most `amount`. Taken when the payment succeeds. Omitted: Peable's default fee. `"0"` takes no fee. A platform other than Oxy's own applications sets at least Peable's default. Refused without `connected_account` and on the FairCoin rail. |
 | `transfer_data` | object | Legacy destination-charge parameter. Use connected_account for new direct card charges. |
 | `transfer_data[destination]` **required** | string | The connected account (`ca_…`) the funds go to. 1–255 characters. |
 | `transfer_data[amount]` | string |  |
