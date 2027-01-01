@@ -1042,6 +1042,29 @@ one session per seller. A platform's account status and the seller's payout
 status do not determine whether the seller can charge. Read the seller's card
 capability and handle `account_not_ready` until Stripe enables payments.
 
+### Is this seller ready to charge?
+
+Gate a seller's card checkout on `direct_charges_ready`, never on `payable` or
+`transfers_capability`: those are about settling to a seller by transfer, and a
+direct-charge account asks for `card_payments` only, so it is never payable.
+
+```ts
+const seller = await peable.connectedAccounts.retrieve(id);
+if (!seller.direct_charges_ready) {
+  // seller.direct_charges_blocker says what is missing, first thing first:
+  // 'terms_not_accepted' | 'card_payments_not_active' (onboarding unfinished) |
+  // 'charges_disabled' | 'account_not_configured' | 'not_synced' |
+  // 'provider_unavailable' | 'no_card_account' (a FairCoin-only seller)
+}
+```
+
+`direct_charges_ready` is the check a payment or Checkout Session makes when it
+is created, read from the last provider read (`last_synced_at`), so it follows
+`account.updated` within moments; creating the payment reads the provider again.
+`not_synced` means the account has not been read since this field existed:
+call `connectedAccounts.refresh(id)` or wait for the sync. The same two fields
+are on `GET /v1/account`. Nothing in them names the provider.
+
 ### Setting your commission as the application fee
 
 A platform that owns its sellers sets its own commission as the application fee

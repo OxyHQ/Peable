@@ -104,7 +104,11 @@ export type SellerReadiness = 'ready' | 'pending' | 'restricted';
  */
 export function sellerReadiness(account: ConnectedAccount): SellerReadiness {
   if (account.requirements.disabled_reason) return 'restricted';
-  const cardReady = !account.rails.includes('card') || account.payable;
+  // A seller is card-ready when it can take a direct charge (ADR 0015) or, for
+  // an account opened before direct charges, receive a settlement (`payable`).
+  // A direct-charge account is never payable: it has no transfers or payouts.
+  const cardReady =
+    !account.rails.includes('card') || account.direct_charges_ready || account.payable;
   const faircoinReady =
     !account.rails.includes('faircoin') || account.faircoin?.status === 'active';
   return cardReady && faircoinReady ? 'ready' : 'pending';

@@ -34,6 +34,7 @@ import {
   type CardConnectedAccountRow,
   type ConnectedAccountRow,
 } from '../db/accounts/connectedAccountRepository';
+import { directChargeReadinessOf } from '../services/money/directChargeReadiness';
 import type { TransferRow } from '../db/transfers/transferRepository';
 import type { TransferReversalRow } from '../db/transfers/transferReversalRepository';
 import { toUnix, toUnixOrNull } from './time';
@@ -68,6 +69,9 @@ export function toConnectedAccountDTO(row: ConnectedAccountRow): ConnectedAccoun
     // an account with payouts enabled but no transfers capability cannot
     // receive one, and the reverse cannot pay it out.
     payable: row.payoutsEnabled && row.transfersCapability === 'active',
+    // Direct charges are a different question from `payable` (a settlement by
+    // transfer): the charge-time rule, read from the last provider read.
+    ...directChargeFields(row),
     payouts_enabled: row.payoutsEnabled,
     charges_enabled: row.chargesEnabled,
     transfers_capability: row.transfersCapability,
@@ -78,6 +82,12 @@ export function toConnectedAccountDTO(row: ConnectedAccountRow): ConnectedAccoun
     created: toUnix(row.createdAt),
     updated_at: toUnix(row.updatedAt),
   };
+}
+
+/** `direct_charges_ready` and its blocker: one rule, shared with the charge (ADR 0015). */
+function directChargeFields(row: ConnectedAccountRow) {
+  const { ready, blocker } = directChargeReadinessOf(row);
+  return { direct_charges_ready: ready, direct_charges_blocker: blocker };
 }
 
 function toTosAcceptance(row: ConnectedAccountRow) {
@@ -134,6 +144,7 @@ export function toAccountDTO(row: CardConnectedAccountRow): Account {
     tos_acceptance: toTosAcceptance(row),
     charges_enabled: row.chargesEnabled,
     payouts_enabled: row.payoutsEnabled,
+    ...directChargeFields(row),
     settings: row.settings ?? EMPTY_SETTINGS,
     last_synced_at: toUnixOrNull(row.lastSyncedAt),
     created: toUnix(row.createdAt),

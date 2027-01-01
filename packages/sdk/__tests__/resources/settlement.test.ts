@@ -32,6 +32,8 @@ const ACCOUNT: ConnectedAccount = {
   country: 'ES',
   default_currency: 'EUR',
   payable: true,
+  direct_charges_ready: true,
+  direct_charges_blocker: null,
   payouts_enabled: true,
   charges_enabled: true,
   transfers_capability: 'active',

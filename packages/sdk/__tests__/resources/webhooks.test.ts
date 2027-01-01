@@ -333,6 +333,8 @@ const account: ConnectedAccount = {
   country: 'ES',
   default_currency: 'EUR',
   payable: false,
+  direct_charges_ready: false,
+  direct_charges_blocker: 'no_card_account',
   payouts_enabled: false,
   charges_enabled: false,
   transfers_capability: 'pending',

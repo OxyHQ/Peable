@@ -9,6 +9,7 @@ import {
   ACCOUNT_LINK_TYPES,
   ACCOUNT_SESSION_COMPONENTS,
   ACCOUNT_TYPES,
+  DIRECT_CHARGE_BLOCKERS,
   PAYOUT_INTERVALS,
   PAYOUT_WEEKLY_ANCHORS,
   PEABLE_MERCHANT_TERMS_VERSION,
@@ -207,6 +208,17 @@ export const accountSchema = defineObject(
       payouts_enabled: z
         .boolean()
         .describe("Whether the provider will pay this account's balance out."),
+      direct_charges_ready: z
+        .boolean()
+        .describe(
+          'Whether a card payment can be charged directly on this account right now (ADR 0015): the same check a payment or Checkout Session makes when it is created, read from the last provider read (`last_synced_at`); creating the payment reads the provider again.',
+        ),
+      direct_charges_blocker: z
+        .enum(DIRECT_CHARGE_BLOCKERS)
+        .nullable()
+        .describe(
+          'Why `direct_charges_ready` is `false`: the first thing that is missing, in order (`no_card_account`, `provider_unavailable`, `terms_not_accepted`, `not_synced`, `account_not_configured`, `card_payments_not_active`, `charges_disabled`). `null` exactly when it is `true`.',
+        ),
       settings: accountSettingsSchema,
       tos_acceptance: accountTosAcceptanceSchema.nullable().optional(),
       last_synced_at: unixSeconds
@@ -242,6 +254,8 @@ export const accountSchema = defineObject(
         },
         charges_enabled: true,
         payouts_enabled: true,
+        direct_charges_ready: true,
+        direct_charges_blocker: null,
         settings: {
           payouts: {
             schedule: {

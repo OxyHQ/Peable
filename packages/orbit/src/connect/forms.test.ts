@@ -32,6 +32,8 @@ function seller(overrides: Partial<ConnectedAccount> = {}): ConnectedAccount {
     country: 'ES',
     default_currency: 'eur',
     payable: true,
+    direct_charges_ready: true,
+    direct_charges_blocker: null,
     payouts_enabled: true,
     charges_enabled: true,
     transfers_capability: 'active',
@@ -117,7 +119,27 @@ describe('sellerLinkBody', () => {
 describe('sellerReadiness', () => {
   it('is ready only when every rail it has can be paid', () => {
     expect(sellerReadiness(seller())).toBe('ready');
-    expect(sellerReadiness(seller({ payable: false }))).toBe('pending');
+    expect(
+      sellerReadiness(
+        seller({
+          payable: false,
+          direct_charges_ready: false,
+          direct_charges_blocker: 'not_synced',
+        }),
+      ),
+    ).toBe('pending');
+    // A direct-charge account takes card payments without ever being payable.
+    expect(sellerReadiness(seller({ payable: false, direct_charges_ready: true }))).toBe('ready');
+    // An older account that can only be settled to still counts.
+    expect(
+      sellerReadiness(
+        seller({
+          payable: true,
+          direct_charges_ready: false,
+          direct_charges_blocker: 'account_not_configured',
+        }),
+      ),
+    ).toBe('ready');
     expect(
       sellerReadiness(
         seller({

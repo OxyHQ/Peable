@@ -64535,6 +64535,30 @@
             "type": "boolean",
             "description": "Whether the provider will pay this account's balance out."
           },
+          "direct_charges_ready": {
+            "type": "boolean",
+            "description": "Whether a card payment can be charged directly on this account right now (ADR 0015): the same check a payment or Checkout Session makes when it is created, read from the last provider read (`last_synced_at`); creating the payment reads the provider again."
+          },
+          "direct_charges_blocker": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "no_card_account",
+                  "provider_unavailable",
+                  "terms_not_accepted",
+                  "not_synced",
+                  "account_not_configured",
+                  "card_payments_not_active",
+                  "charges_disabled"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why `direct_charges_ready` is `false`: the first thing that is missing, in order (`no_card_account`, `provider_unavailable`, `terms_not_accepted`, `not_synced`, `account_not_configured`, `card_payments_not_active`, `charges_disabled`). `null` exactly when it is `true`."
+          },
           "settings": {
             "$ref": "#/components/schemas/AccountSettings"
           },
@@ -64581,6 +64605,8 @@
           "requirements",
           "charges_enabled",
           "payouts_enabled",
+          "direct_charges_ready",
+          "direct_charges_blocker",
           "settings",
           "last_synced_at",
           "created"
@@ -64615,6 +64641,8 @@
             },
             "charges_enabled": true,
             "payouts_enabled": true,
+            "direct_charges_ready": true,
+            "direct_charges_blocker": null,
             "settings": {
               "payouts": {
                 "schedule": {
@@ -68967,7 +68995,31 @@
           },
           "payable": {
             "type": "boolean",
-            "description": "Whether this seller can receive a CARD settlement (a transfer) right now. A convenience: every field it is derived from is here too. Always `false` on a FairCoin-only seller."
+            "description": "Whether this seller can receive a CARD settlement (a transfer) right now. A convenience: every field it is derived from is here too. Always `false` on a FairCoin-only seller. It says nothing about direct charges: see `direct_charges_ready`."
+          },
+          "direct_charges_ready": {
+            "type": "boolean",
+            "description": "Whether a card payment can be charged directly on this seller right now (ADR 0015): the same check a payment or Checkout Session makes when it is created, read from the last provider read (`last_synced_at`); creating the payment reads the provider again. Independent of `payable` and `transfers_capability`, which are about settling to the seller by transfer."
+          },
+          "direct_charges_blocker": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "no_card_account",
+                  "provider_unavailable",
+                  "terms_not_accepted",
+                  "not_synced",
+                  "account_not_configured",
+                  "card_payments_not_active",
+                  "charges_disabled"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why `direct_charges_ready` is `false`: the first thing that is missing, in order (`no_card_account`, `provider_unavailable`, `terms_not_accepted`, `not_synced`, `account_not_configured`, `card_payments_not_active`, `charges_disabled`). `null` exactly when it is `true`."
           },
           "payouts_enabled": {
             "type": "boolean"
@@ -69056,6 +69108,8 @@
           "country",
           "default_currency",
           "payable",
+          "direct_charges_ready",
+          "direct_charges_blocker",
           "payouts_enabled",
           "charges_enabled",
           "transfers_capability",
@@ -69085,6 +69139,8 @@
             "country": "DE",
             "default_currency": "EUR",
             "payable": true,
+            "direct_charges_ready": true,
+            "direct_charges_blocker": null,
             "payouts_enabled": true,
             "charges_enabled": true,
             "transfers_capability": "active",

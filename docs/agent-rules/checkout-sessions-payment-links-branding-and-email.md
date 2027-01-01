@@ -16,6 +16,12 @@ and a payer edit that would bring the order below it is refused. Omitted, the
 default fee applies. A card-only seller named by `connected_account` is stored
 on the lines, because a session stores a seller only with its FairCoin network.
 
+Whether a seller can take a direct charge is `direct_charges_ready` on the
+`connected_account` and `account` objects (ADR 0015, amendment 2027-01-02), never
+`payable` (a settlement by transfer; a direct-charge account is never payable).
+The field and the charge-time check (`assertDirectChargeReady`) are one rule,
+`directChargeBlocker`: change it there and nowhere else.
+
 
 A Checkout Session is an ORDER (`services/checkout/`): priced lines
 (`checkout_session_line_items`, each keeping a snapshot of the price it was

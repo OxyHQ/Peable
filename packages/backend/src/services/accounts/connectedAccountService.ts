@@ -111,6 +111,9 @@ export function toAccountSnapshot(snapshot: ProviderAccountSnapshot): AccountSna
     chargesEnabled: snapshot.chargesEnabled,
     transfersCapability: snapshot.transfersCapability,
     cardPaymentsCapability: snapshot.cardPaymentsCapability,
+    // A provider that does not report it has not opened the account for direct
+    // charges: `false` once read, never the `null` of a row not yet read.
+    directChargesConfigured: snapshot.directChargesConfigured === true,
     currentlyDue: snapshot.currentlyDue,
     eventuallyDue: snapshot.eventuallyDue,
     pastDue: snapshot.pastDue,
@@ -430,6 +433,8 @@ const NOTIFIES_MERCHANT = {
   chargesEnabled: true,
   transfersCapability: true,
   cardPaymentsCapability: true,
+  // Whether direct charges can be taken is news to a merchant gating on it.
+  directChargesConfigured: true,
   currentlyDue: true,
   eventuallyDue: true,
   pastDue: true,

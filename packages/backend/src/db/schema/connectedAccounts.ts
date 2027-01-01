@@ -136,6 +136,16 @@ export const connectedAccounts = pgTable(
      */
     cardPaymentsCapability: text(),
     /**
+     * Whether the provider account was opened for direct charges (the merchant
+     * of record is the account, its onboarding and losses are the provider's).
+     * Read from the provider with every other readiness field; a fact about the
+     * account the direct-charge gate (`directChargeBlocker`) needs and that no
+     * other column carries. NULL: never read since the column was added, which
+     * is not the same as `false` (an older, transfer-only account): the sync
+     * reads such rows first.
+     */
+    directChargesConfigured: boolean(),
+    /**
      * Why the provider will not pay this account out, in the provider's own
      * codes.
      *

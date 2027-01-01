@@ -11,9 +11,9 @@ import {
 import type { MerchantRow } from '../../db/merchants/merchantRepository';
 import type { PaymentIntentRow } from '../../db/payments/paymentIntentRepository';
 import { getDb } from '../../db/postgres';
-import { PEABLE_MERCHANT_TERMS_VERSION } from '@peable.to/contracts/vocabulary/connect';
 import { isBaseUnitString } from '@peable.to/shared-types';
 import { defaultApplicationFee } from './defaultApplicationFee';
+import { directChargeBlocker, storedDirectChargeFacts } from './directChargeReadiness';
 import { isAccountHoldingProvider } from '../providers/provider';
 import { selectStoredProvider } from '../providers/environmentGuard';
 
@@ -100,13 +100,30 @@ type ChargeRoutingRequest = {
   readonly onBehalfOf?: string;
 };
 
-/** Check the account Stripe will charge, in the account's own mode. */
+/**
+ * Check the account the provider will charge, in the account's own mode, against
+ * a FRESH provider read. The rule is {@link directChargeBlocker}, the same one
+ * the accounts' public `direct_charges_ready` reports from the last read.
+ */
 export async function assertDirectChargeReady(
   account: CardConnectedAccountRow,
   param: string,
 ): Promise<void> {
   const provider = selectStoredProvider(account.provider, account.livemode);
-  if (!provider || !isAccountHoldingProvider(provider)) {
+  const holder = provider && isAccountHoldingProvider(provider) ? provider : undefined;
+  const facts = {
+    ...storedDirectChargeFacts(account),
+    providerAvailable: holder !== undefined,
+  };
+  // Decided before the read when it can be: nothing to ask the provider.
+  const early = directChargeBlocker({
+    ...facts,
+    // The live read decides these three; assume them met to reach the others.
+    directChargesConfigured: true,
+    cardPaymentsCapability: 'active',
+    chargesEnabled: true,
+  });
+  if (early === 'provider_unavailable') {
     throw new ChargeRoutingError(
       'Card payments are unavailable for this account',
       param,
@@ -114,7 +131,7 @@ export async function assertDirectChargeReady(
       'account_not_ready',
     );
   }
-  if (account.tosAcceptance?.termsVersion !== PEABLE_MERCHANT_TERMS_VERSION) {
+  if (early === 'terms_not_accepted') {
     throw new ChargeRoutingError(
       'The account holder needs to accept the current payment terms',
       param,
@@ -122,12 +139,15 @@ export async function assertDirectChargeReady(
       'account_not_ready',
     );
   }
-  const snapshot = await provider.getAccount(account.providerAccountId);
-  if (
-    snapshot.directChargesConfigured !== true ||
-    snapshot.cardPaymentsCapability !== 'active' ||
-    !snapshot.chargesEnabled
-  ) {
+  if (!holder) return;
+  const snapshot = await holder.getAccount(account.providerAccountId);
+  const blocker = directChargeBlocker({
+    ...facts,
+    directChargesConfigured: snapshot.directChargesConfigured === true,
+    cardPaymentsCapability: snapshot.cardPaymentsCapability,
+    chargesEnabled: snapshot.chargesEnabled,
+  });
+  if (blocker !== null) {
     throw new ChargeRoutingError(
       'This account cannot accept direct card payments yet. Check the embedded onboarding requirements.',
       param,
