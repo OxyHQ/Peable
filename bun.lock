@@ -25,7 +25,7 @@
         "@fairco.in/core": "0.5.0",
         "@oxy.so/core": "7.94.0",
         "@oxy.so/db": "1.7.0",
-        "@peable.to/contracts": "workspace:6.7.0",
+        "@peable.to/contracts": "workspace:6.8.0",
         "@peable.to/shared-types": "*",
         "@scure/bip32": "^1.7.0",
         "drizzle-orm": "^0.45.2",
@@ -55,7 +55,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@fairco.in/core": "0.5.0",
-        "@peable.to/contracts": "workspace:6.7.0",
+        "@peable.to/contracts": "workspace:6.8.0",
         "@peable.to/sdk": "*",
         "@peable.to/shared-types": "*",
         "qr-creator": "^1.0.0",
@@ -81,8 +81,8 @@
         "peable": "dist/bin.js",
       },
       "dependencies": {
-        "@peable.to/sdk": "workspace:8.1.0",
-        "@peable.to/shared-types": "workspace:6.7.0",
+        "@peable.to/sdk": "workspace:8.2.0",
+        "@peable.to/shared-types": "workspace:6.8.0",
       },
       "devDependencies": {
         "@types/bun": "latest",
@@ -92,7 +92,7 @@
     },
     "packages/contracts": {
       "name": "@peable.to/contracts",
-      "version": "6.7.0",
+      "version": "6.8.0",
       "dependencies": {
         "zod": "^4.6.7",
       },
@@ -119,7 +119,7 @@
         "@oxy.so/contracts": "7.2.0",
         "@oxy.so/core": "7.52.0",
         "@oxy.so/services": "^14.21.0",
-        "@peable.to/contracts": "workspace:6.7.0",
+        "@peable.to/contracts": "workspace:6.8.0",
         "@peable.to/pay": "workspace:^",
         "@peable.to/shared-types": "*",
         "@react-native-async-storage/async-storage": "^2.2.0",
@@ -221,7 +221,7 @@
         "@oxy.so/contracts": "7.2.0",
         "@oxy.so/core": "7.52.0",
         "@oxy.so/services": "^14.21.0",
-        "@peable.to/contracts": "workspace:6.7.0",
+        "@peable.to/contracts": "workspace:6.8.0",
         "@peable.to/shared-types": "*",
         "@react-native-async-storage/async-storage": "^2.2.0",
         "@react-native-community/netinfo": "^12.0.1",
@@ -308,10 +308,10 @@
     },
     "packages/sdk": {
       "name": "@peable.to/sdk",
-      "version": "8.1.0",
+      "version": "8.2.0",
       "dependencies": {
-        "@peable.to/contracts": "workspace:6.7.0",
-        "@peable.to/shared-types": "workspace:6.7.0",
+        "@peable.to/contracts": "workspace:6.8.0",
+        "@peable.to/shared-types": "workspace:6.8.0",
         "@stripe/connect-js": "3.5.1",
         "qrcode-generator": "^2.0.4",
         "socket.io-client": "^4.8.3",
@@ -340,9 +340,9 @@
     },
     "packages/shared-types": {
       "name": "@peable.to/shared-types",
-      "version": "6.7.0",
+      "version": "6.8.0",
       "dependencies": {
-        "@peable.to/contracts": "workspace:6.7.0",
+        "@peable.to/contracts": "workspace:6.8.0",
       },
       "devDependencies": {
         "@types/bun": "latest",
