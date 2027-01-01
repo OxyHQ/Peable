@@ -255,6 +255,9 @@ function translateRail(error: unknown, param: string): never {
   throw error;
 }
 
+/** Where a refusal of the platform's fee points: the field that carried it. */
+const APPLICATION_FEE_PARAM = 'payment_intent_data[application_fee_amount]';
+
 // ---- Create ---------------------------------------------------------------------
 
 interface SessionPlan {
@@ -317,23 +320,44 @@ async function planRail(
         { rail, currency, ...(network ? { network } : {}) },
         account ?? undefined,
       );
-      return { ...resolved, connectedAccountId: account?.id ?? null, cardOffered: false };
+      return {
+        ...resolved,
+        connectedAccountId: account?.id ?? null,
+        lineSellerId: null,
+        cardOffered: false,
+      };
     }
     // A fiat order: the card rail settles the currency (a merchant's own
-    // charge), FairCoin is offered beside it on the payee's network.
+    // charge), FairCoin is offered beside it on the payee's network. The payee
+    // of a named seller is the seller: a card-only seller has no FairCoin
+    // network yet, and the merchant's is not its own (the session's seller and
+    // network are one foreign key).
+    const payeeNetwork = account ? (account.network ?? undefined) : network;
     const resolved = resolveRail(merchant, { rail, currency });
     if (!options.pays) {
       assertRailAvailable(resolved.rail, merchant.environment);
-      return { ...resolved, network: null, connectedAccountId: null, cardOffered: true };
+      return {
+        ...resolved,
+        network: null,
+        connectedAccountId: null,
+        lineSellerId: null,
+        cardOffered: true,
+      };
     }
     // Nothing could pay an order with neither a card rail nor a FairCoin network.
-    if (network === undefined && cardOffered) {
+    if (payeeNetwork === undefined && cardOffered) {
       assertRailAvailable(resolved.rail, merchant.environment);
     }
+    // A session stores its seller only with the FairCoin network that seller is
+    // paid on (`checkout_sessions_connected_account_has_network_check`). A
+    // seller with no FairCoin half is recorded on every line instead, which is
+    // how a card order's one seller is already read (`cardSeller`).
+    const onLines = account !== undefined && account !== null && payeeNetwork === undefined;
     return {
       ...resolved,
-      network: network ?? null,
-      connectedAccountId: account?.id ?? null,
+      network: payeeNetwork ?? null,
+      connectedAccountId: onLines ? null : (account?.id ?? null),
+      lineSellerId: onLines ? account.id : null,
       cardOffered,
     };
   } catch (error) {
@@ -555,6 +579,7 @@ export async function createCheckoutSession(
     customFields,
     clientReferenceId: body.client_reference_id ?? null,
     paymentIntentMetadata: body.payment_intent_data?.metadata ?? null,
+    paymentIntentApplicationFeeAmount: body.payment_intent_data?.application_fee_amount ?? null,
     successUrl: body.success_url,
     cancelUrl: body.cancel_url,
     expiresAt,
@@ -611,10 +636,11 @@ export async function createCheckoutSession(
     if (requestedCurrency && !requestedCurrency.strict) return null;
     throw error;
   });
-  const lines = preferred ?? (await resolveRequestedLines(db, merchant.id, body.line_items ?? []));
-  const currency = lines[0]?.currency;
+  const resolvedLines =
+    preferred ?? (await resolveRequestedLines(db, merchant.id, body.line_items ?? []));
+  const currency = resolvedLines[0]?.currency;
   if (!currency) throw invalid('parameter_missing', 'line_items is required', 'line_items');
-  lines.forEach((line, index) => {
+  resolvedLines.forEach((line, index) => {
     if (mode === 'payment' && line.recurring) {
       throw invalid(
         'parameter_invalid',
@@ -631,6 +657,12 @@ export async function createCheckoutSession(
     }
   });
   const rail = await planRail(merchant, currency, body);
+  const lines = rail.lineSellerId
+    ? resolvedLines.map((line) => ({
+        ...line,
+        connectedAccountId: line.connectedAccountId ?? rail.lineSellerId,
+      }))
+    : resolvedLines;
   const plan = { lines, currency };
   const { couponId, promotionCodeId, discount } = await resolveCreateDiscount(
     merchant,
@@ -650,12 +682,33 @@ export async function createCheckoutSession(
       : 'discounts[0][promotion_code]',
   );
 
+  const applicationFee = body.payment_intent_data?.application_fee_amount;
+  if (applicationFee !== undefined && (!rail.cardOffered || mode !== 'payment')) {
+    throw invalid(
+      'parameter_invalid',
+      'application_fee_amount is the fee on a direct card charge: it needs a one-time order the payer can pay by card.',
+      APPLICATION_FEE_PARAM,
+    );
+  }
+  if (applicationFee !== undefined && totals.amountTotal === 0n && applicationFee !== '0') {
+    throw invalid(
+      'parameter_invalid',
+      'application_fee_amount cannot be more than the amount of the payment.',
+      APPLICATION_FEE_PARAM,
+    );
+  }
   if (rail.cardOffered && totals.amountTotal > 0n) {
     const seller = await cardSeller(merchant.id, rail.connectedAccountId, lines);
     try {
       const routing = await decideChargeRouting(merchant, {
         amount: fromBaseUnits(totals.amountTotal),
         ...(seller ? { connectedAccount: seller } : {}),
+        ...(applicationFee !== undefined
+          ? {
+              applicationFeeAmount: applicationFee,
+              applicationFeeParam: APPLICATION_FEE_PARAM,
+            }
+          : {}),
       });
       if (routing && mode === 'subscription') {
         throw invalid(
@@ -1138,6 +1191,19 @@ export async function updateSessionAsPayer(
     deps,
     discountParam,
   );
+  // The platform's fee is a fixed amount it set for the order as created: an
+  // edit that leaves the order below it is refused here, not at the payer's
+  // confirm, so the order the payer sees is always one that can be charged.
+  if (
+    session.paymentIntentApplicationFeeAmount !== null &&
+    BigInt(session.paymentIntentApplicationFeeAmount) > totals.amountTotal
+  ) {
+    throw invalid(
+      'parameter_invalid',
+      'this change would bring the order below the application fee the seller’s platform set',
+      discountParam,
+    );
+  }
   const priced = new Map(totals.lines.map((line) => [line.key, line]));
   const written = await db.transaction(async (tx) => {
     const current = await lockSession(tx, session.id);
@@ -1962,6 +2028,13 @@ async function createSessionPayment(
           rail: current.rail,
           currency: current.currency,
           ...(seller ? { connectedAccount: seller } : {}),
+          // The platform's fee, judged again against the total the payer pays.
+          ...(current.paymentIntentApplicationFeeAmount !== null
+            ? {
+                applicationFeeAmount: current.paymentIntentApplicationFeeAmount,
+                applicationFeeParam: APPLICATION_FEE_PARAM,
+              }
+            : {}),
           expiresInSeconds: remaining,
           idempotencyKey: key,
         });

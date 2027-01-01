@@ -473,7 +473,7 @@ export const createCheckoutSessionParams = z
     connected_account: checkoutIdParam
       .optional()
       .describe(
-        'Pay this seller (`ca_…`) rather than the merchant (ADR 0012); FairCoin only. Exclusive with `line_items[].connected_account`.',
+        'Pay this seller (`ca_…`) rather than the merchant (ADR 0012): FairCoin pays the seller directly, and a card payment is a direct charge on the seller’s account (ADR 0015). Exclusive with `line_items[].connected_account`.',
       ),
     payment_intent_data: z
       .object({
@@ -481,6 +481,11 @@ export const createCheckoutSessionParams = z
           .optional()
           .describe(
             'Copied to EVERY payment this session creates (each method the payer confirms, each fresh quote), so its events carry your own identifiers (ADR 0021 D8).',
+          ),
+        application_fee_amount: amountParam
+          .optional()
+          .describe(
+            "Card only: the application fee a platform collects on the direct charge this session creates for its seller, in base units of the session's currency as a canonical integer string, at most the amount the payer pays. Needs the seller (`connected_account`, or the one seller every line names). Omitted: Peable's default fee. `\"0\"` takes no fee. A platform other than Oxy's own applications sets at least Peable's default. Checked again when the payer confirms: a discount or quantity change that leaves the order below the fee is refused.",
           ),
       })
       .strict()

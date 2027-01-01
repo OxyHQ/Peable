@@ -24,6 +24,18 @@ export interface EmbeddedAccountOptions {
   readonly createSession: (components: AccountSessionComponent[]) => Promise<AccountSession>;
   /** Required with `payments`. Call your server, which authorizes this seller on each page. */
   readonly listPayments?: ListSellerPayments;
+  /**
+   * What the application fee column of `payments` is called. Default: Peable's
+   * own application fee. A platform that sets the fee itself
+   * (`application_fee_amount`) names it, for example its commission.
+   */
+  readonly feeLabel?: string;
+  /**
+   * The line shown above `payouts` about the fee deducted before payout.
+   * Default: Peable's 2% application fee. A platform that sets the fee itself
+   * passes its own line, or `null` for none.
+   */
+  readonly payoutDisclosure?: string | null;
   readonly appearance?: AppearanceOptions;
   readonly locale?: string;
   readonly onOnboardingExit?: () => void;
@@ -82,6 +94,7 @@ export async function mountEmbeddedAccount(
         options.account,
         listPayments,
         options.locale,
+        options.feeLabel,
       );
     }
     if (component === 'account_onboarding') {
@@ -94,9 +107,14 @@ export async function mountEmbeddedAccount(
     const element = instance.create(elementName[component]);
     element.setOnLoadError(options.onError);
     if (component === 'payouts') {
+      const text =
+        options.payoutDisclosure === undefined
+          ? `The ${APPLICATION_FEE_RATE} Peable application fee is deducted from direct card payments before payout.`
+          : options.payoutDisclosure;
+      if (text === null) return element;
       const payout = container.ownerDocument.createElement('div');
       const disclosure = container.ownerDocument.createElement('p');
-      disclosure.textContent = `The ${APPLICATION_FEE_RATE} Peable application fee is deducted from direct card payments before payout.`;
+      disclosure.textContent = text;
       payout.append(disclosure, element);
       return payout;
     }

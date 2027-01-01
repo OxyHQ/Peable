@@ -238,9 +238,13 @@ export interface CreateIntentInput {
   returnUrl?: string;
   /**
    * Card only — a platform acting for one of its connected accounts
-   * (ADR 0015 §2): the destination charge it asks for, by PUBLIC ids.
+   * (ADR 0015 §2): the fee it sets on the direct charge for
+   * `connectedAccount` (§3). Absent, Peable's default fee.
    */
   applicationFeeAmount?: string;
+  /** The field that carried `applicationFeeAmount`, named in its refusal. */
+  applicationFeeParam?: string;
+  /** Legacy destination-charge parameters: refused, by PUBLIC ids. */
   transferData?: { destination: string; amount?: string };
   onBehalfOf?: string;
 }
@@ -740,10 +744,18 @@ function replayConflict(
     connectedAccountId: string | null;
     /** The account that owns a new direct charge. */
     chargeAccountId: string | null;
+    /** The fee of a direct charge; `null` when none. */
+    applicationFeeAmount: string | null;
   },
 ): string | null {
   if ((existing.chargeAccountId ?? null) !== requested.chargeAccountId) {
     return 'this Idempotency-Key already names a payment on a different charge account';
+  }
+  if (
+    requested.chargeAccountId !== null &&
+    (existing.applicationFeeAmount ?? null) !== requested.applicationFeeAmount
+  ) {
+    return 'this Idempotency-Key already names a payment with a different application fee';
   }
   // WHO is paid is part of the operation (ADR 0012 D5). Answering a replay that
   // names another seller with the stored intent would hand the platform an
@@ -925,7 +937,12 @@ export async function createIntent(input: CreateIntentInput): Promise<CreateInte
             ? { connectedAccount: input.connectedAccount }
             : {}),
           ...(input.applicationFeeAmount !== undefined
-            ? { applicationFeeAmount: input.applicationFeeAmount }
+            ? {
+                applicationFeeAmount: input.applicationFeeAmount,
+                ...(input.applicationFeeParam !== undefined
+                  ? { applicationFeeParam: input.applicationFeeParam }
+                  : {}),
+              }
             : {}),
           ...(input.transferData !== undefined ? { transferData: input.transferData } : {}),
           ...(input.onBehalfOf !== undefined ? { onBehalfOf: input.onBehalfOf } : {}),
@@ -987,6 +1004,7 @@ export async function createIntent(input: CreateIntentInput): Promise<CreateInte
         currency,
         connectedAccountId,
         chargeAccountId: routing?.account.id ?? null,
+        applicationFeeAmount: routing?.applicationFeeAmount ?? null,
       });
       if (conflict) throw new IdempotencyConflictError(conflict);
       return { intent: existing, reused: true, clientAction: await clientActionFor(existing) };
@@ -1180,6 +1198,7 @@ export async function createIntent(input: CreateIntentInput): Promise<CreateInte
         currency,
         connectedAccountId,
         chargeAccountId: routing?.account.id ?? null,
+        applicationFeeAmount: routing?.applicationFeeAmount ?? null,
       });
       if (conflict) throw new IdempotencyConflictError(conflict);
       return { intent: winner, reused: true, clientAction: await clientActionFor(winner) };

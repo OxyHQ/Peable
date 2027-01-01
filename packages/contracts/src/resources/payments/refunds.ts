@@ -190,7 +190,9 @@ export const createRefundParams = z
     refund_application_fee: z
       .boolean()
       .optional()
-      .describe("Also refund Orbit's application fee, in proportion (a destination charge)."),
+      .describe(
+        "Also refund the application fee of this card payment, in proportion to the amount refunded: the whole fee on a full refund, a share of it on a partial one. Whoever set the fee, the seller's platform or Peable's default, it is given back from the platform's balance, and the fee refund arrives as `application_fee.refunded`. Without it the fee stays with the platform.",
+      ),
     reverse_transfer: z
       .boolean()
       .optional()

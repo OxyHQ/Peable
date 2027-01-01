@@ -102,6 +102,8 @@ export interface CheckoutSessionRow {
   readonly metadata: Record<string, string>;
   /** `payment_intent_data.metadata` (ADR 0021 D8); `null` when none was sent. */
   readonly paymentIntentMetadata: Record<string, string> | null;
+  /** The fee the platform set on the direct charge; `null` is Peable's default. */
+  readonly paymentIntentApplicationFeeAmount: string | null;
   readonly successUrl: string | null;
   readonly cancelUrl: string | null;
   readonly expiresAt: Date | null;
@@ -174,6 +176,7 @@ const SESSION_COLUMNS = {
   linkOperationKey: checkoutSessions.linkOperationKey,
   metadata: checkoutSessions.metadata,
   paymentIntentMetadata: checkoutSessions.paymentIntentMetadata,
+  paymentIntentApplicationFeeAmount: checkoutSessions.paymentIntentApplicationFeeAmount,
   successUrl: checkoutSessions.successUrl,
   cancelUrl: checkoutSessions.cancelUrl,
   expiresAt: checkoutSessions.expiresAt,
@@ -306,6 +309,7 @@ export interface InsertCheckoutSessionParams {
   readonly cardOffered?: boolean;
   readonly metadata: Record<string, string>;
   readonly paymentIntentMetadata?: Record<string, string> | null;
+  readonly paymentIntentApplicationFeeAmount?: string | null;
   readonly successUrl?: string | undefined;
   readonly cancelUrl?: string | undefined;
   readonly mode?: CheckoutSessionMode;
@@ -397,6 +401,7 @@ export async function insertCheckoutSession(
         linkOperationKey: params.linkOperationKey ?? null,
         metadata: params.metadata,
         paymentIntentMetadata: params.paymentIntentMetadata ?? null,
+        paymentIntentApplicationFeeAmount: params.paymentIntentApplicationFeeAmount ?? null,
         successUrl: params.successUrl ?? null,
         cancelUrl: params.cancelUrl ?? null,
         expiresAt: params.expiresAt ?? new Date(Date.now() + DEFAULT_SESSION_LIFETIME_MS),

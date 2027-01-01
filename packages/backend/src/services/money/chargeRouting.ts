@@ -11,10 +11,9 @@ import {
 import type { MerchantRow } from '../../db/merchants/merchantRepository';
 import type { PaymentIntentRow } from '../../db/payments/paymentIntentRepository';
 import { getDb } from '../../db/postgres';
-import {
-  PEABLE_APPLICATION_FEE_BPS,
-  PEABLE_MERCHANT_TERMS_VERSION,
-} from '@peable.to/contracts/vocabulary/connect';
+import { PEABLE_MERCHANT_TERMS_VERSION } from '@peable.to/contracts/vocabulary/connect';
+import { isBaseUnitString } from '@peable.to/shared-types';
+import { defaultApplicationFee } from './defaultApplicationFee';
 import { isAccountHoldingProvider } from '../providers/provider';
 import { selectStoredProvider } from '../providers/environmentGuard';
 
@@ -90,7 +89,13 @@ export interface ChargeRouting {
 type ChargeRoutingRequest = {
   readonly amount: string;
   readonly connectedAccount?: string;
+  /**
+   * The application fee the authenticated platform sets for its own seller
+   * (ADR 0015 §3). Absent: Peable's default fee.
+   */
   readonly applicationFeeAmount?: string;
+  /** The request field that carried `applicationFeeAmount`, for the error's `param`. */
+  readonly applicationFeeParam?: string;
   readonly transferData?: { readonly destination: string; readonly amount?: string };
   readonly onBehalfOf?: string;
 };
@@ -132,6 +137,44 @@ export async function assertDirectChargeReady(
   }
 }
 
+/**
+ * The fee a platform sets on a direct charge for its own seller (ADR 0015 §3).
+ *
+ * A canonical non-negative base-unit integer no greater than the gross amount.
+ * `0` is a platform that takes no fee, and is stored as no fee. An Oxy
+ * first-party platform sets any such amount; another platform's fee is at
+ * least Peable's default, so the fee Peable earns cannot be bargained away by
+ * a request.
+ */
+function platformApplicationFee(
+  merchant: Pick<MerchantRow, 'firstParty'>,
+  requested: string,
+  gross: bigint,
+  param: string,
+): string | null {
+  if (!isBaseUnitString(requested)) {
+    throw new ChargeRoutingError(
+      'application_fee_amount must be a non-negative integer string in the payment currency’s base units.',
+      param,
+    );
+  }
+  const fee = BigInt(requested);
+  if (fee > gross) {
+    throw new ChargeRoutingError(
+      'application_fee_amount cannot be more than the amount of the payment.',
+      param,
+    );
+  }
+  const floor = defaultApplicationFee(gross);
+  if (!merchant.firstParty && fee < BigInt(floor ?? 0)) {
+    throw new ChargeRoutingError(
+      `application_fee_amount cannot be less than Peable's default application fee for this payment (${floor}).`,
+      param,
+    );
+  }
+  return fee === 0n ? null : fee.toString();
+}
+
 export async function decideChargeRouting(
   merchant: MerchantRow,
   request: ChargeRoutingRequest,
@@ -144,14 +187,20 @@ export async function decideChargeRouting(
   for (const [param, value] of [
     ['transfer_data', request.transferData],
     ['on_behalf_of', request.onBehalfOf],
-    ['application_fee_amount', request.applicationFeeAmount],
   ] as const) {
     if (value !== undefined) {
       throw new ChargeRoutingError(
-        'Card charges use connected_account for the seller. Peable computes its application fee.',
+        'Card charges use connected_account for the seller. Peable computes the charge routing.',
         param,
       );
     }
+  }
+  const feeParam = request.applicationFeeParam ?? 'application_fee_amount';
+  if (request.applicationFeeAmount !== undefined && !request.connectedAccount) {
+    throw new ChargeRoutingError(
+      'application_fee_amount is the fee a platform sets on a sale by one of its sellers: name the seller with connected_account.',
+      feeParam,
+    );
   }
   if (!request.connectedAccount && !marketplace && merchant.firstParty) return null;
   if (!request.connectedAccount && marketplace) {
@@ -184,10 +233,13 @@ export async function decideChargeRouting(
       'account_not_ready',
     );
   }
-  await assertDirectChargeReady(account, param);
   const gross = BigInt(request.amount);
-  const fee = (gross * BigInt(PEABLE_APPLICATION_FEE_BPS) + 5000n) / 10000n;
-  return { account, applicationFeeAmount: fee === 0n ? null : fee.toString() };
+  const applicationFeeAmount =
+    request.applicationFeeAmount === undefined
+      ? defaultApplicationFee(gross)
+      : platformApplicationFee(merchant, request.applicationFeeAmount, gross, feeParam);
+  await assertDirectChargeReady(account, param);
+  return { account, applicationFeeAmount };
 }
 
 /**

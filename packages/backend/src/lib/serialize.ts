@@ -28,6 +28,7 @@ import {
 } from '@peable.to/shared-types';
 import type { ContributionDetails } from '@peable.to/contracts/contributions';
 import { PEABLE_APPLICATION_FEE_BPS } from '@peable.to/contracts/vocabulary/connect';
+import { defaultApplicationFee } from '../services/money/defaultApplicationFee';
 import { toUnix, toUnixOrNull } from './time';
 import type { MerchantRow } from '../db/merchants/merchantRepository';
 import { faircoinOutputsOf, type PaymentIntentRow } from '../db/payments/paymentIntentRepository';
@@ -156,7 +157,12 @@ export function toPaymentIntentDTO(row: PaymentIntentRow): PaymentIntent {
       (row.chargeAccountIsSeller ? row.chargeAccountPublicId : null) ??
       null,
     application_fee_amount: row.applicationFeeAmount ?? null,
-    ...(row.chargeAccountId ? { application_fee_rate_bps: PEABLE_APPLICATION_FEE_BPS } : {}),
+    // The default rate, named only while the stored fee IS the default: a fee
+    // the platform set is not a rate of Peable's (ADR 0015 §3).
+    ...(row.chargeAccountId &&
+    (row.applicationFeeAmount ?? null) === defaultApplicationFee(row.amount)
+      ? { application_fee_rate_bps: PEABLE_APPLICATION_FEE_BPS }
+      : {}),
     transfer_data: row.transferDestinationPublicId
       ? { destination: row.transferDestinationPublicId, amount: row.transferAmount ?? null }
       : null,

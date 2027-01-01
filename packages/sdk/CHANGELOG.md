@@ -1,5 +1,38 @@
 # Changelog
 
+## 8.2.0 — a platform sets the application fee of its sellers' direct charges
+
+Everything is additive: no method, field or export was removed or changed in
+shape, so 8.1.0 code keeps working.
+
+Fixed:
+
+- **8.1.0 did not install cleanly.** It pinned `@peable.to/contracts` and
+  `@peable.to/shared-types` 6.7.0, which predate the seller terms acceptance
+  (`tos_acceptance` / `TosAcceptanceParams`), `AccountSession` and the
+  `@peable.to/contracts/vocabulary/connect` exports that `@peable.to/sdk/connect`
+  imports. 8.2.0 pins 6.8.0, which carries all of them. Use 8.2.0 instead of 8.1.0.
+
+Added:
+
+- **`application_fee_amount`** on `paymentIntents.create`, and
+  **`payment_intent_data.application_fee_amount`** on `checkoutSessions.create`:
+  the fee a platform collects on the direct charge it makes on a seller it owns
+  (its marketplace commission), a canonical base-unit integer string at most the
+  amount. Omitted, Peable's default fee applies. Needs `connected_account`.
+- **`application_fee_rate_bps`** on a payment is present only while its fee is
+  Peable's default.
+- `mountEmbeddedAccount` takes `feeLabel` and `payoutDisclosure` to describe a
+  platform's own fee in the payments table and above payouts; the defaults are
+  unchanged.
+- `refund_application_fee` is documented: the application fee comes back in
+  proportion to the refund (all of it on a full refund), only when asked.
+
+Fixed:
+
+- A Checkout Session naming a seller with `connected_account` for a card
+  order failed with a 500 when the seller had no FairCoin wallet yet.
+
 ## 8.1.0 — credits, multi-currency prices and the EU withdrawal (ADR 0027)
 
 Everything is additive: no method, field or export was removed or changed in

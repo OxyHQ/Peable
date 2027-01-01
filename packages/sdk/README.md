@@ -1023,8 +1023,13 @@ requested seller on every page, then call
 Return `data` and `has_more`, projecting each payment onto the fields in
 `SellerPayment` so payer secrets and metadata stay on the server. The payment
 table and details show the stored `application_fee_amount` and, for direct
-card payments, `application_fee_rate_bps`. A `null` amount with a rate is a
-fee rounded to zero. Refund and dispute actions go through the platform's
+card payments, `application_fee_rate_bps` while the fee is Peable's default. A
+`null` amount with a rate is a fee rounded to zero. A platform that sets its own
+application fee (below) passes `feeLabel` (the column's name, for example
+`'Mercaria commission'`) and `payoutDisclosure` (the line above `payouts`, or
+`null` for none) to `mountEmbeddedAccount`, and its own `feeDisclosure` to
+`mountMerchantTerms`; the defaults describe Peable's 2% fee. Refund and dispute
+actions go through the platform's
 server. See the [Peable refunds and buyer protection terms](https://oxy.so/transparency/legal/terms/#section-25-heading-5).
 Pass Connect appearance options to match the platform's brand.
 
@@ -1036,3 +1041,47 @@ the payment or Checkout Session. Group multi-seller card carts first and create
 one session per seller. A platform's account status and the seller's payout
 status do not determine whether the seller can charge. Read the seller's card
 capability and handle `account_not_ready` until Stripe enables payments.
+
+### Setting your commission as the application fee
+
+A platform that owns its sellers sets its own commission as the application fee
+of the direct charge, in the same base-unit string as the amount, by
+`application_fee_amount` on a payment or `payment_intent_data.application_fee_amount`
+on a Checkout Session. Omit it and Peable's default fee applies.
+
+```ts
+const commission = (BigInt(amount) * 1000n) / 10000n; // 10%, your rounding
+await peable.checkoutSessions.create({
+  connected_account: seller.id,
+  line_items: [/* one seller's lines */],
+  success_url,
+  payment_intent_data: { application_fee_amount: commission.toString() },
+});
+await peable.paymentIntents.create({
+  amount,
+  rail: 'card',
+  currency: 'EUR',
+  connected_account: seller.id,
+  application_fee_amount: commission.toString(),
+});
+```
+
+- A canonical non-negative integer string, at most the amount; `"0"` takes no
+  fee. A float or a negative amount is `400 parameter_invalid`
+  with `param` naming the field. A fee above the payment is refused at create
+  and, for a session, again when the payer confirms: a quantity change or
+  promotion code that would leave the order below the fee is refused at the edit.
+- It needs `connected_account`, a seller you own and that can charge. A fee
+  without one, for a seller that is not yours, or on the FairCoin rail is
+  refused. A card session is one seller; group a multi-seller cart first.
+- Platforms other than Oxy's own applications set at least Peable's default fee.
+- The payment reports it as `application_fee_amount`, and
+  `application_fee_rate_bps` only while the fee is Peable's default.
+- A refund takes the fee back only when you ask:
+  `refunds.create({ payment_intent, external_ref, amount, refund_application_fee: true })`
+  returns the application fee in proportion to the amount refunded (all of it on a
+  full refund). Without the flag the fee stays with you. Either way the fee and
+  its refunds are listed as `application_fees` and arrive as `application_fee.created`
+  and `application_fee.refunded` events. Refunds, disputes, settlement reads and
+  webhooks for the payment all run on the seller's account; you send nothing
+  extra.
