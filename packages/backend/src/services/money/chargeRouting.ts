@@ -5,7 +5,7 @@ import {
   findAccountForOnboarding,
   findMerchantAccount,
   hasCardHalf,
-  merchantHasSeller,
+  merchantHasCardSeller,
   type CardConnectedAccountRow,
 } from '../../db/accounts/connectedAccountRepository';
 import type { MerchantRow } from '../../db/merchants/merchantRepository';
@@ -207,7 +207,8 @@ export async function decideChargeRouting(
   // seller" (it took every Oxy One checkout down on 2027-01-02, answered 503 by Oxy). Any other
   // first-party merchant that collects for sellers (Mercaria) is a marketplace, and must name one.
   const marketplace =
-    merchant.oxyAppId !== OXY_MERCHANT_APPLICATION_ID && (await merchantHasSeller(db, merchant.id));
+    merchant.oxyAppId !== OXY_MERCHANT_APPLICATION_ID &&
+    (await merchantHasCardSeller(db, merchant.id));
   if (!merchant.firstParty || marketplace || request.connectedAccount) {
     assertLiveMoneyAllowed(merchant, 'a direct card charge', { exemptFirstParty: false });
   }
@@ -231,6 +232,16 @@ export async function decideChargeRouting(
   }
   if (!request.connectedAccount && !marketplace && merchant.firstParty) return null;
   if (!request.connectedAccount && marketplace) {
+    // Which merchant was refused, so a marketplace guard that fires on a merchant nobody meant to be
+    // one (it did on Oxy's own, 2027-01-02) is a line in the logs and not an investigation.
+    console.warn(
+      JSON.stringify({
+        msg: 'Card charge names no seller on a merchant that collects for card sellers',
+        merchant: merchant.publicId,
+        oxyAppId: merchant.oxyAppId,
+        firstParty: merchant.firstParty,
+      }),
+    );
     throw new ChargeRoutingError(
       'Select the seller that owns this payment with connected_account.',
       'connected_account',
