@@ -390,9 +390,16 @@ export async function findMerchantAccount(
 /**
  * Whether this merchant collects for sellers.
  *
- * Any `role = 'seller'` row counts, card or FairCoin, ready or not. That is
- * what separates a first-party marketplace (Mercaria) from Oxy's own sale
- * (Mention Plus, no seller). The merchant's own account is not a seller.
+ * Any `role = 'seller'` row the merchant itself opened counts, card or FairCoin,
+ * ready or not. That is what separates a first-party marketplace (Mercaria)
+ * from Oxy's own sale (Mention Plus, Oxy One, no seller). The merchant's own
+ * account is not a seller.
+ *
+ * A seller a first-party APP SCOPE opened (`app` set: Mention's tip wallets)
+ * is that app's, FairCoin only, and takes no card charge. It does not turn the
+ * merchant into a card marketplace: counting it made every Oxy sale without a
+ * `connected_account` (Oxy One) fail with 409 "Select the seller" as soon as
+ * one creator registered a tip wallet.
  */
 export async function merchantHasSeller(
   db: DatabaseOrTransaction,
@@ -401,7 +408,9 @@ export async function merchantHasSeller(
   const [row] = await db
     .select({ id: connectedAccounts.id })
     .from(connectedAccounts)
-    .where(and(eq(connectedAccounts.merchantId, merchantId), IS_SELLER))
+    .where(
+      and(eq(connectedAccounts.merchantId, merchantId), IS_SELLER, isNull(connectedAccounts.app)),
+    )
     .limit(1);
   return row !== undefined;
 }
