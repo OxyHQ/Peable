@@ -12,6 +12,7 @@ import type { MerchantRow } from '../../db/merchants/merchantRepository';
 import type { PaymentIntentRow } from '../../db/payments/paymentIntentRepository';
 import { getDb } from '../../db/postgres';
 import { isBaseUnitString } from '@peable.to/shared-types';
+import { OXY_MERCHANT_APPLICATION_ID } from '@peable.to/contracts/vocabulary';
 import { defaultApplicationFee } from './defaultApplicationFee';
 import { directChargeBlocker, storedDirectChargeFacts } from './directChargeReadiness';
 import { isAccountHoldingProvider } from '../providers/provider';
@@ -200,7 +201,13 @@ export async function decideChargeRouting(
   request: ChargeRoutingRequest,
 ): Promise<ChargeRouting | null> {
   const db = getDb();
-  const marketplace = await merchantHasSeller(db, merchant.id);
+  // The Oxy merchant sells its own products (Oxy One, Mention Plus) and also hosts sellers (an app
+  // scope's FairCoin wallets, a seller named from Orbit). A charge that names no seller is its own
+  // sale, whatever sellers it hosts: holding one must never turn every Oxy sale into "select the
+  // seller" (it took every Oxy One checkout down on 2027-01-02, answered 503 by Oxy). Any other
+  // first-party merchant that collects for sellers (Mercaria) is a marketplace, and must name one.
+  const marketplace =
+    merchant.oxyAppId !== OXY_MERCHANT_APPLICATION_ID && (await merchantHasSeller(db, merchant.id));
   if (!merchant.firstParty || marketplace || request.connectedAccount) {
     assertLiveMoneyAllowed(merchant, 'a direct card charge', { exemptFirstParty: false });
   }

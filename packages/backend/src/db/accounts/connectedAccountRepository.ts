@@ -390,16 +390,11 @@ export async function findMerchantAccount(
 /**
  * Whether this merchant collects for sellers.
  *
- * Any `role = 'seller'` row the merchant itself opened counts, card or FairCoin,
- * ready or not. That is what separates a first-party marketplace (Mercaria)
- * from Oxy's own sale (Mention Plus, Oxy One, no seller). The merchant's own
- * account is not a seller.
- *
- * A seller a first-party APP SCOPE opened (`app` set: Mention's tip wallets)
- * is that app's, FairCoin only, and takes no card charge. It does not turn the
- * merchant into a card marketplace: counting it made every Oxy sale without a
- * `connected_account` (Oxy One) fail with 409 "Select the seller" as soon as
- * one creator registered a tip wallet.
+ * Any `role = 'seller'` row counts, card or FairCoin, ready or not. That is
+ * what separates a first-party marketplace (Mercaria) from a merchant that
+ * only sells its own goods. The merchant's own account is not a seller. The
+ * Oxy merchant hosts sellers and still sells its own goods, so charge routing
+ * does not ask this of it (`decideChargeRouting`).
  */
 export async function merchantHasSeller(
   db: DatabaseOrTransaction,
