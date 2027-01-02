@@ -36,7 +36,7 @@ import { getDb } from '../db/postgres';
 import { createCheckoutSessionPayerLimit } from '../lib/checkoutSessionPayerLimit';
 import { expandObjects, parseExpand } from '../lib/expand';
 import { sendAppScopeForbidden, sendError, sendValidationError, wrap } from '../lib/http';
-import { type AppScope, accountInScope, inScope } from '../lib/appScope';
+import { type AppScope, inScope } from '../lib/appScope';
 import { checkoutSessionsInScope, pricesInScope, rowInScope } from '../db/appScope';
 import { checkoutSessions, prices } from '../db/schema';
 import { findPriceForMerchant } from '../db/catalog/priceRepository';
@@ -130,8 +130,8 @@ type CreateCheckoutSessionBody = z.output<typeof createCheckoutSessionParams>;
  * scope does not see — an inline `product_data`, a coupon. A line outside the
  * scope answers what an unknown price or product answers.
  *
- * The one seller it may name is its OWN: a connected account named under its
- * prefix (`accountRefPrefix`), paid in FairCoin only, straight to the seller's
+ * The one seller it may name is its OWN: a connected account it opened
+ * (`connected_accounts.app`), paid in FairCoin only, straight to the seller's
  * own wallet — the session's whole order is on behalf of that seller, with no
  * fee, so nothing passes through the merchant. Another scope's seller answers
  * what an unknown account answers.
@@ -154,7 +154,7 @@ async function refusedOutsideScope(
   };
   if (body.connected_account !== undefined) {
     const seller = await findAccountByPublicId(getDb(), merchant.id, body.connected_account);
-    if (!seller || !accountInScope(seller.externalRef, scope)) {
+    if (!seller || !inScope(seller.app, scope)) {
       throw new CheckoutError(
         400,
         'resource_missing',

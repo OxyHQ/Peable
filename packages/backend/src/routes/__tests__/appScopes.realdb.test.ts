@@ -31,6 +31,8 @@ import type { RequestHandler } from 'express';
 import type { OxyAuthRequest, ServiceApp } from '@oxy.so/core/server';
 import { OXY_MERCHANT_APPLICATION_ID } from '@peable.to/contracts/vocabulary';
 import { createGateway, type Gateway } from '../../server';
+import { recordEvent } from '../../services/events';
+import { webhookDeliveries } from '../../db/schema';
 import { createDashboardRouter } from '../dashboard';
 import { requestIdMiddleware } from '../../lib/requestId';
 import { stubOxyAccess } from '../../__tests__/helpers/oxyAccessStub';
@@ -39,6 +41,7 @@ import {
   resetGatewayTables,
   seedMerchant,
   useGatewayDatabase,
+  gatewayDb,
 } from '../../__tests__/helpers/gatewayTestDatabase';
 
 setDefaultTimeout(30_000);
@@ -111,6 +114,7 @@ let gateway: Gateway | undefined;
 let baseUrl = '';
 let dashboardServer: Server | undefined;
 let dashboardUrl = '';
+let oxyMerchant: { id: string } | undefined;
 
 const stubRequireMerchant: RequestHandler = (req, _res, next) => {
   const caller =
@@ -193,6 +197,16 @@ async function plan(
   return { product, price };
 }
 
+/** Open a FairCoin seller named `ref` as `caller`. */
+const open = (caller: Caller, ref: string, extra: Json = {}) =>
+  call(
+    caller,
+    'POST',
+    '/v1/connected_accounts',
+    { external_ref: ref, faircoin: { network: 'testnet', oxy_user_id: 'creator-1' }, ...extra },
+    { 'Idempotency-Key': `open-${caller}-${ref}` },
+  );
+
 useGatewayDatabase();
 
 beforeAll(() => {
@@ -232,7 +246,7 @@ afterAll(() => {
 describe.skipIf(!POSTGRES_TESTS_ENABLED)('app scopes on the Oxy merchant (ADR 0027 D2)', () => {
   beforeEach(async () => {
     await resetGatewayTables();
-    await seedMerchant({
+    oxyMerchant = await seedMerchant({
       oxyAppId: OXY_MERCHANT_APPLICATION_ID,
       environment: 'development',
       firstParty: true,
@@ -298,8 +312,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('app scopes on the Oxy merchant (ADR 00
         ['GET', '/v1/tax/settings'],
         ['GET', '/v1/billing_settings'],
         ['POST', '/v1/billing_settings', { catalog_review: { required: false } }],
-        ['GET', '/v1/webhook_endpoints'],
-        ['POST', '/v1/webhook_endpoints', { url: 'https://gemies.ai/hook', enabled_events: ['*'] }],
+        ['GET', '/v1/webhook_deliveries'],
         ['GET', '/v1/merchants/me'],
         ['GET', '/v1/payment_intents'],
         ['GET', '/v1/charges/search?query=created>0'],
@@ -835,15 +848,6 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('app scopes on the Oxy merchant (ADR 00
   });
 
   describe('connected accounts: FairCoin sellers of a scope', () => {
-    const open = (caller: Caller, ref: string, extra: Json = {}) =>
-      call(
-        caller,
-        'POST',
-        '/v1/connected_accounts',
-        { external_ref: ref, faircoin: { network: 'testnet', oxy_user_id: 'creator-1' }, ...extra },
-        { 'Idempotency-Key': `open-${caller}-${ref}` },
-      );
-
     test('a scope opens FairCoin sellers under its own prefix on the Oxy merchant, and no other', async () => {
       const made = await open('mention', 'mention:creator-1');
       expect(made.status).toBe(201);
@@ -928,6 +932,45 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('app scopes on the Oxy merchant (ADR 00
       expect(link.json.url).toEqual(expect.any(String));
     });
 
+    test("a prefix is a name, not an owner: a seller the merchant named `mention:…` is not the app's", async () => {
+      // The merchant's own credential names refs freely, this prefix included.
+      const legacy = (await open('oxy', 'mention:legacy')).json;
+      const mine = (await open('mention', 'mention:creator-1')).json;
+      expect(legacy.external_ref).toBe('mention:legacy');
+
+      expect(ids(await ok('mention', 'GET', '/v1/connected_accounts'))).toEqual([mine.id]);
+      for (const path of [
+        `/v1/connected_accounts/${legacy.id}`,
+        '/v1/connected_accounts/by_ref/mention:legacy',
+      ]) {
+        expect((await call('mention', 'GET', path)).status).toBe(404);
+      }
+      // It cannot adopt it by naming it again, nor name it on a checkout.
+      const adopt = await open('mention', 'mention:legacy');
+      expect([adopt.status, adopt.json.error?.type]).toEqual([409, 'invalid_request_error']);
+      const product = await ok('mention', 'POST', '/v1/products', { name: 'Mention tip' });
+      const checkout = await call(
+        'mention',
+        'POST',
+        '/v1/checkout_sessions',
+        {
+          mode: 'payment',
+          ui_mode: 'embedded',
+          line_items: [
+            {
+              quantity: 1,
+              price_data: { currency: 'FAIR', unit_amount: '500000000', product: product.id },
+            },
+          ],
+          payment_method_types: ['faircoin'],
+          connected_account: legacy.id,
+        },
+        { 'Idempotency-Key': 'legacy-checkout' },
+      );
+      refused(checkout, 400, 'resource_missing');
+      expect(checkout.json.error.param).toBe('connected_account');
+    });
+
     test("a checkout names only its own scope's seller, in FairCoin only", async () => {
       const product = await ok('mention', 'POST', '/v1/products', { name: 'Mention tip' });
       const mine = (await open('mention', 'mention:creator-1')).json;
@@ -973,6 +1016,95 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('app scopes on the Oxy merchant (ADR 00
         403,
         'app_scope_forbidden',
       );
+    });
+  });
+
+  describe('webhook endpoints: an app hears only its own sellers', () => {
+    const hook = (caller: Caller, url: string) =>
+      call(
+        caller,
+        'POST',
+        '/v1/webhook_endpoints',
+        { url, enabled_events: ['*'] },
+        { 'Idempotency-Key': `hook-${caller}-${url}` },
+      );
+    const event = (account: string) =>
+      recordEvent(gatewayDb(), {
+        merchantId: (oxyMerchant as { id: string }).id,
+        type: 'connected_account.updated',
+        object: { id: account, object: 'connected_account' } as never,
+        account,
+      });
+    const deliveredTo = async (): Promise<string[]> =>
+      (await gatewayDb().select({ url: webhookDeliveries.url }).from(webhookDeliveries))
+        .map((row) => row.url)
+        .sort();
+
+    test('is recorded under the scope, shows its secret once, and is confined to it', async () => {
+      const made = await hook('mention', 'https://mention.org/webhooks/peable/tips');
+      expect(made.status).toBe(200);
+      expect(made.json.secret).toMatch(/^whsec_/);
+      const other = (await hook('gemies', 'https://gemies.ai/hook')).json;
+
+      expect(ids(await ok('mention', 'GET', '/v1/webhook_endpoints'))).toEqual([made.json.id]);
+      expect(ids(await ok('gemies', 'GET', '/v1/webhook_endpoints'))).toEqual([other.id]);
+      expect(ids(await ok('oxy', 'GET', '/v1/webhook_endpoints'))).toEqual(
+        [made.json.id, other.id].sort(),
+      );
+      const mine = await ok('mention', 'GET', `/v1/webhook_endpoints/${made.json.id}`);
+      expect(mine.secret).toBeUndefined();
+
+      for (const [method, path, body] of [
+        ['GET', `/v1/webhook_endpoints/${other.id}`],
+        ['POST', `/v1/webhook_endpoints/${other.id}`, { disabled: true }],
+        ['DELETE', `/v1/webhook_endpoints/${other.id}`],
+        ['POST', `/v1/webhook_endpoints/${other.id}/roll_secret`, {}],
+        ['POST', `/v1/webhook_endpoints/${other.id}/test`, {}],
+      ] as [string, string, unknown?][]) {
+        const answer = await call('mention', method, path, body, {
+          'Idempotency-Key': `x-${method}-${path}`,
+        });
+        expect(`${method} ${path} → ${answer.status}`).toBe(`${method} ${path} → 404`);
+      }
+      // Untouched by the attempts.
+      expect((await ok('gemies', 'GET', `/v1/webhook_endpoints/${other.id}`)).status).toBe(
+        'enabled',
+      );
+    });
+
+    test("an app's endpoint is sent its own sellers' events only; the merchant's own endpoint hears all", async () => {
+      await hook('mention', 'https://mention.org/webhooks/peable/tips');
+      await hook('gemies', 'https://gemies.ai/hook');
+      await hook('oxy', 'https://oxy.so/hook');
+      const mine = (await open('mention', 'mention:creator-1')).json;
+      const theirs = (await open('gemies', 'gemies:creator-1')).json;
+
+      await event(mine.id);
+      expect(await deliveredTo()).toEqual([
+        'https://mention.org/webhooks/peable/tips',
+        'https://oxy.so/hook',
+      ]);
+      await event(theirs.id);
+      expect(await deliveredTo()).toEqual([
+        'https://gemies.ai/hook',
+        'https://mention.org/webhooks/peable/tips',
+        'https://oxy.so/hook',
+        'https://oxy.so/hook',
+      ]);
+      // A seller only NAMED under the prefix is not the app's: its events stay the merchant's.
+      const legacy = (await open('oxy', 'mention:legacy')).json;
+      const before = (await deliveredTo()).length;
+      await event(legacy.id);
+      expect(await deliveredTo()).toHaveLength(before + 1);
+      expect((await deliveredTo()).filter((url) => url === 'https://oxy.so/hook')).toHaveLength(3);
+      // An event about no seller reaches only the merchant's own endpoint.
+      await recordEvent(gatewayDb(), {
+        merchantId: (oxyMerchant as { id: string }).id,
+        type: 'customer.created',
+        object: { id: 'cus_x', object: 'customer' } as never,
+      });
+      expect((await deliveredTo()).filter((url) => url === 'https://oxy.so/hook')).toHaveLength(4);
+      expect((await deliveredTo()).filter((url) => url !== 'https://oxy.so/hook')).toHaveLength(2);
     });
   });
 

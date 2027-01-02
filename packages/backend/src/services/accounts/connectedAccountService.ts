@@ -203,6 +203,8 @@ export type EnsureAccountInput = {
   readonly environment: MerchantEnvironment;
   /** The MERCHANT's own id for this seller. The address, and the idempotency. */
   readonly externalRef: string;
+  /** A first-party app scope opening the seller for itself (ADR 0027 D2a): recorded as its owner. */
+  readonly app?: string | null;
 } & (
   | { readonly card: CardHalfRequest; readonly faircoin?: FaircoinHalfRequest }
   | { readonly card?: undefined; readonly faircoin: FaircoinHalfRequest }
@@ -272,6 +274,7 @@ export async function ensureConnectedAccount(
     publicId: newId('ca'),
     merchantId: input.merchantId,
     externalRef: input.externalRef,
+    app: input.app ?? null,
   };
   const inserted = await db.transaction(async (tx) => {
     if (!card) return faircoin ? insertConnectedAccount(tx, { ...base, faircoin }) : null;
@@ -354,6 +357,13 @@ async function completeHalves(
   existing: ConnectedAccountRow,
   input: EnsureAccountInput,
 ): Promise<ConnectedAccountRow> {
+  // An app scope converges only on a seller it opened: the same ref held by
+  // another owner is not its account to complete (ADR 0027 D2a).
+  if (input.app != null && existing.app !== input.app) {
+    throw new AccountConflictError(
+      'this external_ref already names an account that this app did not open',
+    );
+  }
   const db = getDb();
   let account = existing;
 

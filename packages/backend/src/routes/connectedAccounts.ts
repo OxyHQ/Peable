@@ -52,7 +52,7 @@ import {
   wrap,
   requireScope,
 } from '../lib/http';
-import { type AppScope, accountInScope, accountRefPrefix } from '../lib/appScope';
+import { type AppScope, accountRefPrefix, inScope } from '../lib/appScope';
 import { sendMoneyRefusal } from '../lib/moneyHttp';
 import { idempotent } from '../lib/idempotency';
 import { toUnix } from '../lib/time';
@@ -83,7 +83,7 @@ async function sellerOf(req: Request, res: Response, merchant: MerchantRow, scop
   if (!accountId) return null;
   const found = await findAccountByPublicId(getDb(), merchant.id, accountId);
   // Another scope's seller is a 404, as another merchant's is (ADR 0027 D2).
-  const account = found && accountInScope(found.externalRef, scope) ? found : null;
+  const account = found && inScope(found.app, scope) ? found : null;
   if (!account) {
     sendError(res, 404, 'invalid_request_error', 'connected account not found');
     return null;
@@ -137,7 +137,7 @@ export async function createConnectedAccountCore(
   }
   if (scope !== null) {
     // A first-party app's sellers are FairCoin-only, paid straight to the seller's own Peable wallet with no
-    // acquirer and no fee, and named under the app's own prefix (`accountRefPrefix`).
+    // acquirer and no fee, and named under the app's own prefix (`accountRefPrefix`), and recorded as its own (`app`).
     if (parsed.data.country !== undefined || parsed.data.business_type !== undefined) {
       sendAppScopeForbidden(
         res,
@@ -183,6 +183,7 @@ export async function createConnectedAccountCore(
     merchantId: merchant.id,
     environment: merchant.environment,
     externalRef: parsed.data.external_ref,
+    ...(scope === null ? {} : { app: scope }),
   };
   // The schema already refuses a body with neither half; this is that same
   // fact said to the type checker, rather than asserted past it.
@@ -226,15 +227,10 @@ export async function answerConnectedAccountList(
     // confirms that the account exists.
     cursor: async (publicId) => {
       const found = await findAccountByPublicId(db, merchant.id, publicId);
-      return found && accountInScope(found.externalRef, scope) ? found.id : null;
+      return found && inScope(found.app, scope) ? found.id : null;
     },
     fetch: (page) =>
-      listAccountsForMerchant(
-        db,
-        merchant.id,
-        page,
-        scope === null ? undefined : accountRefPrefix(scope),
-      ),
+      listAccountsForMerchant(db, merchant.id, page, scope === null ? undefined : scope),
     serialize: toConnectedAccountDTO,
   });
 }
@@ -265,7 +261,7 @@ export async function retrieveConnectedAccountByRef(
   }
 
   const found = await findAccountByExternalRef(getDb(), merchant.id, externalRef);
-  const account = found && accountInScope(found.externalRef, scope) ? found : null;
+  const account = found && inScope(found.app, scope) ? found : null;
   if (!account) {
     sendError(res, 404, 'invalid_request_error', 'connected account not found');
     return;

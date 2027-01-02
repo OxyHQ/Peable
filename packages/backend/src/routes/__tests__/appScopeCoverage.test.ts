@@ -63,13 +63,21 @@ const CONFINED: Readonly<Record<string, string>> = {
   'POST /v1/checkout_sessions':
     'every line a price or price_data product of the scope; no product_data or coupon; the only seller is its own, FairCoin only',
   'POST /v1/connected_accounts':
-    'FairCoin only, named under the scope prefix (accountRefPrefix); never a card half',
-  'GET /v1/connected_accounts': 'lists only sellers named under the scope prefix',
-  'GET /v1/connected_accounts/by_ref/:externalRef': 'a seller outside the scope prefix is a 404',
-  'GET /v1/connected_accounts/:accountId': 'a seller outside the scope prefix is a 404',
-  'POST /v1/connected_accounts/:accountId/refresh': 'a seller outside the scope prefix is a 404',
+    'FairCoin only, named under the scope prefix and recorded as its own (connected_accounts.app); never a card half',
+  'GET /v1/connected_accounts': 'lists only the sellers the scope opened (connected_accounts.app)',
+  'GET /v1/connected_accounts/by_ref/:externalRef': 'a seller the scope did not open is a 404',
+  'GET /v1/connected_accounts/:accountId': 'a seller the scope did not open is a 404',
+  'POST /v1/connected_accounts/:accountId/refresh': 'a seller the scope did not open is a 404',
   'POST /v1/connected_accounts/:accountId/account_links':
-    'a seller outside the scope prefix is a 404',
+    'a seller the scope did not open is a 404',
+  'POST /v1/webhook_endpoints':
+    'recorded under the scope (webhook_endpoints.app); sent only the events of its own sellers',
+  'GET /v1/webhook_endpoints': 'lists only the endpoints of the scope',
+  'GET /v1/webhook_endpoints/:id': 'an endpoint of another scope is a 404',
+  'POST /v1/webhook_endpoints/:id': 'an endpoint of another scope is a 404',
+  'DELETE /v1/webhook_endpoints/:id': 'an endpoint of another scope is a 404',
+  'POST /v1/webhook_endpoints/:id/roll_secret': 'an endpoint of another scope is a 404',
+  'POST /v1/webhook_endpoints/:id/test': 'an endpoint of another scope is a 404',
   'GET /v1/checkout_sessions/:id': 'a session with a line outside the scope is a 404',
   'POST /v1/checkout_sessions/:id/expire': 'a session with a line outside the scope is a 404',
   'POST /v1/checkout_sessions/:id/withdraw': 'a session with a line outside the scope is a 404',

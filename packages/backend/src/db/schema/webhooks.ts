@@ -68,6 +68,11 @@ export const webhookEndpoints = pgTable(
     /** Event types delivered here; `*` is every type. Never empty. */
     enabledEvents: text().array().notNull(),
     metadata: jsonb().$type<Record<string, string>>().notNull().default(sql`'{}'::jsonb`),
+    /**
+     * The first-party app scope that registered it (ADR 0027 D8), set from the caller's scope at create and never
+     * changed; null for the merchant's own. A scoped endpoint is delivered only the events of its app's sellers.
+     */
+    app: text(),
     /** The wire version events are rendered with for this endpoint. */
     apiVersion: text().notNull(),
     secret: text().notNull(),

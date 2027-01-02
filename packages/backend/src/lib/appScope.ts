@@ -59,17 +59,13 @@ export function scopedIdempotencyKey(scope: string, key: string): string {
 }
 
 /**
- * The name a scoped app gives its connected accounts (ADR 0027 D2): every
- * `external_ref` starts with `<app>:`. The Oxy merchant is shared by every app
- * scope, so the name is what says whose a seller is, with no column: a scope
- * creates only under its own prefix and sees only what carries it, and two apps
- * cannot collide on a ref because no two slugs share a prefix.
+ * The name a scoped app gives its connected accounts (ADR 0027 D2a): every
+ * `external_ref` it opens starts with `<app>:`. This is a NAMING rule, not the
+ * ownership record: refs are unique per merchant and every app scope shares the
+ * Oxy merchant, so a prefix keeps two apps (and the merchant's own credential,
+ * which names freely) from colliding on a ref. Whose a seller is lives in
+ * `connected_accounts.app`, set from the verified scope at the insert.
  */
 export function accountRefPrefix(scope: string): string {
   return `${scope}:`;
-}
-
-/** Whether a connected account named `externalRef` is visible in `scope`. */
-export function accountInScope(externalRef: string | null, scope: AppScope): boolean {
-  return scope === null || externalRef?.startsWith(accountRefPrefix(scope)) === true;
 }

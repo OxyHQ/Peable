@@ -34,13 +34,14 @@ import {
   toWebhookEndpointWithSecretDTO,
 } from '../lib/serialize';
 import {
-  requireAuthenticated,
+  requireAuthenticatedInAppScope,
   sendError,
   sendValidationError,
   wrap,
   requireScope,
 } from '../lib/http';
-import { resolveMerchant } from './paymentIntents';
+import { resolveScopedMerchant } from './paymentIntents';
+import type { AppScope } from '../lib/appScope';
 
 /**
  * `/v1/webhook_endpoints` (ADR 0014 D4) — where a merchant's events are sent.
@@ -95,6 +96,7 @@ export async function createWebhookEndpoint(
   req: Request,
   res: Response,
   merchant: MerchantRow,
+  scope: AppScope = null,
 ): Promise<void> {
   const parsed = createWebhookEndpointParams.safeParse(req.body ?? {});
   if (!parsed.success) {
@@ -112,6 +114,7 @@ export async function createWebhookEndpoint(
     description: body.description,
     enabledEvents: body.enabled_events,
     metadata: body.metadata ?? {},
+    app: scope,
     apiVersion: PEABLE_API_VERSION,
     secret,
   });
@@ -135,6 +138,7 @@ export async function retrieveWebhookEndpoint(
   res: Response,
   merchant: MerchantRow,
   surface: QuerySurface = 'api',
+  scope: AppScope = null,
 ): Promise<void> {
   const id = idParam(req, res);
   if (!id) return;
@@ -142,7 +146,7 @@ export async function retrieveWebhookEndpoint(
   if (!query) return;
   const expand = parseExpand(res, 'webhook_endpoint', query.expand, { list: false });
   if (!expand) return;
-  const endpoint = await findEndpointForMerchant(getDb(), id, merchant.id);
+  const endpoint = await findEndpointForMerchant(getDb(), id, merchant.id, scope);
   if (!endpoint) {
     sendNotFound(res);
     return;
@@ -158,6 +162,7 @@ export async function answerWebhookEndpointList(
   res: Response,
   merchant: MerchantRow,
   surface: QuerySurface = 'api',
+  scope: AppScope = null,
 ): Promise<void> {
   const query = parseQuery(req, res, listQueries[surface]);
   if (!query) return;
@@ -167,8 +172,8 @@ export async function answerWebhookEndpointList(
     type: 'webhook_endpoint',
     merchantId: merchant.id,
     cursor: async (publicId) =>
-      (await findEndpointForMerchant(db, publicId, merchant.id))?.id ?? null,
-    fetch: (page) => listEndpointsForMerchant(db, { merchantId: merchant.id, page }),
+      (await findEndpointForMerchant(db, publicId, merchant.id, scope))?.id ?? null,
+    fetch: (page) => listEndpointsForMerchant(db, { merchantId: merchant.id, page, scope }),
     serialize: (row) => toWebhookEndpointDTO(row),
   });
 }
@@ -178,6 +183,7 @@ export async function updateWebhookEndpoint(
   req: Request,
   res: Response,
   merchant: MerchantRow,
+  scope: AppScope = null,
 ): Promise<void> {
   const id = idParam(req, res);
   if (!id) return;
@@ -193,7 +199,7 @@ export async function updateWebhookEndpoint(
   // a `url` that passes).
   let url = body.url;
   if (url === undefined && body.disabled === false) {
-    const existing = await findEndpointForMerchant(getDb(), id, merchant.id);
+    const existing = await findEndpointForMerchant(getDb(), id, merchant.id, scope);
     if (!existing) {
       sendNotFound(res);
       return;
@@ -202,13 +208,19 @@ export async function updateWebhookEndpoint(
   }
   if (url !== undefined && refuseUrl(res, url, merchant)) return;
 
-  const updated = await updateEndpoint(getDb(), id, merchant.id, {
-    url: body.url,
-    enabledEvents: body.enabled_events,
-    disabled: body.disabled,
-    description: body.description === undefined ? undefined : body.description || null,
-    metadata: body.metadata,
-  });
+  const updated = await updateEndpoint(
+    getDb(),
+    id,
+    merchant.id,
+    {
+      url: body.url,
+      enabledEvents: body.enabled_events,
+      disabled: body.disabled,
+      description: body.description === undefined ? undefined : body.description || null,
+      metadata: body.metadata,
+    },
+    scope,
+  );
   if (updated === 'missing') {
     sendNotFound(res);
     return;
@@ -235,10 +247,11 @@ export async function deleteWebhookEndpoint(
   req: Request,
   res: Response,
   merchant: MerchantRow,
+  scope: AppScope = null,
 ): Promise<void> {
   const id = idParam(req, res);
   if (!id) return;
-  const deleted = await deleteEndpoint(getDb(), id, merchant.id);
+  const deleted = await deleteEndpoint(getDb(), id, merchant.id, scope);
   if (!deleted) {
     sendNotFound(res);
     return;
@@ -256,6 +269,7 @@ export async function rollWebhookEndpointSecret(
   req: Request,
   res: Response,
   merchant: MerchantRow,
+  scope: AppScope = null,
 ): Promise<void> {
   const id = idParam(req, res);
   if (!id) return;
@@ -266,10 +280,16 @@ export async function rollWebhookEndpointSecret(
   }
   const seconds = parsed.data.expires_in_seconds ?? 0;
   const secret = generateWebhookSecret();
-  const rolled = await rollEndpointSecret(getDb(), id, merchant.id, {
-    secret,
-    previousExpiresAt: seconds > 0 ? new Date(Date.now() + seconds * 1000) : null,
-  });
+  const rolled = await rollEndpointSecret(
+    getDb(),
+    id,
+    merchant.id,
+    {
+      secret,
+      previousExpiresAt: seconds > 0 ? new Date(Date.now() + seconds * 1000) : null,
+    },
+    scope,
+  );
   if (!rolled) {
     sendNotFound(res);
     return;
@@ -289,11 +309,12 @@ export async function sendWebhookEndpointTest(
   res: Response,
   merchant: MerchantRow,
   deps: { safeFetch?: SafeFetchFn | undefined } = {},
+  scope: AppScope = null,
 ): Promise<void> {
   const id = idParam(req, res);
   if (!id) return;
   const db = getDb();
-  const endpoint = await findEndpointForMerchant(db, id, merchant.id);
+  const endpoint = await findEndpointForMerchant(db, id, merchant.id, scope);
   if (!endpoint) {
     sendNotFound(res);
     return;
@@ -326,21 +347,35 @@ export function createWebhookEndpointsRouter(deps: {
 }): Router {
   const { requireMerchant, safeFetch } = deps;
   const router = Router();
-  const read = [requireMerchant, requireAuthenticated, requireScope('payments:read')];
-  const write = [requireMerchant, requireAuthenticated, requireScope('payments:write')];
+  // Every route confines a first-party app's scope to its own endpoints (ADR
+  // 0027 D8): `resolveScopedMerchant` hands the handler the scope.
+  const read = [requireMerchant, requireAuthenticatedInAppScope, requireScope('payments:read')];
+  const write = [requireMerchant, requireAuthenticatedInAppScope, requireScope('payments:write')];
 
   const withMerchant = (
-    handler: (req: Request, res: Response, merchant: MerchantRow) => Promise<void>,
+    handler: (req: Request, res: Response, merchant: MerchantRow, scope: AppScope) => Promise<void>,
   ) =>
     wrap(async (req, res) => {
-      const merchant = await resolveMerchant(req, res);
-      if (!merchant) return;
-      await handler(req, res, merchant);
+      const resolved = await resolveScopedMerchant(req, res);
+      if (!resolved) return;
+      await handler(req, res, resolved.merchant, resolved.scope);
     });
 
   router.post('/v1/webhook_endpoints', ...write, idempotent, withMerchant(createWebhookEndpoint));
-  router.get('/v1/webhook_endpoints', ...read, withMerchant(answerWebhookEndpointList));
-  router.get('/v1/webhook_endpoints/:id', ...read, withMerchant(retrieveWebhookEndpoint));
+  router.get(
+    '/v1/webhook_endpoints',
+    ...read,
+    withMerchant((req, res, merchant, scope) =>
+      answerWebhookEndpointList(req, res, merchant, 'api', scope),
+    ),
+  );
+  router.get(
+    '/v1/webhook_endpoints/:id',
+    ...read,
+    withMerchant((req, res, merchant, scope) =>
+      retrieveWebhookEndpoint(req, res, merchant, 'api', scope),
+    ),
+  );
   router.post(
     '/v1/webhook_endpoints/:id',
     ...write,
@@ -360,8 +395,8 @@ export function createWebhookEndpointsRouter(deps: {
     '/v1/webhook_endpoints/:id/test',
     ...write,
     idempotent,
-    withMerchant((req, res, merchant) =>
-      sendWebhookEndpointTest(req, res, merchant, { safeFetch }),
+    withMerchant((req, res, merchant, scope) =>
+      sendWebhookEndpointTest(req, res, merchant, { safeFetch }, scope),
     ),
   );
   return router;
