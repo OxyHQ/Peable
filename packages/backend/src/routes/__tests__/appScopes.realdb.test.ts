@@ -304,6 +304,8 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('app scopes on the Oxy merchant (ADR 00
         ['GET', '/v1/merchants/me'],
         ['GET', '/v1/payment_intents'],
         ['GET', '/v1/charges/search?query=created>0'],
+        ['GET', '/v1/refunds'],
+        ['POST', '/v1/refunds/re_x', { metadata: {} }],
         ['POST', '/v1/customers', { email: 'a@example.test' }],
         ['GET', '/v1/coupons'],
         ['GET', '/v1/entitlements/features'],

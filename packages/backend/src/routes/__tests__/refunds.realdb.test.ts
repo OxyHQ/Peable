@@ -63,9 +63,11 @@ mock.module('../../services/providers/registry', () => ({
 }));
 
 const { createRefundsRouter } = await import('../refunds');
-const { insertPaymentIntent, linkProviderObject, updateIntentState } = await import(
-  '../../db/payments/paymentIntentRepository'
-);
+const { OXY_MERCHANT_APPLICATION_ID } = await import('@peable.to/contracts/vocabulary');
+const { insertProduct } = await import('../../db/catalog/productRepository');
+const { insertCheckoutSession } = await import('../../db/payments/checkoutSessionRepository');
+const { findIntentForMerchant, insertPaymentIntent, linkProviderObject, updateIntentState } =
+  await import('../../db/payments/paymentIntentRepository');
 const { gatewayDb, seedMerchant, useGatewayDatabase } = await import(
   '../../__tests__/helpers/gatewayTestDatabase'
 );
@@ -78,6 +80,8 @@ let otherMerchant: Merchant;
 let server: Server | undefined;
 let baseUrl = '';
 let actingApp = '';
+/** The app scope the caller's verified commerce declaration names, if any (ADR 0027 D2). */
+let actingScope: string | undefined;
 let counter = 0;
 
 async function call(
@@ -97,12 +101,12 @@ async function call(
   };
 }
 
-async function settledIntent(amount: string): Promise<string> {
+async function settledIntent(amount: string, owner = merchant): Promise<string> {
   counter += 1;
   const publicId = `pi_route_refund_${String(counter)}`;
   const intent = await insertPaymentIntent(gatewayDb(), {
     publicId,
-    merchantId: merchant.id,
+    merchantId: owner.id,
     rail: 'card',
     amount,
     currency: 'EUR',
@@ -142,7 +146,10 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('the refund API', () => {
         ownerAccountId: 'acct_refunds',
         environment: 'development',
         tier: 'external',
-      };
+        ...(actingScope === undefined
+          ? {}
+          : { authority: 'first_party', commerce: { merchant: 'oxy', app: actingScope } }),
+      } as OxyAuthRequest['serviceApp'];
       next();
     };
 
@@ -156,6 +163,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('the refund API', () => {
   beforeEach(() => {
     providerCalls.length = 0;
     actingApp = merchant.oxyAppId;
+    actingScope = undefined;
   });
 
   afterAll(async () => {
@@ -302,5 +310,99 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('the refund API', () => {
     // tells a caller whether another merchant's `pi_…` is real.
     expect(refund.status).toBe(404);
     expect(list.status).toBe(404);
+  });
+
+  /**
+   * Every first-party app shares the Oxy merchant (ADR 0027 D2): without the
+   * scope check one app could return another app's payments.
+   */
+  test('an app scope refunds only the payments of its own orders', async () => {
+    const oxy = await seedMerchant({ oxyAppId: OXY_MERCHANT_APPLICATION_ID, firstParty: true });
+    const orderOf = async (app: string): Promise<string> => {
+      const pi = await settledIntent('1000', oxy);
+      const intent = await findIntentForMerchant(gatewayDb(), pi, oxy.id);
+      const product = await insertProduct(gatewayDb(), {
+        publicId: `prod_${app}`,
+        merchantId: oxy.id,
+        active: true,
+        name: app,
+        description: null,
+        images: [],
+        metadata: {},
+        taxCode: null,
+        unitLabel: null,
+        url: null,
+        statementDescriptor: null,
+        marketingFeatures: [],
+        app,
+      });
+      await insertCheckoutSession(gatewayDb(), {
+        publicId: `cs_${app}`,
+        merchantId: oxy.id,
+        oxyAppId: oxy.oxyAppId,
+        environment: 'development',
+        paymentIntentId: intent?.id,
+        amount: '1000',
+        currency: 'EUR',
+        rail: 'card',
+        network: null,
+        metadata: {},
+        lineItems: [
+          {
+            priceId: null,
+            productId: product.id,
+            description: app,
+            images: [],
+            taxCode: null,
+            taxBehavior: 'inclusive',
+            currency: 'EUR',
+            price: {
+              billingScheme: 'per_unit',
+              unitAmount: '1000',
+              tiers: null,
+              tiersMode: null,
+              transformQuantity: null,
+              recurring: null,
+            },
+            quantity: 1,
+            adjustable: null,
+            amountSubtotal: '1000',
+            amountDiscount: '0',
+            amountTax: '0',
+            amountTotal: '1000',
+          },
+        ],
+      });
+      return pi;
+    };
+    const mine = await orderOf('mention');
+    const theirs = await orderOf('gemies');
+    const unattached = await settledIntent('1000', oxy);
+    const refund = (payment_intent: string, external_ref: string) =>
+      call('POST', '/v1/refunds', { payment_intent, external_ref, amount: '400' });
+
+    actingScope = 'gemies';
+    const other = await refund(theirs, 'theirs');
+    expect(other.status).toBe(201);
+
+    actingApp = 'app_mention';
+    actingScope = 'mention';
+    const created = await refund(mine, 'mine');
+    expect(created.status).toBe(201);
+    expect((await refund(mine, 'mine')).status).toBe(200);
+    expect((await call('GET', `/v1/refunds/${String(created.json.id)}`)).json.payment_intent).toBe(
+      mine,
+    );
+
+    providerCalls.length = 0;
+    expect((await refund(theirs, 'stolen')).status).toBe(404);
+    expect((await refund(unattached, 'loose')).status).toBe(404);
+    expect((await call('GET', `/v1/refunds/${String(other.json.id)}`)).status).toBe(404);
+    // Another app's reference is refused, never answered with its refund.
+    const collision = await refund(mine, 'theirs');
+    expect(collision.status).toBe(400);
+    expect(JSON.stringify(collision.json)).not.toContain(String(other.json.id));
+    expect((await call('GET', '/v1/refunds')).status).toBe(403);
+    expect(providerCalls).toHaveLength(0);
   });
 });
