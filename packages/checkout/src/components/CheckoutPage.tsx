@@ -345,7 +345,16 @@ export function CheckoutPage({
       : null;
   const label = submitLabel(session, t, locale);
   const appearance = providerAppearance(session.branding, appearanceOverride);
-  const taxFailed = taxOn && session.automatic_tax.status === 'failed';
+  // A failed calculation is the payer's to fix only once they have given an address to fail on.
+  // Priced on the country alone (most countries need a postcode too), the provider answers
+  // `failed` for an address that is simply not finished; that is a request for the rest of it,
+  // never an error about an address nobody has entered.
+  const addressGiven = Boolean(priced?.postal_code || priced?.line1);
+  const taxFailed = taxOn && session.automatic_tax.status === 'failed' && addressGiven;
+  const taxNeedsAddress =
+    taxOn &&
+    (session.automatic_tax.status === 'requires_location_inputs' ||
+      (session.automatic_tax.status === 'failed' && !addressGiven));
   // The price and the button wait for the tax: never shown before it is known.
   const taxReady = !taxOn || (session.automatic_tax.status === 'complete' && !pricing);
   const cancelLink = session.cancel_url ? (
@@ -440,10 +449,7 @@ export function CheckoutPage({
                     onChange={setMethod}
                   />
                 )}
-                {session.automatic_tax.enabled &&
-                  session.automatic_tax.status === 'requires_location_inputs' && (
-                    <p className="checkout-hint">{t('taxNeedsAddress')}</p>
-                  )}
+                {taxNeedsAddress && <p className="checkout-hint">{t('taxNeedsAddress')}</p>}
                 {taxFailed && (
                   <p className="checkout-error" role="alert">
                     {t('taxFailed')}

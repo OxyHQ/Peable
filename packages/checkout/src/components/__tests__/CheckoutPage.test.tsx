@@ -491,10 +491,54 @@ test('the cancel link is offered before payment and gone once the order is locke
   expect(screen.queryByRole('link', { name: /Back to Test Merchant/ })).toBeNull();
 });
 
+/** An address the payer gave, which the provider then could not put a tax on. */
+const givenAddress = {
+  email: null,
+  name: null,
+  phone: null,
+  address: {
+    country: 'US',
+    line1: '1 Main St',
+    line2: null,
+    city: 'New York',
+    state: 'NY',
+    postal_code: '10001',
+  },
+  tax_ids: [],
+};
+
+test('an address that is not finished is asked for, never reported as an address that cannot be taxed', () => {
+  render(
+    <CheckoutPage
+      initialSession={sessionFixture({
+        automatic_tax: { enabled: true, status: 'failed' },
+        customer_details: {
+          ...givenAddress,
+          address: {
+            ...givenAddress.address,
+            line1: null,
+            city: null,
+            state: null,
+            postal_code: null,
+          },
+        },
+      })}
+      clientSecret={SECRET}
+    />,
+  );
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByText('Enter your billing address to calculate tax.')).toBeTruthy();
+  // The price is still not promised, and there is nothing to pay yet.
+  expect(screen.getByTestId('amount-total').textContent).toBe('—');
+});
+
 test('tax that cannot be calculated fails closed: no payment, and the payer can try again', async () => {
   render(
     <CheckoutPage
-      initialSession={sessionFixture({ automatic_tax: { enabled: true, status: 'failed' } })}
+      initialSession={sessionFixture({
+        automatic_tax: { enabled: true, status: 'failed' },
+        customer_details: givenAddress,
+      })}
       clientSecret={SECRET}
     />,
   );
