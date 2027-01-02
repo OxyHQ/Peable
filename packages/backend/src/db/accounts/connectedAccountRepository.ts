@@ -668,12 +668,23 @@ export async function listAccountsForMerchant(
   db: DatabaseOrTransaction,
   merchantId: string,
   page: KeysetPage,
+  /** A scoped app's sellers only: those whose `external_ref` starts with this (`accountRefPrefix`). */
+  externalRefPrefix?: string,
 ): Promise<{ data: ConnectedAccountRow[]; hasMore: boolean }> {
   const walk = keyset(connectedAccounts.id, connectedAccounts.createdAt, page);
   const rows = await db
     .select(ACCOUNT_COLUMNS)
     .from(connectedAccounts)
-    .where(and(eq(connectedAccounts.merchantId, merchantId), IS_SELLER, walk.where))
+    .where(
+      and(
+        eq(connectedAccounts.merchantId, merchantId),
+        IS_SELLER,
+        externalRefPrefix === undefined
+          ? undefined
+          : sql`left(${connectedAccounts.externalRef}, ${externalRefPrefix.length}) = ${externalRefPrefix}`,
+        walk.where,
+      ),
+    )
     .orderBy(walk.orderBy)
     .limit(walk.limit);
   return walk.finish(rows.map(toRow));

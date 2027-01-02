@@ -61,7 +61,15 @@ const CONFINED: Readonly<Record<string, string>> = {
   'POST /v1/billing/credit_reservations/:id/extend': 'another scope reservation is a 404',
   'POST /v1/billing/credit_reservations/:id/release': 'another scope reservation is a 404',
   'POST /v1/checkout_sessions':
-    'every line a price or price_data product of the scope; no product_data, seller or coupon',
+    'every line a price or price_data product of the scope; no product_data or coupon; the only seller is its own, FairCoin only',
+  'POST /v1/connected_accounts':
+    'FairCoin only, named under the scope prefix (accountRefPrefix); never a card half',
+  'GET /v1/connected_accounts': 'lists only sellers named under the scope prefix',
+  'GET /v1/connected_accounts/by_ref/:externalRef': 'a seller outside the scope prefix is a 404',
+  'GET /v1/connected_accounts/:accountId': 'a seller outside the scope prefix is a 404',
+  'POST /v1/connected_accounts/:accountId/refresh': 'a seller outside the scope prefix is a 404',
+  'POST /v1/connected_accounts/:accountId/account_links':
+    'a seller outside the scope prefix is a 404',
   'GET /v1/checkout_sessions/:id': 'a session with a line outside the scope is a 404',
   'POST /v1/checkout_sessions/:id/expire': 'a session with a line outside the scope is a 404',
   'POST /v1/checkout_sessions/:id/withdraw': 'a session with a line outside the scope is a 404',

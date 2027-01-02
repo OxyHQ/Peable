@@ -205,6 +205,15 @@ The rest:
 - **`submit_type`.** Peable adds `subscribe` (Stripe's value for `mode: subscription`) and allows `submit_type` in that mode.
 - **Completion.** Completion follows the payment, never the return URL (`docs/agent-rules/checkout-sessions-payment-links-branding-and-email.md`).
 
+### D2a — A scope's FairCoin sellers (Connect)
+
+An app scope may be a platform for its own FairCoin sellers, with no card half and no fee (Mention's creator tips, docs/tips.md in OxyHQ/Mention):
+
+- **Naming is the confinement.** A scope's connected accounts carry `external_ref` starting `<app>:` (`accountRefPrefix`). A scope creates only under its own prefix, lists and reads only what carries it, and another scope's seller is a 404. No column: the Oxy merchant is shared, and the name says whose a seller is.
+- **FairCoin only.** A scope's sellers have no card half (`country`/`business_type` are refused), paid straight to the seller's own Peable wallet.
+- **Its own seller in a checkout.** A session in a scope may name `connected_account`, only its own seller and only with `payment_method_types: ['faircoin']`; its lines are still `price_data` naming a product of the scope. Any other seller is an unknown account. Coupons stay refused.
+- **Not yet:** app-scoped webhook endpoints (D8) and their event filter. Until they exist a scope reads Peable (`GET` of the seller and the session) when it needs to know.
+
 ### D8 — Events and webhooks to apps
 
 - **Endpoints.** Each first-party app registers its own webhook endpoint on the Oxy merchant, under its app scope. An endpoint created by an app scope is delivered only the events whose object is in that scope:

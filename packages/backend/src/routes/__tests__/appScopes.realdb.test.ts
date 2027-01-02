@@ -293,7 +293,6 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('app scopes on the Oxy merchant (ADR 00
   describe('what a scope may not reach', () => {
     test('the rest of the merchant is refused with 403 app_scope_forbidden', async () => {
       const outside: [string, string, unknown?][] = [
-        ['GET', '/v1/connected_accounts'],
         ['GET', '/v1/payouts'],
         ['GET', '/v1/balance'],
         ['GET', '/v1/tax/settings'],
@@ -829,6 +828,148 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('app scopes on the Oxy merchant (ADR 00
       );
       refused(
         await call('gemies', 'DELETE', `/v1/customers/${customer.id}`),
+        403,
+        'app_scope_forbidden',
+      );
+    });
+  });
+
+  describe('connected accounts: FairCoin sellers of a scope', () => {
+    const open = (caller: Caller, ref: string, extra: Json = {}) =>
+      call(
+        caller,
+        'POST',
+        '/v1/connected_accounts',
+        { external_ref: ref, faircoin: { network: 'testnet', oxy_user_id: 'creator-1' }, ...extra },
+        { 'Idempotency-Key': `open-${caller}-${ref}` },
+      );
+
+    test('a scope opens FairCoin sellers under its own prefix on the Oxy merchant, and no other', async () => {
+      const made = await open('mention', 'mention:creator-1');
+      expect(made.status).toBe(201);
+      expect(made.json).toMatchObject({
+        external_ref: 'mention:creator-1',
+        rails: ['faircoin'],
+        faircoin: { network: 'testnet', status: 'pending', oxy_user_id: 'creator-1' },
+      });
+      // The same ref answers the same seller.
+      const again = await call(
+        'mention',
+        'POST',
+        '/v1/connected_accounts',
+        {
+          external_ref: 'mention:creator-1',
+          faircoin: { network: 'testnet', oxy_user_id: 'creator-1' },
+        },
+        { 'Idempotency-Key': 'another-key' },
+      );
+      expect([again.status, again.json.id]).toEqual([200, made.json.id]);
+
+      // Not under its prefix, or another scope's prefix.
+      for (const ref of ['creator-1', 'gemies:creator-1', 'mentionx:creator-1']) {
+        const refusedRef = await open('mention', ref);
+        refused(refusedRef, 400, 'parameter_invalid');
+        expect(refusedRef.json.error.param).toBe('external_ref');
+      }
+    });
+
+    test('a scope has no card sellers', async () => {
+      refused(
+        await open('mention', 'mention:card-1', { country: 'ES', business_type: 'individual' }),
+        403,
+        'app_scope_forbidden',
+      );
+    });
+
+    test("one scope never sees or touches another's sellers", async () => {
+      const mine = (await open('mention', 'mention:creator-1')).json;
+      const theirs = (await open('gemies', 'gemies:creator-1')).json;
+
+      expect(ids(await ok('mention', 'GET', '/v1/connected_accounts'))).toEqual([mine.id]);
+      expect(ids(await ok('gemies', 'GET', '/v1/connected_accounts'))).toEqual([theirs.id]);
+      // The Oxy merchant's own credential sees the whole merchant.
+      expect(ids(await ok('oxy', 'GET', '/v1/connected_accounts'))).toEqual(
+        [mine.id, theirs.id].sort(),
+      );
+
+      await ok('mention', 'GET', `/v1/connected_accounts/${mine.id}`);
+      await ok('mention', 'GET', '/v1/connected_accounts/by_ref/mention:creator-1');
+      for (const [method, path, body] of [
+        ['GET', `/v1/connected_accounts/${theirs.id}`],
+        ['GET', '/v1/connected_accounts/by_ref/gemies:creator-1'],
+        ['POST', `/v1/connected_accounts/${theirs.id}/refresh`, {}],
+        [
+          'POST',
+          `/v1/connected_accounts/${theirs.id}/account_links`,
+          {
+            rail: 'faircoin',
+            return_url: 'https://mention.org/settings/tips',
+            refresh_url: 'https://mention.org/settings/tips',
+          },
+        ],
+      ] as [string, string, unknown?][]) {
+        expect(
+          (await call('mention', method, path, body, { 'Idempotency-Key': `k-${path}` })).status,
+        ).toBe(404);
+      }
+      // Its own seller gets an onboarding link, minted for the seller's own Oxy session.
+      const link = await call(
+        'mention',
+        'POST',
+        `/v1/connected_accounts/${mine.id}/account_links`,
+        {
+          rail: 'faircoin',
+          return_url: 'https://mention.org/settings/tips',
+          refresh_url: 'https://mention.org/settings/tips',
+        },
+        { 'Idempotency-Key': 'link-1' },
+      );
+      expect(link.status).toBe(201);
+      expect(link.json.url).toEqual(expect.any(String));
+    });
+
+    test("a checkout names only its own scope's seller, in FairCoin only", async () => {
+      const product = await ok('mention', 'POST', '/v1/products', { name: 'Mention tip' });
+      const mine = (await open('mention', 'mention:creator-1')).json;
+      const theirs = (await open('gemies', 'gemies:creator-1')).json;
+      let attempt = 0;
+      const session = (seller: string, extra: Json = {}) => {
+        attempt += 1;
+        return call(
+          'mention',
+          'POST',
+          '/v1/checkout_sessions',
+          {
+            mode: 'payment',
+            ui_mode: 'embedded',
+            line_items: [
+              {
+                quantity: 1,
+                price_data: { currency: 'FAIR', unit_amount: '500000000', product: product.id },
+              },
+            ],
+            payment_method_types: ['faircoin'],
+            connected_account: seller,
+            ...extra,
+          },
+          { 'Idempotency-Key': `s-${attempt}` },
+        );
+      };
+
+      // Another scope's seller is an unknown account.
+      const other = await session(theirs.id);
+      refused(other, 400, 'resource_missing');
+      expect(other.json.error.param).toBe('connected_account');
+      // Its own seller passes the scope; the seller has not confirmed their wallet yet.
+      refused(await session(mine.id), 400, 'account_not_ready');
+      // Never a card, and never a session that leaves the payment methods open.
+      refused(
+        await session(mine.id, { payment_method_types: ['card', 'faircoin'] }),
+        403,
+        'app_scope_forbidden',
+      );
+      refused(
+        await session(mine.id, { payment_method_types: undefined }),
         403,
         'app_scope_forbidden',
       );
