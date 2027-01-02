@@ -66,6 +66,18 @@ React replaces the Worker's HTML, so the app would take it off the page. They
 restate the README, `llms.txt` and app strings, and a change to them moves that
 `<lastmod>`.
 
+The page opens with a top bar (`nav` in the same file) whose every entry points
+at something that exists: the Oxy-hosted Peable docs, the `#faq` anchor, Orbit,
+and Sign in (the app's alone, since signing in needs JavaScript). `/docs`,
+like `/terms` and `/privacy`, is a 301 from the Worker to its oxy.so page
+(`OXY_REDIRECTS` in `worker/index.js`). There is no `/pricing`: the repo holds
+no pricing table, only Peable's 2% default application fee on a direct card
+charge (`PEABLE_APPLICATION_FEE_BPS`, ADR 0015) and a merchant's own
+`fee_schedules`, so a pricing page would have to invent numbers; add one only
+when a real, complete fee schedule is published. The first screen is shorter
+than the window and ends where the FAQ starts to show, under a cue that scrolls
+to it, and the sign-in button keeps a fixed maximum width.
+
 `public/robots.txt` is the whole crawler policy of peable.to, content signals
 included; `worker/index.test.ts` pins who it refuses. It starts with
 `packages/backend/src/lib/robotsPolicy.ts`, which api.peable.to serves at

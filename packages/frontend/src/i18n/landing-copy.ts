@@ -25,9 +25,22 @@ export interface LandingSection {
   readonly paragraphs: readonly LandingParagraph[];
 }
 
+/** The top bar of the signed-out page: every entry points at a page or an anchor that exists. */
+export interface LandingNav {
+  readonly brand: string;
+  readonly docs: LandingLink;
+  /** The FAQ below the first screen, at `#faq`. */
+  readonly faq: string;
+  readonly business: LandingLink;
+  readonly signIn: string;
+  /** The cue under the sign-in button that says there is more below. */
+  readonly learnMore: string;
+}
+
 export interface LandingCopy {
   readonly title: string;
   readonly subtitle: string;
+  readonly nav: LandingNav;
   readonly sections: readonly LandingSection[];
   readonly footer: {
     readonly madeBy: LandingParagraph;
@@ -42,12 +55,24 @@ const TERMS_URL = 'https://oxy.so/transparency/legal/terms/';
 const REPOSITORY_URL = 'https://github.com/OxyHQ/Peable';
 const RELEASES_URL = `${REPOSITORY_URL}/releases`;
 const ORBIT_URL = 'https://orbit.peable.to';
-const DOCS_URL = 'https://oxy.so/developers/docs/peable/';
+/** The Peable documentation; peable.to/docs redirects here (`worker/index.js`). */
+export const DOCS_URL = 'https://oxy.so/developers/docs/peable/';
 const OPENAPI_URL = 'https://api.peable.to/openapi.json';
+
+/** The id of the FAQ the top bar and the cue under the button scroll to. */
+export const FAQ_ANCHOR = 'faq';
 
 export const LANDING_COPY: LandingCopy = {
   title: 'Peable, the payments app by Oxy',
   subtitle: 'Sign in with your Oxy account — your money is just there.',
+  nav: {
+    brand: 'Peable',
+    docs: { text: 'Docs', href: DOCS_URL },
+    faq: 'FAQ',
+    business: { text: 'For businesses', href: ORBIT_URL },
+    signIn: 'Sign in',
+    learnMore: 'Frequently asked questions',
+  },
   sections: [
     {
       question: 'What is Peable?',
@@ -181,6 +206,14 @@ export const LANDING_COPY: LandingCopy = {
 const LANDING_COPY_ES: LandingCopy = {
   title: 'Peable, la app de pagos de Oxy',
   subtitle: 'Inicia sesión con tu cuenta Oxy — tu dinero ya está ahí.',
+  nav: {
+    brand: 'Peable',
+    docs: { text: 'Docs', href: DOCS_URL },
+    faq: 'Preguntas',
+    business: { text: 'Para negocios', href: ORBIT_URL },
+    signIn: 'Entrar',
+    learnMore: 'Preguntas frecuentes',
+  },
   sections: [
     {
       question: '¿Qué es Peable?',

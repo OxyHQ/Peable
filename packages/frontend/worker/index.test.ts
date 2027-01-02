@@ -59,6 +59,7 @@ const ROUTES = [
 
 const UNKNOWN = [
   '/zzz-not-a-route-404',
+  '/pricing',
   '/john',
   '/@',
   '/@ab',
@@ -83,6 +84,8 @@ describe('redirects', () => {
     ['/terms/', 'https://oxy.so/transparency/legal/terms/'],
     ['/privacy', 'https://oxy.so/transparency/legal/privacy/'],
     ['/privacy/', 'https://oxy.so/transparency/legal/privacy/'],
+    ['/docs', 'https://oxy.so/developers/docs/peable/'],
+    ['/docs/', 'https://oxy.so/developers/docs/peable/'],
   ] as const) {
     test(`GET ${path} is a 301 to ${location}`, async () => {
       const response = await worker.fetch(new Request(`https://peable.to${path}`), assets(shell()));
@@ -107,6 +110,22 @@ describe('redirects', () => {
     );
     expect(response.status).not.toBe(301);
     expect(response.headers.get('location')).toBeNull();
+  });
+
+  test('POST /docs is not redirected', async () => {
+    const response = await worker.fetch(
+      new Request('https://peable.to/docs', { method: 'POST' }),
+      assets(shell()),
+    );
+    expect(response.headers.get('location')).toBeNull();
+  });
+
+  test('only /docs itself is redirected, not pages under it', async () => {
+    const response = await worker.fetch(
+      new Request('https://peable.to/docs/anything'),
+      assets(shell()),
+    );
+    expect(response.status).toBe(404);
   });
 
   test('POST /privacy is not redirected', async () => {
@@ -313,6 +332,20 @@ describe('head', () => {
     const words = textOf(sections).split(' ').length;
     expect(words).toBeGreaterThanOrEqual(300);
     expect(words).toBeLessThanOrEqual(500);
+  });
+
+  test('the landing has a top bar whose every link goes to a page or an anchor that exists', async () => {
+    const { html } = await serve('/');
+    const landing = landingOf(html);
+    const bar = landing.match(/<nav class="bar">.*?<\/nav>/s)?.[0] ?? '';
+    expect(bar).toContain('<a href="https://oxy.so/developers/docs/peable/">Docs</a>');
+    expect(bar).toContain('<a href="#faq">FAQ</a>');
+    expect(bar).toContain('<a href="https://orbit.peable.to">For businesses</a>');
+    // The FAQ the bar and the cue under the first screen point at is there.
+    expect(landing).toContain('<div id="faq">');
+    expect(landing).toContain('<a class="more" href="#faq">Frequently asked questions');
+    // Nothing in the bar points at a page peable.to does not have.
+    expect(bar).not.toMatch(/href="\/(pricing|docs)/);
   });
 
   test('the landing has a footer naming Oxy, its terms and the source code', async () => {

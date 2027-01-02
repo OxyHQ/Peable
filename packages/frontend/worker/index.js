@@ -15,7 +15,19 @@
  * any other it is a document, and `renderDocument` gives it the status and head
  * of its path.
  */
+import { DOCS_URL } from '../src/i18n/landing-copy';
 import { renderDocument } from './seo';
+
+/**
+ * What peable.to keeps no page of, because oxy.so does: the legal pages and the
+ * documentation, which the top bar of `/` links to directly. A trailing slash is
+ * the same path.
+ */
+const OXY_REDIRECTS = {
+  '/terms': 'https://oxy.so/transparency/legal/terms/',
+  '/privacy': 'https://oxy.so/transparency/legal/privacy/',
+  '/docs': DOCS_URL,
+};
 
 const HASHED_PREFIX = '/_expo/static/';
 const IMMUTABLE = 'public, max-age=31536000, immutable';
@@ -23,20 +35,10 @@ const IMMUTABLE = 'public, max-age=31536000, immutable';
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    // 301 redirect for legal pages hosted on oxy.so (peable.to only, GET/HEAD).
+    // 301 redirect for pages hosted on oxy.so (peable.to only, GET/HEAD).
     if (url.hostname === 'peable.to' && (request.method === 'GET' || request.method === 'HEAD')) {
-      if (url.pathname === '/terms' || url.pathname === '/terms/') {
-        return new Response(null, {
-          status: 301,
-          headers: { Location: 'https://oxy.so/transparency/legal/terms/' },
-        });
-      }
-      if (url.pathname === '/privacy' || url.pathname === '/privacy/') {
-        return new Response(null, {
-          status: 301,
-          headers: { Location: 'https://oxy.so/transparency/legal/privacy/' },
-        });
-      }
+      const location = OXY_REDIRECTS[url.pathname.replace(/(?!^)\/$/, '')];
+      if (location) return new Response(null, { status: 301, headers: { Location: location } });
     }
     const response = await env.ASSETS.fetch(request);
     const isHtml = (response.headers.get('content-type') ?? '').startsWith('text/html');
