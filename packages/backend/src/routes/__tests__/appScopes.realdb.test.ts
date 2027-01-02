@@ -27,6 +27,7 @@ import {
 import { createHash } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { etc, getPublicKey, signAsync } from '@noble/secp256k1';
+import { merchantHasSeller } from '../../db/accounts/connectedAccountRepository';
 import { getDb } from '../../db/postgres';
 import { insertReceiveKey } from '../../db/social/receiveKey';
 import {
@@ -988,6 +989,20 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('app scopes on the Oxy merchant (ADR 00
       );
       refused(checkout, 400, 'resource_missing');
       expect(checkout.json.error.param).toBe('connected_account');
+    });
+
+    test("an app scope's seller does not make the Oxy merchant a marketplace: its own card sales still route", async () => {
+      const oxyId = (oxyMerchant as { id: string }).id;
+      // No seller at all: Oxy's own sale (Oxy One, Mention Plus).
+      expect(await merchantHasSeller(gatewayDb(), oxyId)).toBe(false);
+      // A creator registers a tip wallet in Mention's scope. Before this counted, Oxy's own card
+      // charges (no `connected_account`) were refused with 409 "Select the seller" from then on,
+      // and Oxy answered every Oxy One checkout 503.
+      await open('mention', 'mention:creator-1');
+      expect(await merchantHasSeller(gatewayDb(), oxyId)).toBe(false);
+      // A seller the merchant's own credential opened is still a marketplace seller (Mercaria).
+      await open('oxy', 'store:seller-1');
+      expect(await merchantHasSeller(gatewayDb(), oxyId)).toBe(true);
     });
 
     test("a checkout names only its own scope's seller, in FairCoin only", async () => {
