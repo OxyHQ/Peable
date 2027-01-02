@@ -57,3 +57,15 @@ export function merchantApplicationOf(caller: {
 export function scopedIdempotencyKey(scope: string, key: string): string {
   return `app:${scope}:${createHash('sha256').update(key).digest('hex')}`;
 }
+
+/**
+ * The name a scoped app gives its connected accounts (ADR 0027 D2a): every
+ * `external_ref` it opens starts with `<app>:`. This is a NAMING rule, not the
+ * ownership record: refs are unique per merchant and every app scope shares the
+ * Oxy merchant, so a prefix keeps two apps (and the merchant's own credential,
+ * which names freely) from colliding on a ref. Whose a seller is lives in
+ * `connected_accounts.app`, set from the verified scope at the insert.
+ */
+export function accountRefPrefix(scope: string): string {
+  return `${scope}:`;
+}

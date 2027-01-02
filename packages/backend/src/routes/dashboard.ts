@@ -253,7 +253,7 @@ export function createDashboardRouter(deps: {
     `${base}/webhook_endpoints`,
     requireOxyUser,
     requestContextMiddleware,
-    gate('webhooks', createWebhookEndpoint),
+    gate('webhooks', (req, res, merchant) => createWebhookEndpoint(req, res, merchant)),
   );
   router.get(
     `${base}/webhook_endpoints/:id`,
@@ -264,19 +264,19 @@ export function createDashboardRouter(deps: {
     `${base}/webhook_endpoints/:id`,
     requireOxyUser,
     requestContextMiddleware,
-    gate('webhooks', updateWebhookEndpoint),
+    gate('webhooks', (req, res, merchant) => updateWebhookEndpoint(req, res, merchant)),
   );
   router.delete(
     `${base}/webhook_endpoints/:id`,
     requireOxyUser,
     requestContextMiddleware,
-    gate('webhooks', deleteWebhookEndpoint),
+    gate('webhooks', (req, res, merchant) => deleteWebhookEndpoint(req, res, merchant)),
   );
   router.post(
     `${base}/webhook_endpoints/:id/roll_secret`,
     requireOxyUser,
     requestContextMiddleware,
-    gate('webhooks', rollWebhookEndpointSecret),
+    gate('webhooks', (req, res, merchant) => rollWebhookEndpointSecret(req, res, merchant)),
   );
   router.post(
     `${base}/webhook_endpoints/:id/test`,

@@ -205,6 +205,16 @@ The rest:
 - **`submit_type`.** Peable adds `subscribe` (Stripe's value for `mode: subscription`) and allows `submit_type` in that mode.
 - **Completion.** Completion follows the payment, never the return URL (`docs/agent-rules/checkout-sessions-payment-links-branding-and-email.md`).
 
+### D2a — A scope's FairCoin sellers (Connect)
+
+An app scope may be a platform for its own FairCoin sellers, with no card half and no fee (Mention's creator tips, docs/tips.md in OxyHQ/Mention):
+
+- **`connected_accounts.app` is the owner.** A seller a scope opens records the caller's verified scope in `app`, as `products.app` does; a scope lists, reads, refreshes and takes checkouts only for sellers whose `app` is its own, and another owner's seller (another scope's, or one the merchant's own credential made, whatever its `external_ref`) is a 404. Naming a ref that a seller of another owner already holds is a 409, never an adoption.
+- **The prefix is only a name.** A scope creates only refs starting `<app>:` (`accountRefPrefix`), so two scopes and the merchant's own credential do not collide on the merchant-wide unique `external_ref`. It proves nothing about ownership.
+- **FairCoin only.** A scope's sellers have no card half (`country`/`business_type` are refused), paid straight to the seller's own Peable wallet.
+- **Its own seller in a checkout.** A session in a scope may name `connected_account`, only its own seller and only with `payment_method_types: ['faircoin']`; its lines are still `price_data` naming a product of the scope. Any other seller is an unknown account. Coupons stay refused.
+- **Its webhooks.** A scope registers its own endpoint (D8, `webhook_endpoints.app`): it is sent only the events whose `account` is a seller the scope opened, and the merchant's own endpoints still hear every event. Webhooks for the rest of D8's object kinds are not built yet.
+
 ### D8 — Events and webhooks to apps
 
 - **Endpoints.** Each first-party app registers its own webhook endpoint on the Oxy merchant, under its app scope. An endpoint created by an app scope is delivered only the events whose object is in that scope:

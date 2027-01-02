@@ -18,6 +18,7 @@ import type { CheckoutSessionPublic } from '@peable.to/shared-types';
 import { findCouponById } from '../db/catalog/couponRepository';
 import { findPromotionCodeById } from '../db/catalog/promotionCodeRepository';
 import { findLiveCustomerForMerchant } from '../db/customers/customerRepository';
+import { findAccountByPublicId } from '../db/accounts/connectedAccountRepository';
 import { findBranding } from '../db/merchants/brandingRepository';
 import { findMerchantById, type MerchantRow } from '../db/merchants/merchantRepository';
 import {
@@ -126,8 +127,14 @@ type CreateCheckoutSessionBody = z.output<typeof createCheckoutSessionParams>;
 /**
  * A first-party app checks out only its own catalog (ADR 0027 D2): every line
  * a price of one of its products, or `price_data` naming one; nothing the
- * scope does not see — an inline `product_data`, a seller, a coupon. A line
- * outside the scope answers what an unknown price or product answers.
+ * scope does not see — an inline `product_data`, a coupon. A line outside the
+ * scope answers what an unknown price or product answers.
+ *
+ * The one seller it may name is its OWN: a connected account it opened
+ * (`connected_accounts.app`), paid in FairCoin only, straight to the seller's
+ * own wallet — the session's whole order is on behalf of that seller, with no
+ * fee, so nothing passes through the merchant. Another scope's seller answers
+ * what an unknown account answers.
  * Returns whether it answered.
  */
 async function refusedOutsideScope(
@@ -140,12 +147,26 @@ async function refusedOutsideScope(
   const outside = (param: string) => {
     sendAppScopeForbidden(
       res,
-      "a first-party app's checkout sells only its own products, without sellers or coupons",
+      "a first-party app's checkout sells only its own products, with no coupons and no seller but its own, paid in FairCoin",
       param,
     );
     return true;
   };
-  if (body.connected_account !== undefined) return outside('connected_account');
+  if (body.connected_account !== undefined) {
+    const seller = await findAccountByPublicId(getDb(), merchant.id, body.connected_account);
+    if (!seller || !inScope(seller.app, scope)) {
+      throw new CheckoutError(
+        400,
+        'resource_missing',
+        `no such connected account: '${body.connected_account}'`,
+        'connected_account',
+      );
+    }
+    const methods = body.payment_method_types;
+    if (methods === undefined || methods.length !== 1 || methods[0] !== 'faircoin') {
+      return outside('payment_method_types');
+    }
+  }
   if (body.discounts !== undefined) return outside('discounts');
   const lines = body.line_items ?? [];
   if (lines.length === 0) return outside('line_items');

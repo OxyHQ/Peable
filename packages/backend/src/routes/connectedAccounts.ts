@@ -44,18 +44,20 @@ import {
 import { ProviderError } from '../services/providers/provider';
 import { toConnectedAccountDTO } from '../lib/serializeSettlement';
 import {
-  requireAuthenticated,
+  requireAuthenticatedInAppScope,
+  sendAppScopeForbidden,
   sendError,
   sendProviderError,
   sendValidationError,
   wrap,
   requireScope,
 } from '../lib/http';
+import { type AppScope, accountRefPrefix, inScope } from '../lib/appScope';
 import { sendMoneyRefusal } from '../lib/moneyHttp';
 import { idempotent } from '../lib/idempotency';
 import { toUnix } from '../lib/time';
 import { answerList, parseQuery, type QuerySurface, surfaceQuery } from '../lib/list';
-import { resolveMerchant } from './paymentIntents';
+import { resolveScopedMerchant } from './paymentIntents';
 
 /**
  * Request schemas: the contract's (`@peable.to/contracts`
@@ -76,10 +78,12 @@ function accountIdParam(req: Request, res: Response): string | null {
 }
 
 /** One of THIS merchant's sellers by `ca_…`, or the 404 that does not say whether it exists elsewhere. */
-async function sellerOf(req: Request, res: Response, merchant: MerchantRow) {
+async function sellerOf(req: Request, res: Response, merchant: MerchantRow, scope: AppScope) {
   const accountId = accountIdParam(req, res);
   if (!accountId) return null;
-  const account = await findAccountByPublicId(getDb(), merchant.id, accountId);
+  const found = await findAccountByPublicId(getDb(), merchant.id, accountId);
+  // Another scope's seller is a 404, as another merchant's is (ADR 0027 D2).
+  const account = found && inScope(found.app, scope) ? found : null;
   if (!account) {
     sendError(res, 404, 'invalid_request_error', 'connected account not found');
     return null;
@@ -124,11 +128,35 @@ export async function createConnectedAccountCore(
   req: Request,
   res: Response,
   merchant: MerchantRow,
+  scope: AppScope = null,
 ): Promise<void> {
   const parsed = createConnectedAccountParams.safeParse(req.body);
   if (!parsed.success) {
     sendValidationError(res, parsed.error);
     return;
+  }
+  if (scope !== null) {
+    // A first-party app's sellers are FairCoin-only, paid straight to the seller's own Peable wallet with no
+    // acquirer and no fee, and named under the app's own prefix (`accountRefPrefix`), and recorded as its own (`app`).
+    if (parsed.data.country !== undefined || parsed.data.business_type !== undefined) {
+      sendAppScopeForbidden(
+        res,
+        "a first-party app's sellers are paid in FairCoin only, with no card account",
+        'country',
+      );
+      return;
+    }
+    if (!parsed.data.external_ref.startsWith(accountRefPrefix(scope))) {
+      sendError(
+        res,
+        400,
+        'invalid_request_error',
+        `external_ref must start with '${accountRefPrefix(scope)}'`,
+        'parameter_invalid',
+        'external_ref',
+      );
+      return;
+    }
   }
 
   const {
@@ -155,6 +183,7 @@ export async function createConnectedAccountCore(
     merchantId: merchant.id,
     environment: merchant.environment,
     externalRef: parsed.data.external_ref,
+    ...(scope === null ? {} : { app: scope }),
   };
   // The schema already refuses a body with neither half; this is that same
   // fact said to the type checker, rather than asserted past it.
@@ -183,6 +212,7 @@ export async function answerConnectedAccountList(
   res: Response,
   merchant: MerchantRow,
   surface: QuerySurface,
+  scope: AppScope = null,
 ): Promise<void> {
   const query = parseQuery(req, res, listAccountsQuery[surface]);
   if (!query) return;
@@ -195,9 +225,12 @@ export async function answerConnectedAccountList(
     // A PUBLIC `ca_…`, resolved ownership-scoped: a cursor naming ANOTHER
     // merchant's seller is a 400 exactly like an unknown one and never
     // confirms that the account exists.
-    cursor: async (publicId) =>
-      (await findAccountByPublicId(db, merchant.id, publicId))?.id ?? null,
-    fetch: (page) => listAccountsForMerchant(db, merchant.id, page),
+    cursor: async (publicId) => {
+      const found = await findAccountByPublicId(db, merchant.id, publicId);
+      return found && inScope(found.app, scope) ? found.id : null;
+    },
+    fetch: (page) =>
+      listAccountsForMerchant(db, merchant.id, page, scope === null ? undefined : scope),
     serialize: toConnectedAccountDTO,
   });
 }
@@ -216,6 +249,7 @@ export async function retrieveConnectedAccountByRef(
   res: Response,
   merchant: MerchantRow,
   surface: QuerySurface,
+  scope: AppScope = null,
 ): Promise<void> {
   if (!parseQuery(req, res, retrieveAccountQuery[surface])) return;
   // `noUncheckedIndexedAccess` types a route param as possibly undefined
@@ -226,7 +260,8 @@ export async function retrieveConnectedAccountByRef(
     return;
   }
 
-  const account = await findAccountByExternalRef(getDb(), merchant.id, externalRef);
+  const found = await findAccountByExternalRef(getDb(), merchant.id, externalRef);
+  const account = found && inScope(found.app, scope) ? found : null;
   if (!account) {
     sendError(res, 404, 'invalid_request_error', 'connected account not found');
     return;
@@ -240,9 +275,10 @@ export async function retrieveConnectedAccount(
   res: Response,
   merchant: MerchantRow,
   surface: QuerySurface,
+  scope: AppScope = null,
 ): Promise<void> {
   if (!parseQuery(req, res, retrieveAccountQuery[surface])) return;
-  const account = await sellerOf(req, res, merchant);
+  const account = await sellerOf(req, res, merchant, scope);
   if (!account) return;
   res.status(200).json(toConnectedAccountDTO(account));
 }
@@ -260,13 +296,14 @@ export async function refreshConnectedAccountCore(
   req: Request,
   res: Response,
   merchant: MerchantRow,
+  scope: AppScope = null,
 ): Promise<void> {
   const parsed = refreshConnectedAccountParams.safeParse(req.body ?? {});
   if (!parsed.success) {
     sendValidationError(res, parsed.error);
     return;
   }
-  const account = await sellerOf(req, res, merchant);
+  const account = await sellerOf(req, res, merchant, scope);
   if (!account) return;
   try {
     res.status(200).json(toConnectedAccountDTO(await refreshConnectedAccount(account)));
@@ -288,13 +325,14 @@ export async function createConnectedAccountLinkCore(
   req: Request,
   res: Response,
   merchant: MerchantRow,
+  scope: AppScope = null,
 ): Promise<void> {
   const parsed = createConnectedAccountLinkParams.safeParse(req.body);
   if (!parsed.success) {
     sendValidationError(res, parsed.error);
     return;
   }
-  const account = await sellerOf(req, res, merchant);
+  const account = await sellerOf(req, res, merchant, scope);
   if (!account) return;
 
   const rail = parsed.data.rail ?? 'card';
@@ -324,36 +362,53 @@ export async function createConnectedAccountLinkCore(
   }
 }
 
-type SellerCore = (req: Request, res: Response, merchant: MerchantRow) => Promise<void>;
+type SellerCore = (
+  req: Request,
+  res: Response,
+  merchant: MerchantRow,
+  scope: AppScope,
+) => Promise<void>;
 
-/** The service-authed `/v1/connected_accounts` router. */
+/**
+ * The service-authed `/v1/connected_accounts` router. Every route confines a first-party app's scope (ADR 0027
+ * D2): its sellers are FairCoin-only and named under `<app>:`, and it sees no other.
+ */
 export function createConnectedAccountsRouter(deps: { requireMerchant: RequestHandler }): Router {
   const router = Router();
   const { requireMerchant } = deps;
-  const read = [requireMerchant, requireAuthenticated, requireScope('payments:read')];
-  const write = [requireMerchant, requireAuthenticated, requireScope('payments:write'), idempotent];
+  const read = [requireMerchant, requireAuthenticatedInAppScope, requireScope('payments:read')];
+  const write = [
+    requireMerchant,
+    requireAuthenticatedInAppScope,
+    requireScope('payments:write'),
+    idempotent,
+  ];
   const api = (core: SellerCore) =>
     wrap(async (req, res) => {
-      const merchant = await resolveMerchant(req, res);
-      if (!merchant) return;
-      await core(req, res, merchant);
+      const resolved = await resolveScopedMerchant(req, res);
+      if (!resolved) return;
+      await core(req, res, resolved.merchant, resolved.scope);
     });
 
   router.post('/v1/connected_accounts', ...write, api(createConnectedAccountCore));
   router.get(
     '/v1/connected_accounts',
     ...read,
-    api((req, res, merchant) => answerConnectedAccountList(req, res, merchant, 'api')),
+    api((req, res, merchant, scope) =>
+      answerConnectedAccountList(req, res, merchant, 'api', scope),
+    ),
   );
   router.get(
     '/v1/connected_accounts/by_ref/:externalRef',
     ...read,
-    api((req, res, merchant) => retrieveConnectedAccountByRef(req, res, merchant, 'api')),
+    api((req, res, merchant, scope) =>
+      retrieveConnectedAccountByRef(req, res, merchant, 'api', scope),
+    ),
   );
   router.get(
     '/v1/connected_accounts/:accountId',
     ...read,
-    api((req, res, merchant) => retrieveConnectedAccount(req, res, merchant, 'api')),
+    api((req, res, merchant, scope) => retrieveConnectedAccount(req, res, merchant, 'api', scope)),
   );
   router.post(
     '/v1/connected_accounts/:accountId/refresh',

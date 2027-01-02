@@ -76,6 +76,15 @@ export const connectedAccounts = pgTable(
      */
     externalRef: text(),
     /**
+     * The first-party app scope that opened this seller (ADR 0027 D2a), set from
+     * the caller's verified scope at the insert and never changed; NULL for every
+     * other seller. This is the ownership record: a scope sees and acts on a
+     * seller only when it is this column's value, whatever the seller's
+     * `external_ref` says, so an account the merchant's own credential named
+     * `<app>:…` is not the app's.
+     */
+    app: text(),
+    /**
      * What this account is to its merchant (ADR 0015 §1): a marketplace
      * `seller`, or the merchant's OWN fiat account — at most one, card half
      * only, and no `external_ref` (the merchant needs no id for itself).

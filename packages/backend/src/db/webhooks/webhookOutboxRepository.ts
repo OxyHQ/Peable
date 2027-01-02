@@ -7,9 +7,9 @@
  * safe to run from two processes at once, which is a statement-level concern
  * rather than a query-shape one.
  */
-import { and, eq, isNotNull, lte, or, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
 import { uuidv7 } from '@oxy.so/db';
-import { webhookDeliveries, webhookEndpoints } from '../schema';
+import { connectedAccounts, webhookDeliveries, webhookEndpoints } from '../schema';
 import type { DatabaseOrTransaction } from '../postgres';
 
 /** A claimed row, with everything an attempt needs and nothing it does not. */
@@ -32,7 +32,8 @@ const CLAIMED_COLUMNS = {
 
 /**
  * Fan an event out: one pending delivery per ENABLED endpoint of the merchant
- * whose `enabled_events` names the type or `*`.
+ * whose `enabled_events` names the type or `*` — and, for an endpoint an app
+ * scope registered, only when the event is about one of that app's sellers.
  *
  * Takes a `DatabaseOrTransaction` and is meant to be handed the TRANSACTION of
  * the change the event records: the whole value of this table is that the row
@@ -47,7 +48,13 @@ const CLAIMED_COLUMNS = {
  */
 export async function enqueueEventDeliveries(
   db: DatabaseOrTransaction,
-  event: { readonly id: string; readonly merchantId: string; readonly type: string },
+  event: {
+    readonly id: string;
+    readonly merchantId: string;
+    readonly type: string;
+    /** The public `ca_…` the event is about, if any: what an app's endpoint is matched on. */
+    readonly account?: string | null | undefined;
+  },
 ): Promise<number> {
   const endpoints = await db
     .select({ id: webhookEndpoints.id, url: webhookEndpoints.url })
@@ -57,6 +64,19 @@ export async function enqueueEventDeliveries(
         eq(webhookEndpoints.merchantId, event.merchantId),
         eq(webhookEndpoints.status, 'enabled'),
         sql`${webhookEndpoints.enabledEvents} && ARRAY['*', ${event.type}]::text[]`,
+        // An app's endpoint (ADR 0027 D8) is sent only the events of its own
+        // sellers; the merchant's own (no `app`) is sent every one, as before.
+        or(
+          isNull(webhookEndpoints.app),
+          event.account
+            ? sql`exists (
+                select 1 from ${connectedAccounts}
+                where ${connectedAccounts.publicId} = ${event.account}
+                  and ${connectedAccounts.merchantId} = ${webhookEndpoints.merchantId}
+                  and ${connectedAccounts.app} = ${webhookEndpoints.app}
+              )`
+            : sql`false`,
+        ),
       ),
     )
     .orderBy(webhookEndpoints.id);

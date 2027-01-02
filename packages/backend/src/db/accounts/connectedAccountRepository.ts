@@ -36,6 +36,8 @@ export interface ConnectedAccountRow {
   readonly merchantId: string;
   /** The platform's own id for a SELLER; `null` on the merchant's own account (ADR 0015 §1). */
   readonly externalRef: string | null;
+  /** The first-party app scope that opened this seller (ADR 0027 D2a); `null` for every other. */
+  readonly app: string | null;
   readonly role: ConnectedAccountRole;
   /** The CARD half. All three are `null` together on a FairCoin-only seller (ADR 0012 D1). */
   readonly provider: ProviderId | null;
@@ -104,6 +106,7 @@ const ACCOUNT_COLUMNS = {
   publicId: connectedAccounts.publicId,
   merchantId: connectedAccounts.merchantId,
   externalRef: connectedAccounts.externalRef,
+  app: connectedAccounts.app,
   role: connectedAccounts.role,
   provider: connectedAccounts.provider,
   providerAccountId: connectedAccounts.providerAccountId,
@@ -164,6 +167,8 @@ export type InsertConnectedAccountParams = {
   readonly publicId: string;
   readonly merchantId: string;
   readonly externalRef: string;
+  /** The caller's app scope, recorded as the seller's owner; omitted for a seller of the merchant's own. */
+  readonly app?: string | null;
 } & (
   | (CardHalfParams & { readonly faircoin?: FaircoinHalfParams })
   | {
@@ -200,6 +205,7 @@ export async function insertConnectedAccount(
         publicId: params.publicId,
         merchantId: params.merchantId,
         externalRef: params.externalRef,
+        app: params.app ?? null,
         provider: params.provider ?? null,
         providerAccountId: params.providerAccountId ?? null,
         country: params.country ?? null,
@@ -668,12 +674,21 @@ export async function listAccountsForMerchant(
   db: DatabaseOrTransaction,
   merchantId: string,
   page: KeysetPage,
+  /** A scoped app's sellers only: those it opened. */
+  app?: string,
 ): Promise<{ data: ConnectedAccountRow[]; hasMore: boolean }> {
   const walk = keyset(connectedAccounts.id, connectedAccounts.createdAt, page);
   const rows = await db
     .select(ACCOUNT_COLUMNS)
     .from(connectedAccounts)
-    .where(and(eq(connectedAccounts.merchantId, merchantId), IS_SELLER, walk.where))
+    .where(
+      and(
+        eq(connectedAccounts.merchantId, merchantId),
+        IS_SELLER,
+        app === undefined ? undefined : eq(connectedAccounts.app, app),
+        walk.where,
+      ),
+    )
     .orderBy(walk.orderBy)
     .limit(walk.limit);
   return walk.finish(rows.map(toRow));

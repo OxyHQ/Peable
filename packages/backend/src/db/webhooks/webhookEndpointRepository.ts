@@ -7,6 +7,7 @@ import {
 } from '@peable.to/shared-types';
 import { uuidv7 } from '@oxy.so/db';
 import { merchants, webhookEndpoints } from '../schema';
+import type { AppScope } from '../../lib/appScope';
 import type { DatabaseOrTransaction } from '../postgres';
 import { keyset, type KeysetPage } from '../keyset';
 import { merchantLivemodeOf } from '../merchants/merchantLivemode';
@@ -29,6 +30,14 @@ import { mergedMetadata, metadataWithinLimit, type MetadataPatch } from '../meta
  */
 export const WEBHOOK_ENDPOINT_FAILING_DAYS = 3;
 
+/**
+ * The endpoints an app scope sees: its own (ADR 0027 D8). A caller outside any
+ * scope sees the merchant's whole set, as it does for every other object.
+ */
+function endpointInScope(scope: AppScope) {
+  return scope === null ? undefined : eq(webhookEndpoints.app, scope);
+}
+
 export interface WebhookEndpointRow {
   readonly id: string;
   readonly publicId: string;
@@ -39,6 +48,8 @@ export interface WebhookEndpointRow {
   readonly description: string | null;
   readonly enabledEvents: WebhookEnabledEvent[];
   readonly metadata: Record<string, string>;
+  /** The first-party app scope that registered it (ADR 0027 D8); null for the merchant's own. */
+  readonly app: string | null;
   readonly apiVersion: string;
   readonly status: WebhookEndpointStatus;
   readonly disabledReason: WebhookEndpointDisabledReason | null;
@@ -56,6 +67,7 @@ const ENDPOINT_COLUMNS = {
   description: webhookEndpoints.description,
   enabledEvents: webhookEndpoints.enabledEvents,
   metadata: webhookEndpoints.metadata,
+  app: webhookEndpoints.app,
   apiVersion: webhookEndpoints.apiVersion,
   status: webhookEndpoints.status,
   disabledReason: webhookEndpoints.disabledReason,
@@ -85,6 +97,8 @@ export interface InsertEndpointParams {
   readonly description?: string | undefined;
   readonly enabledEvents: readonly WebhookEnabledEvent[];
   readonly metadata: Record<string, string>;
+  /** The caller's app scope, recorded so the endpoint stays confined to it; omitted for the merchant's own. */
+  readonly app?: string | null | undefined;
   readonly apiVersion: string;
   readonly secret: string;
 }
@@ -110,7 +124,14 @@ export async function insertEndpoint(
     const [count] = await tx
       .select({ n: sql<number>`count(*)::int` })
       .from(webhookEndpoints)
-      .where(eq(webhookEndpoints.merchantId, params.merchantId));
+      .where(
+        and(
+          eq(webhookEndpoints.merchantId, params.merchantId),
+          // An app's endpoints count against its own allowance: every app
+          // scope shares the Oxy merchant, and one must not fill it for the rest.
+          endpointInScope(params.app ?? null),
+        ),
+      );
     if ((count?.n ?? 0) >= WEBHOOK_ENDPOINTS_MAX_PER_MERCHANT) return 'limit_reached';
     const [row] = await tx
       .insert(webhookEndpoints)
@@ -122,6 +143,7 @@ export async function insertEndpoint(
         description: params.description ?? null,
         enabledEvents: [...params.enabledEvents],
         metadata: params.metadata,
+        app: params.app ?? null,
         apiVersion: params.apiVersion,
         secret: params.secret,
       })
@@ -136,12 +158,17 @@ export async function findEndpointForMerchant(
   db: DatabaseOrTransaction,
   publicId: string,
   merchantId: string,
+  scope: AppScope = null,
 ): Promise<WebhookEndpointRow | null> {
   const [row] = await db
     .select(ENDPOINT_COLUMNS)
     .from(webhookEndpoints)
     .where(
-      and(eq(webhookEndpoints.publicId, publicId), eq(webhookEndpoints.merchantId, merchantId)),
+      and(
+        eq(webhookEndpoints.publicId, publicId),
+        eq(webhookEndpoints.merchantId, merchantId),
+        endpointInScope(scope),
+      ),
     );
   return row ? toEndpointRow(row) : null;
 }
@@ -161,13 +188,19 @@ export async function countEndpointsForMerchant(
 /** One page of a merchant's endpoints, newest first. */
 export async function listEndpointsForMerchant(
   db: DatabaseOrTransaction,
-  params: { readonly merchantId: string; readonly page: KeysetPage },
+  params: { readonly merchantId: string; readonly page: KeysetPage; readonly scope?: AppScope },
 ): Promise<{ data: WebhookEndpointRow[]; hasMore: boolean }> {
   const walk = keyset(webhookEndpoints.id, webhookEndpoints.createdAt, params.page);
   const rows = await db
     .select(ENDPOINT_COLUMNS)
     .from(webhookEndpoints)
-    .where(and(eq(webhookEndpoints.merchantId, params.merchantId), walk.where))
+    .where(
+      and(
+        eq(webhookEndpoints.merchantId, params.merchantId),
+        endpointInScope(params.scope ?? null),
+        walk.where,
+      ),
+    )
     .orderBy(walk.orderBy)
     .limit(walk.limit);
   return walk.finish(rows.map(toEndpointRow));
@@ -195,10 +228,12 @@ export async function updateEndpoint(
   publicId: string,
   merchantId: string,
   patch: EndpointPatch,
+  appScope: AppScope = null,
 ): Promise<WebhookEndpointRow | 'missing' | 'limit_exceeded'> {
   const scope = and(
     eq(webhookEndpoints.publicId, publicId),
     eq(webhookEndpoints.merchantId, merchantId),
+    endpointInScope(appScope),
   );
   const values: Partial<typeof webhookEndpoints.$inferInsert> = {};
   if (patch.url !== undefined) values.url = patch.url;
@@ -236,11 +271,16 @@ export async function deleteEndpoint(
   db: DatabaseOrTransaction,
   publicId: string,
   merchantId: string,
+  scope: AppScope = null,
 ): Promise<boolean> {
   const rows = await db
     .delete(webhookEndpoints)
     .where(
-      and(eq(webhookEndpoints.publicId, publicId), eq(webhookEndpoints.merchantId, merchantId)),
+      and(
+        eq(webhookEndpoints.publicId, publicId),
+        eq(webhookEndpoints.merchantId, merchantId),
+        endpointInScope(scope),
+      ),
     )
     .returning({ id: webhookEndpoints.id });
   return rows.length > 0;
@@ -259,6 +299,7 @@ export async function rollEndpointSecret(
   publicId: string,
   merchantId: string,
   params: { readonly secret: string; readonly previousExpiresAt: Date | null },
+  scope: AppScope = null,
 ): Promise<WebhookEndpointRow | null> {
   const keep = params.previousExpiresAt !== null;
   const [row] = await db
@@ -270,7 +311,11 @@ export async function rollEndpointSecret(
       updatedAt: sql`date_trunc('milliseconds', now())`,
     })
     .where(
-      and(eq(webhookEndpoints.publicId, publicId), eq(webhookEndpoints.merchantId, merchantId)),
+      and(
+        eq(webhookEndpoints.publicId, publicId),
+        eq(webhookEndpoints.merchantId, merchantId),
+        endpointInScope(scope),
+      ),
     )
     .returning(ENDPOINT_COLUMNS);
   return row ? toEndpointRow(row) : null;
