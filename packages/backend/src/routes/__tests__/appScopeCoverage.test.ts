@@ -65,6 +65,8 @@ const CONFINED: Readonly<Record<string, string>> = {
   'GET /v1/checkout_sessions/:id': 'a session with a line outside the scope is a 404',
   'POST /v1/checkout_sessions/:id/expire': 'a session with a line outside the scope is a 404',
   'POST /v1/checkout_sessions/:id/withdraw': 'a session with a line outside the scope is a 404',
+  'POST /v1/refunds': 'only the payment of a session in the scope; another is a 404',
+  'GET /v1/refunds/:id': 'the refund of a payment outside the scope is a 404',
   'GET /v1/entitlements/active_entitlements':
     'only features attached to a product of the scope (featuresInScope)',
   'GET /v1/customers': 'shared on the merchant (ADR 0027 D4): read-only',

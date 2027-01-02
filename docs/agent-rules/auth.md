@@ -66,6 +66,11 @@ from a `first_party` principal naming `oxy` and a slug, else 403
 - **A scope cancels and withdraws its own subscriptions and orders** (DELETE
   `/subscriptions/:id`, `…/withdraw`, `/checkout_sessions/:id/withdraw`), with
   the same predicate as its reads; no other subscription write.
+- **A scope refunds its own one-time orders**, in part or in full (POST
+  `/refunds`, GET `/refunds/:id`): only the payment of a Checkout Session in the
+  scope, else the unknown payment's 404. An `external_ref` that already names
+  another payment's refund is a 400, since every scope shares the merchant's
+  references. Listing, updating and canceling refunds stay the merchant's.
 - **A scope's order takes only coupons limited to its products**
   (`services/checkout/scopedDiscounts.ts`): a checkout whose products are all
   one scope's refuses a merchant-wide coupon, or one naming another scope's

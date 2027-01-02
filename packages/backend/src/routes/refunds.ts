@@ -17,14 +17,22 @@ import {
   listRefundsQuery,
   updateRefundParams,
 } from '@peable.to/contracts';
-import { getDb } from '../db/postgres';
-import { findIntentById, findIntentForMerchant } from '../db/payments/paymentIntentRepository';
+import { checkoutSessionsInScope, rowInScope } from '../db/appScope';
+import { type DatabaseOrTransaction, getDb } from '../db/postgres';
+import { findSessionByIntentId } from '../db/payments/checkoutSessionRepository';
+import {
+  findIntentById,
+  findIntentForMerchant,
+  type PaymentIntentRow,
+} from '../db/payments/paymentIntentRepository';
 import {
   findRefundByExternalRef,
   findRefundByPublicId,
   listRefundsForMerchant,
   updateRefundMetadata,
 } from '../db/refunds/refundRepository';
+import { checkoutSessions } from '../db/schema';
+import type { AppScope } from '../lib/appScope';
 import {
   cancelRefund,
   createRefund,
@@ -38,6 +46,7 @@ import { reportRefundSettlement, reportSettlement } from '../services/settlement
 import { ProviderError } from '../services/providers/provider';
 import {
   requireAuthenticated,
+  requireAuthenticatedInAppScope,
   sendError,
   sendProviderError,
   sendValidationError,
@@ -48,7 +57,32 @@ import { idempotent } from '../lib/idempotency';
 import { expandObjects, parseExpand } from '../lib/expand';
 import { toRefundDTO, toSettlementDTO } from '../lib/serialize';
 import { answerList, parseQuery, resolveListReference } from '../lib/list';
-import { resolveMerchant } from './paymentIntents';
+import { resolveMerchant, resolveScopedMerchant } from './paymentIntents';
+
+/**
+ * Whether an app scope may refund this payment (ADR 0027 D2): the payment of a
+ * Checkout Session whose every line is the scope's product, the predicate the
+ * session's own retrieve uses. A payment without a session (an invoice's, a
+ * direct PaymentIntent) is no scope's.
+ */
+async function intentInScope(
+  db: DatabaseOrTransaction,
+  intent: PaymentIntentRow,
+  scope: AppScope,
+): Promise<boolean> {
+  if (scope === null) return true;
+  const session = await findSessionByIntentId(db, intent.id);
+  return (
+    session !== null &&
+    (await rowInScope(
+      db,
+      checkoutSessions,
+      checkoutSessions.id,
+      session.id,
+      checkoutSessionsInScope(scope),
+    ))
+  );
+}
 
 /**
  * Every request schema and the wire shape are the contract's
@@ -62,12 +96,13 @@ export function createRefundsRouter(deps: { requireMerchant: RequestHandler }): 
   router.post(
     '/v1/refunds',
     requireMerchant,
-    requireAuthenticated,
+    requireAuthenticatedInAppScope,
     requireScope('payments:write'),
     idempotent,
     wrap(async (req, res) => {
-      const merchant = await resolveMerchant(req, res);
-      if (!merchant) return;
+      const resolved = await resolveScopedMerchant(req, res);
+      if (!resolved) return;
+      const { merchant, scope } = resolved;
       const parsed = createRefundParams.safeParse(req.body);
       if (!parsed.success) {
         sendValidationError(res, parsed.error);
@@ -77,9 +112,10 @@ export function createRefundsRouter(deps: { requireMerchant: RequestHandler }): 
       const db = getDb();
 
       // Scoped in the PREDICATE: a payment that does not exist and one that
-      // belongs to another merchant are the same answer.
+      // belongs to another merchant (or is outside the caller's app scope) are
+      // the same answer.
       const intent = await findIntentForMerchant(db, body.payment_intent, merchant.id);
-      if (!intent) {
+      if (!intent || !(await intentInScope(db, intent, scope))) {
         sendError(res, 404, 'invalid_request_error', 'payment intent not found');
         return;
       }
@@ -93,6 +129,19 @@ export function createRefundsRouter(deps: { requireMerchant: RequestHandler }): 
        * consumed it.
        */
       const existing = await findRefundByExternalRef(db, merchant.id, body.external_ref);
+      // App scopes share the merchant's references: one already naming another
+      // payment may be another app's refund, never this caller's answer.
+      if (scope !== null && existing && existing.paymentIntentId !== intent.id) {
+        sendError(
+          res,
+          400,
+          'invalid_request_error',
+          'external_ref already names a refund of another payment',
+          'parameter_invalid',
+          'external_ref',
+        );
+        return;
+      }
       /**
        * A FINISHED refund is history and is answered as such. One that never
        * reached the provider falls THROUGH to `createRefund`, which resumes it
@@ -200,11 +249,12 @@ export function createRefundsRouter(deps: { requireMerchant: RequestHandler }): 
   router.get(
     '/v1/refunds/:id',
     requireMerchant,
-    requireAuthenticated,
+    requireAuthenticatedInAppScope,
     requireScope('payments:read'),
     wrap(async (req, res) => {
-      const merchant = await resolveMerchant(req, res);
-      if (!merchant) return;
+      const resolved = await resolveScopedMerchant(req, res);
+      if (!resolved) return;
+      const { merchant, scope } = resolved;
       const { id } = req.params;
       if (!id) {
         sendError(res, 400, 'invalid_request_error', 'id is required');
@@ -226,6 +276,10 @@ export function createRefundsRouter(deps: { requireMerchant: RequestHandler }): 
         // `refunds.payment_intent_id` carries a foreign key; stated rather
         // than asserted away, so loosening it fails loudly.
         throw new Error(`refund ${refund.publicId} names an intent that cannot be read`);
+      }
+      if (!(await intentInScope(db, intent, scope))) {
+        sendError(res, 404, 'invalid_request_error', 'refund not found');
+        return;
       }
       const dto = toRefundDTO(refund, intent.publicId);
       await expandObjects([dto], 'refund', expand, merchant.id);
