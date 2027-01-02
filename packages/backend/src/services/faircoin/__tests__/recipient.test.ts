@@ -3,14 +3,19 @@
  * account's Peable wallet, ADR 0002's network gate, and every reason FairCoin
  * says it cannot be paid with — never hidden.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import type { NetworkType } from '@fairco.in/core';
 import { config } from '../../../config';
-import { useIdentityKeyResolver } from '../../socialReceive';
+import { useIdentityKeyResolver, useReceiveKeyReader } from '../../socialReceive';
 import { useQuoteSources } from '../quote';
 import { faircoinAvailability, faircoinNetworkOf, faircoinRecipientOf } from '../recipient';
 
 const restores: (() => void)[] = [];
+// This suite has no database: no account here has a registered receive key.
+const noReceiveKeys = useReceiveKeyReader(async () => null);
+afterAll(() => {
+  useReceiveKeyReader(noReceiveKeys);
+});
 afterEach(() => {
   for (const restore of restores.splice(0)) restore();
 });

@@ -111,7 +111,12 @@ import {
   toFaircoinQuoteDTO,
 } from '../faircoin/quote';
 import { retireIfNoLongerOffered } from '../faircoin/keyBinding';
-import { FaircoinNetworkClosedError, FaircoinWalletMissingError } from '../faircoin/recipient';
+import {
+  assertRecipientWallet,
+  FaircoinNetworkClosedError,
+  FaircoinWalletMissingError,
+} from '../faircoin/recipient';
+import { IdentityDocumentUnavailableError } from '../socialReceive';
 import { isRetiredReservation } from '../faircoin/retired';
 import { FaircoinCapacityError } from '../faircoin/addressPool';
 import {
@@ -313,6 +318,11 @@ async function planRail(
     if (body.connected_account !== undefined && !account) {
       throw new ConnectedAccountNotFoundError();
     }
+    // A first-party app's seller needs no confirmation, so nothing else stands between it and an order nobody
+    // could pay: the seller's Peable wallet must exist now.
+    if (account?.app != null && account.faircoinOxyUserId !== null) {
+      await assertRecipientWallet(account.faircoinOxyUserId);
+    }
     const network = account?.network ?? merchant.network ?? undefined;
     if (rail === 'faircoin') {
       const resolved = resolveRail(
@@ -368,6 +378,12 @@ async function planRail(
     }
     if (error instanceof AccountNotReadyError) {
       throw invalid('account_not_ready', error.message, 'connected_account');
+    }
+    if (error instanceof FaircoinWalletMissingError) {
+      throw new CheckoutError(409, 'faircoin_wallet_missing', error.message, 'connected_account');
+    }
+    if (error instanceof IdentityDocumentUnavailableError) {
+      throw new CheckoutError(503, 'rail_unavailable', error.message);
     }
     return translateRail(error, 'currency');
   }

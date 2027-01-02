@@ -41,7 +41,7 @@ Too many requests (429). Back off and retry.
 
 ## All codes
 
-137 codes, alphabetically. A `card_error` can also carry the card network's own decline code, which is not listed here.
+142 codes, alphabetically. A `card_error` can also carry the card network's own decline code, which is not listed here.
 
 ### `account_invalid`
 
@@ -230,6 +230,10 @@ The `Idempotency-Key` header is not a valid key.
 ### `identity_unavailable`
 
 Identity verification is off in this mode.
+
+### `identity_wallet_exists`
+
+This Oxy account already has an identity key, which is its Peable wallet; a second wallet key is not registered.
 
 ### `in_progress`
 
@@ -446,6 +450,22 @@ The payment rail this request needs is not available.
 ### `rate_limited`
 
 Too many requests; back off and retry.
+
+### `receive_key_exists`
+
+This account already registered a different wallet key, which is never replaced. Read it with GET /v1/faircoin_wallets/receive_key.
+
+### `receive_key_in_use`
+
+This key is already the wallet of another account.
+
+### `receive_key_invalid`
+
+The wallet key is not a compressed secp256k1 public key in hex.
+
+### `receive_key_proof_invalid`
+
+The proof is not a signature by this key over the proof message for the account the request acts for, so the key is not bound to it.
 
 ### `refund_not_cancelable`
 

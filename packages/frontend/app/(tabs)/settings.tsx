@@ -486,6 +486,10 @@ export default function SettingsScreen() {
     router.push('/export-key');
   }, [router]);
 
+  const handleReceiveWallet = useCallback(() => {
+    router.push('/receive-wallet');
+  }, [router]);
+
   const handleNotifications = useCallback(() => {
     router.push('/notifications-settings');
   }, [router]);
@@ -669,6 +673,16 @@ export default function SettingsScreen() {
             title={t('settings.oxyAccount')}
             icon={<RowIcon name="account-circle" />}
             onPress={handleManageAccount}
+          />
+          {/*
+           * For EVERY host, read-only (the web) included: the creators who need it are accounts that sign in
+           * by email and have no identity wallet, so the web is where they arrive. It signs on the device and
+           * needs no wallet here (`app/receive-wallet.tsx`).
+           */}
+          <SettingsListItem
+            title={t('settings.receiveWallet')}
+            icon={<RowIcon name="wallet" />}
+            onPress={handleReceiveWallet}
           />
         </SettingsListGroup>
 

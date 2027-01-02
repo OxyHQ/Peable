@@ -1,5 +1,22 @@
 # Changelog
 
+## 8.4.0 — FairCoin wallets of Oxy accounts
+
+Additive. A first-party app scope acting for a person can read whether an Oxy account can be paid in FairCoin
+and register the PUBLIC key of a dedicated wallet the person generated on their own device, for an account that
+has no Oxy identity key of its own (an email account). Peable never holds, derives or sees a private key.
+
+Added:
+
+- **`faircoinWallets.retrieve(oxyUserId)`** — `{ status: 'ready' | 'missing', source: 'identity' | 'registered' | null }`.
+- **`faircoinWallets.registerReceiveKey({ public_key, proof })`** — registers the acting account's own key,
+  write-once; the proof is a signature by that key over `peable:receive-key:v1:<oxy_user_id>:<public_key>`.
+  `409 receive_key_exists` (another key is registered), `409 identity_wallet_exists` (the account has an Oxy
+  identity key), `409 receive_key_in_use`, `400 receive_key_proof_invalid`.
+- **`faircoinWallets.retrieveReceiveKey()`** — the acting account's registered public key, or 404.
+- A scoped seller of a first-party app is `active` with no confirmation, and an order for one whose account has
+  no wallet is refused `409 faircoin_wallet_missing` (8.3.x behaviour, documented in `connect-faircoin`).
+
 ## 8.3.0 — is this seller ready to charge?
 
 Additive. The response types gain two fields the server always sends, so a

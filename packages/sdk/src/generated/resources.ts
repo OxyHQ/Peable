@@ -2551,6 +2551,44 @@ export interface ConnectedAccountsResource {
 }
 
 /**
+ * FairCoin wallets: `peable.faircoinWallets`.
+ */
+export interface FaircoinWalletsResource {
+  /**
+   * Whether an Oxy account can be paid in FairCoin.
+   *
+   * Reads the account's Peable wallet as a payment would: its Oxy identity key, else a dedicated key its owner registered. Only its public state; no key is returned.
+   *
+   * `GET /v1/faircoin_wallets/{oxyUserId}`
+   */
+  retrieve(
+    oxyUserId: string,
+    options?: RequestOptions,
+  ): Promise<ResponseOf<Op<'retrieveFaircoinWallet'>>>;
+  /**
+   * Register the acting account's own wallet key.
+   *
+   * For the Oxy account the request acts for (and no other), registers the PUBLIC key of a wallet its owner generated on their own device, proven by a signature. Write-once: the same key again answers 200, another is 409 `receive_key_exists` and names the registered one; an account with an Oxy identity key is 409 `identity_wallet_exists`.
+   *
+   * `POST /v1/faircoin_wallets/receive_key`
+   */
+  registerReceiveKey(
+    params: BodyOf<Op<'registerFaircoinReceiveKey'>>,
+    options?: RequestOptions & IdempotencyOptions,
+  ): Promise<ResponseOf<Op<'registerFaircoinReceiveKey'>>>;
+  /**
+   * Read the acting account's registered wallet key.
+   *
+   * The public key the account the request acts for registered, or 404.
+   *
+   * `GET /v1/faircoin_wallets/receive_key`
+   */
+  retrieveReceiveKey(
+    options?: RequestOptions,
+  ): Promise<ResponseOf<Op<'retrieveFaircoinReceiveKey'>>>;
+}
+
+/**
  * Account: `peable.account`.
  */
 export interface AccountResource {
@@ -3854,6 +3892,7 @@ export interface GeneratedResources {
   readonly customerBalanceTransactions: CustomerBalanceTransactionsResource;
   readonly billingPortal: BillingPortalResource;
   readonly connectedAccounts: ConnectedAccountsResource;
+  readonly faircoinWallets: FaircoinWalletsResource;
   readonly account: AccountResource;
   readonly accountLinks: AccountLinksResource;
   readonly accountSessions: AccountSessionsResource;
@@ -6167,6 +6206,39 @@ export const ROUTE_SPECS: readonly RouteSpec[] = [
     account: false,
   },
   {
+    sdk: 'faircoinWallets.retrieve',
+    operationId: 'retrieveFaircoinWallet',
+    method: 'GET',
+    path: '/v1/faircoin_wallets/{oxyUserId}',
+    pathParams: ['oxyUserId'],
+    input: 'none',
+    encoding: 'json',
+    kind: 'json',
+    account: false,
+  },
+  {
+    sdk: 'faircoinWallets.registerReceiveKey',
+    operationId: 'registerFaircoinReceiveKey',
+    method: 'POST',
+    path: '/v1/faircoin_wallets/receive_key',
+    pathParams: [],
+    input: 'body',
+    encoding: 'json',
+    kind: 'json',
+    account: false,
+  },
+  {
+    sdk: 'faircoinWallets.retrieveReceiveKey',
+    operationId: 'retrieveFaircoinReceiveKey',
+    method: 'GET',
+    path: '/v1/faircoin_wallets/receive_key',
+    pathParams: [],
+    input: 'none',
+    encoding: 'json',
+    kind: 'json',
+    account: false,
+  },
+  {
     sdk: 'account.retrieve',
     operationId: 'retrieveAccount',
     method: 'GET',
@@ -7338,6 +7410,7 @@ export class GeneratedClient implements GeneratedResources {
   readonly customerBalanceTransactions: GeneratedResources['customerBalanceTransactions'];
   readonly billingPortal: GeneratedResources['billingPortal'];
   readonly connectedAccounts: GeneratedResources['connectedAccounts'];
+  readonly faircoinWallets: GeneratedResources['faircoinWallets'];
   readonly account: GeneratedResources['account'];
   readonly accountLinks: GeneratedResources['accountLinks'];
   readonly accountSessions: GeneratedResources['accountSessions'];
@@ -7390,6 +7463,7 @@ export class GeneratedClient implements GeneratedResources {
     this.customerBalanceTransactions = tree.customerBalanceTransactions;
     this.billingPortal = tree.billingPortal;
     this.connectedAccounts = tree.connectedAccounts;
+    this.faircoinWallets = tree.faircoinWallets;
     this.account = tree.account;
     this.accountLinks = tree.accountLinks;
     this.accountSessions = tree.accountSessions;

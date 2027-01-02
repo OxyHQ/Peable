@@ -44,7 +44,7 @@ export const connectedAccountFaircoinSchema = defineComponent(
       status: z
         .enum(CONNECTED_ACCOUNT_FAIRCOIN_STATUSES)
         .describe(
-          '`pending`: the seller has not confirmed yet (an on-behalf payment is refused, `account_not_ready`). `active`: the seller confirmed, and payments go to the Peable wallet of their Oxy account.',
+          "`pending`: the seller has not confirmed yet (an on-behalf payment is refused, `account_not_ready`). `active`: the seller confirmed, and payments go to the Peable wallet of their Oxy account. A first-party app scope's seller is always `active`: it needs no confirmation, and a payment is refused with `faircoin_wallet_missing` until the account has a Peable wallet.",
         ),
       oxy_user_id: z
         .string()
@@ -53,7 +53,9 @@ export const connectedAccountFaircoinSchema = defineComponent(
         ),
       registered_at: unixSeconds
         .nullable()
-        .describe('When the seller confirmed. `null` while `pending`.'),
+        .describe(
+          "When the seller confirmed. `null` while `pending`, and for a first-party app scope's seller, which never confirms.",
+        ),
     })
     .strict(),
 );

@@ -2,6 +2,7 @@ import { accountRoutes } from './account';
 import { applicationFeeRoutes } from './applicationFees';
 import { balanceRoutes } from './balance';
 import { connectedAccountRoutes } from './connectedAccounts';
+import { faircoinWalletRoutes } from './faircoinWallets';
 import { connectOnboardingRoutes } from './onboarding';
 import { payoutRoutes } from './payouts';
 import { reportingRoutes } from './reporting';
@@ -12,6 +13,7 @@ export * from './account';
 export * from './applicationFees';
 export * from './balance';
 export * from './connectedAccounts';
+export * from './faircoinWallets';
 export * from './onboarding';
 export * from './payouts';
 export * from './reporting';
@@ -25,6 +27,7 @@ export * from './transfers';
  */
 export const connectRoutes = [
   ...connectedAccountRoutes,
+  ...faircoinWalletRoutes,
   ...accountRoutes,
   ...balanceRoutes,
   ...payoutRoutes,

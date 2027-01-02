@@ -1,0 +1,23 @@
+---
+title: "FaircoinReceiveKey"
+description: "The faircoin_receive_key object: its attributes, expandable fields and an example."
+order: 1400
+generated: "by bun run generate:api-docs from docs/openapi.json; do not edit"
+---
+
+# FaircoinReceiveKey
+
+Object type: `faircoin_receive_key`.
+
+## Attributes
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `object` | `"faircoin_receive_key"` |  |
+| `oxy_user_id` | string | The Oxy account. |
+| `public_key` | string | The registered compressed secp256k1 public key, lowercase hex. |
+
+## Returned by
+
+- [`POST /v1/faircoin_wallets/receive_key`](/reference/faircoin-wallets#register-the-acting-accounts-own-wallet-key) — Register the acting account's own wallet key
+- [`GET /v1/faircoin_wallets/receive_key`](/reference/faircoin-wallets#read-the-acting-accounts-registered-wallet-key) — Read the acting account's registered wallet key

@@ -169,6 +169,14 @@ export const ERROR_CODE_DESCRIPTIONS: Readonly<Record<ErrorCode, string>> = {
     'Too many FairCoin addresses of this recipient were handed out in the last day without being paid, so no new one is handed out right now. Nothing was reserved. The other payment methods still work; try FairCoin again later.',
   faircoin_amount_too_small:
     "One seller's share of this order is below the smallest amount the FairCoin network relays, so it cannot be paid in FairCoin. The other payment methods still work.",
+  receive_key_invalid: 'The wallet key is not a compressed secp256k1 public key in hex.',
+  receive_key_proof_invalid:
+    'The proof is not a signature by this key over the proof message for the account the request acts for, so the key is not bound to it.',
+  identity_wallet_exists:
+    'This Oxy account already has an identity key, which is its Peable wallet; a second wallet key is not registered.',
+  receive_key_exists:
+    'This account already registered a different wallet key, which is never replaced. Read it with GET /v1/faircoin_wallets/receive_key.',
+  receive_key_in_use: 'This key is already the wallet of another account.',
   credit_note_exceeds_invoice:
     "The credit note's amount exceeds what the invoice can still credit.",
   test_clock_unexpected_state: 'The test clock is advancing; wait until it is ready.',

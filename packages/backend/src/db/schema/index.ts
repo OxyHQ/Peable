@@ -20,6 +20,7 @@ export { setupIntents } from './setupIntents';
 export { verificationReports, verificationSessions } from './identity';
 export { terminalLocations, terminalReaders } from './terminal';
 export {
+  accountReceiveKeys,
   SOCIAL_RECEIVE_FIRST_FRESH_INDEX,
   socialReceiveCursors,
   socialSendAttributions,
