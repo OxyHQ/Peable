@@ -93,7 +93,15 @@ Peable cannot create the wallet — the private key lives on the person's
 devices — so an order for an account that has published no identity key is
 refused `409 faircoin_wallet_missing` on `connected_account` when the session
 is created, and nothing is held or created for them. The same call works as
-soon as they have created their Oxy ID (Commons).
+soon as they have a wallet: an Oxy ID (Commons), **or**, for an account that
+signs in by email, a dedicated wallet key the app helped them generate **on
+their own device**. The app registers only its public half for the account it
+acts for (`faircoinWallets.registerReceiveKey`, proven by a signature over
+`peable:receive-key:v1:<oxy_user_id>:<public_key>`); it is write-once, refused
+while the account has an identity key, and the second device reads
+`faircoinWallets.retrieveReceiveKey()` and adopts it. Peable never sees a
+private key, a seed or a phrase. `faircoinWallets.retrieve(oxyUserId)` says
+whether an account can be paid (`ready`/`missing`, and from which `source`).
 
 ## 3. Learn that the seller is ready
 

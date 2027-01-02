@@ -7,6 +7,7 @@ import { oxy } from '../oxy';
 import { getDb } from '../db/postgres';
 import { lockRecipientPool } from '../db/payments/faircoinAddressPool';
 import { readReservedThrough } from '../db/social/receiveCursor';
+import { findReceiveKey } from '../db/social/receiveKey';
 import {
   countFreshAttributionsSince,
   findLatestAttributionForPair,
@@ -128,7 +129,7 @@ async function fetchDidDocument(oxyUserId: string): Promise<DidDocument> {
 /**
  * Resolve `oxyUserId`'s identity secp256k1 public key from their DID document
  * (`GET /u/:userId/did.json`, public — no auth), read FRESH on every call (see
- * {@link fetchDidDocument}). Returns `null` for a KEYLESS (custodial) account:
+ * {@link fetchDidDocument}), else the account's dedicated receive key (`account_receive_keys`). Returns `null` for a KEYLESS (custodial) account with neither:
  * no `identity` auth method, hence no `EcdsaSecp256k1VerificationKey2019`
  * verification method of its own to derive from.
  *
@@ -140,6 +141,30 @@ async function fetchDidDocument(oxyUserId: string): Promise<DidDocument> {
  * @throws {IdentityDocumentUnavailableError} Oxy could not be asked.
  */
 export async function resolveIdentityPublicKey(oxyUserId: string): Promise<Uint8Array | null> {
+  const identity = await resolveDidIdentityKey(oxyUserId);
+  if (identity) return identity;
+  // No identity key: the account's own dedicated receive key, when its owner made one on their device. The DID
+  // always wins above, so linking a real identity later takes over, and this key is never a second opinion.
+  const registered = await (receiveKeyReader ?? defaultReceiveKeyReader)(oxyUserId);
+  return registered === null ? null : hexToBytes(registered);
+}
+
+type ReceiveKeyReader = (oxyUserId: string) => Promise<string | null>;
+let receiveKeyReader: ReceiveKeyReader | null = null;
+const defaultReceiveKeyReader: ReceiveKeyReader = (oxyUserId) => findReceiveKey(getDb(), oxyUserId);
+
+/**
+ * Replace where the registered receive key is read (a suite with no database); `null` restores the table.
+ * Answers the previous reader so a suite can put it back.
+ */
+export function useReceiveKeyReader(next: ReceiveKeyReader | null): ReceiveKeyReader | null {
+  const previous = receiveKeyReader;
+  receiveKeyReader = next;
+  return previous;
+}
+
+/** The `#key-1` of the account's DID (or the test resolver's answer), with no receive-key fallback. */
+export async function resolveDidIdentityKey(oxyUserId: string): Promise<Uint8Array | null> {
   if (identityKeyResolver) return identityKeyResolver(oxyUserId);
   const doc = await fetchDidDocument(oxyUserId);
   const secp256k1 = (doc.verificationMethod ?? []).filter(

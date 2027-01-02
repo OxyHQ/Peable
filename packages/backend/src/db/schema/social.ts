@@ -197,3 +197,33 @@ export const socialSendAttributions = pgTable(
     ),
   ],
 );
+
+/**
+ * The dedicated receive key of an Oxy account that has NO identity key of its own (an email account), ADR 0002
+ * as amended 2026-01-02.
+ *
+ * A secp256k1 PUBLIC key the account's owner generated on their own device, with the private key (and the
+ * recovery phrase it comes from) never leaving it. It stands in for the DID's `#key-1` ONLY while the account
+ * has none: `resolveIdentityPublicKey` asks the DID first, and a real identity key always wins. Addresses derive
+ * from it exactly as from an identity key (`deriveSocialReceiveAddress`), so the same cursor, pool and watch set
+ * serve it and the holder spends with `deriveSocialReceiveSpendingKey` on the same key.
+ *
+ * Write-once: the first registration is the wallet, and nothing replaces or deletes it — funds already paid to
+ * its addresses are spendable only with its private key, so a replaced key would strand them. The key is unique
+ * across accounts too: one key is never two people's wallet.
+ */
+export const accountReceiveKeys = pgTable(
+  'account_receive_keys',
+  {
+    id: generatedId(),
+    oxyUserId: text().notNull(),
+    /** Compressed secp256k1 public key, lowercase hex: one key, one spelling. */
+    publicKey: text().notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex('account_receive_keys_oxy_user_id_key').on(table.oxyUserId),
+    uniqueIndex('account_receive_keys_public_key_key').on(table.publicKey),
+    check('account_receive_keys_public_key_check', sql.raw("public_key ~ '^0[23][0-9a-f]{64}$'")),
+  ],
+);

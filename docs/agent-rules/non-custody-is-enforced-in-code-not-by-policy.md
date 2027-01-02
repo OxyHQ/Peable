@@ -51,3 +51,11 @@ card-only.** FairCoin stays offered with `unavailable_reason:
 'faircoin_wallet_missing'` (or `faircoin_network_closed`), confirming FairCoin
 is a 409 with that code, and Orbit shows the owners a setup task (open Peable
 as the owning account, or acting as the organization, and create its wallet).
+
+**An account with no identity key may register a dedicated receive key (2027-01-02).** Peable can
+never create a wallet, but the holder's own first-party app may generate one on the holder's device
+and register its PUBLIC key for the Oxy account the request acts for (`services/accounts/receiveKey.ts`,
+ADR 0002 amended): proven by a signature, write-once, unique, refused while the account has an
+identity key, and resolved by `resolveIdentityPublicKey` only after the DID. Never accept, derive,
+store or log a private key, seed or phrase for it, never replace a registered key, and never register
+one for an account the request does not act for.

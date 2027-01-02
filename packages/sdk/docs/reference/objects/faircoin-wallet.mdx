@@ -1,0 +1,34 @@
+---
+title: "FaircoinWallet"
+description: "The faircoin_wallet object: its attributes, expandable fields and an example."
+order: 1400
+generated: "by bun run generate:api-docs from docs/openapi.json; do not edit"
+---
+
+# FaircoinWallet
+
+Object type: `faircoin_wallet`.
+
+## Attributes
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `object` | `"faircoin_wallet"` |  |
+| `oxy_user_id` | string | The Oxy account. |
+| `status` | string | `ready`: the account has a Peable wallet and can be paid. `missing`: it has none yet, and only its owner can make one. |
+| `source` | string \| null | `identity`: the account's own Oxy identity key. `registered`: a dedicated key its owner registered. `null` while `missing`. |
+
+## Example
+
+```json
+{
+  "object": "faircoin_wallet",
+  "oxy_user_id": "usr_123",
+  "status": "ready",
+  "source": "identity"
+}
+```
+
+## Returned by
+
+- [`GET /v1/faircoin_wallets/{oxyUserId}`](/reference/faircoin-wallets#whether-an-oxy-account-can-be-paid-in-faircoin) — Whether an Oxy account can be paid in FairCoin

@@ -70,6 +70,11 @@ const CONFINED: Readonly<Record<string, string>> = {
   'POST /v1/connected_accounts/:accountId/refresh': 'a seller the scope did not open is a 404',
   'POST /v1/connected_accounts/:accountId/account_links':
     'a seller the scope did not open is a 404',
+  'GET /v1/faircoin_wallets/:oxyUserId':
+    'public state of an Oxy account (ready or missing), no key; a scope only',
+  'GET /v1/faircoin_wallets/receive_key': 'only the account the request acts for; a scope only',
+  'POST /v1/faircoin_wallets/receive_key':
+    'registers only the public key of the account the request acts for, proven by signature; a scope only',
   'POST /v1/webhook_endpoints':
     'recorded under the scope (webhook_endpoints.app); sent only the events of its own sellers',
   'GET /v1/webhook_endpoints': 'lists only the endpoints of the scope',

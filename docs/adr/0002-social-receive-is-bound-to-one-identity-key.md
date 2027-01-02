@@ -16,6 +16,22 @@
   received under a previous key stay spendable from Peable, and the wallet
   offers to move them to the current key.
 
+**Amended 2027-01-02 (owner's decision, Mention tips): an account with no identity key may
+register a dedicated receive key.** An email account has no `#key-1`, so no wallet, and Peable
+can never make one: a private key never leaves its holder. The holder's own app may generate a
+wallet key ON THEIR DEVICE and register only its PUBLIC half (`account_receive_keys`,
+`POST /v1/faircoin_wallets/receive_key`, for the Oxy account the request acts for, proven by a
+signature over `peable:receive-key:v1:<oxy_user_id>:<public_key>`). It stands in for the DID's
+`#key-1` ONLY while the account has none (`resolveIdentityPublicKey` asks the DID first, so a
+real identity key always wins and a registration beside one is refused `identity_wallet_exists`),
+and addresses derive from it exactly as from an identity key, on the same cursor, so one key
+still means one tree. Write-once and unique: the same key again is the same answer, another is
+`receive_key_exists` and names nothing but the fact (the second device reads the registered key
+and adopts it), and a key belongs to one account. Nothing replaces or deletes it, because coins
+received under it are spendable only with its private key. Peable never holds, derives or sees a
+private key, a seed or a phrase, and the account's sign-in methods are not touched. The holder
+spends with `deriveSocialReceiveSpendingKey(privateKey, index)` from `@fairco.in/core`.
+
 ## Context
 
 Paying `@alice` needs an address, and there is no registration step for an

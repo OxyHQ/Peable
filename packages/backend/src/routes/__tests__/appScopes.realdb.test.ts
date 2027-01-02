@@ -24,7 +24,9 @@ import {
   setDefaultTimeout,
   test,
 } from 'bun:test';
+import { createHash } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
+import { etc, getPublicKey, signAsync } from '@noble/secp256k1';
 import type { Server } from 'node:http';
 import express from 'express';
 import type { RequestHandler } from 'express';
@@ -120,6 +122,10 @@ const stubRequireMerchant: RequestHandler = (req, _res, next) => {
   const caller =
     as in CALLERS ? CALLERS[as as keyof typeof CALLERS] : FORGED[as as keyof typeof FORGED];
   (req as OxyAuthRequest).serviceApp = { ...caller } as unknown as ServiceApp;
+  // `X-Oxy-User-Id`, as the service middleware verifies it live with Oxy (oxy ADR 0066).
+  const acting = req.header('x-test-acting-for');
+  if (acting)
+    (req as OxyAuthRequest).serviceActingAs = { userId: acting, authority: 'first_party' } as never;
   next();
 };
 
@@ -1036,6 +1042,166 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('app scopes on the Oxy merchant (ADR 00
         403,
         'app_scope_forbidden',
       );
+    });
+  });
+
+  describe('FairCoin wallets: the dedicated key of an account with no identity key', () => {
+    const proofOf = async (priv: Uint8Array, account: string, publicKey: string) => {
+      const digest = createHash('sha256')
+        .update(`peable:receive-key:v1:${account}:${publicKey}`, 'utf8')
+        .digest();
+      return (await signAsync(digest, priv)).toCompactHex();
+    };
+    const newKey = () => {
+      const priv = etc.randomBytes(32);
+      return { priv, pub: etc.bytesToHex(getPublicKey(priv, true)) };
+    };
+    const register = (account: string | undefined, body: Json, caller: Caller = 'mention') =>
+      call(caller, 'POST', '/v1/faircoin_wallets/receive_key', body, {
+        'Idempotency-Key': `rk-${Math.random()}`,
+        ...(account ? { 'x-test-acting-for': account } : {}),
+      });
+    const status = (account: string, caller: Caller = 'mention') =>
+      call(caller, 'GET', `/v1/faircoin_wallets/${account}`);
+
+    test('an account with no key is missing; its owner registers a wallet on their own device, and it is ready', async () => {
+      expect((await status('keyless_a')).json).toMatchObject({ status: 'missing', source: null });
+      const { priv, pub } = newKey();
+      const done = await register('keyless_a', {
+        public_key: pub,
+        proof: await proofOf(priv, 'keyless_a', pub),
+      });
+      expect([done.status, done.json]).toEqual([
+        201,
+        { object: 'faircoin_receive_key', oxy_user_id: 'keyless_a', public_key: pub },
+      ]);
+      expect((await status('keyless_a')).json).toMatchObject({
+        status: 'ready',
+        source: 'registered',
+      });
+      // The same key again is the same answer; it is write-once.
+      const again = await register('keyless_a', {
+        public_key: pub,
+        proof: await proofOf(priv, 'keyless_a', pub),
+      });
+      expect(again.status).toBe(200);
+      const read = await call('mention', 'GET', '/v1/faircoin_wallets/receive_key', undefined, {
+        'x-test-acting-for': 'keyless_a',
+      });
+      expect(read.json.public_key).toBe(pub);
+    });
+
+    test('Peable then pays that wallet: a FAIR checkout for the account is no longer refused', async () => {
+      const { priv, pub } = newKey();
+      await register('keyless_b', {
+        public_key: pub,
+        proof: await proofOf(priv, 'keyless_b', pub),
+      });
+      const product = await ok('mention', 'POST', '/v1/products', { name: 'Mention tip' });
+      const seller = (
+        await open('mention', 'mention:keyless_b', {
+          faircoin: { network: 'testnet', oxy_user_id: 'keyless_b' },
+        })
+      ).json;
+      const session = await call(
+        'mention',
+        'POST',
+        '/v1/checkout_sessions',
+        {
+          mode: 'payment',
+          ui_mode: 'embedded',
+          line_items: [
+            {
+              quantity: 1,
+              price_data: { currency: 'FAIR', unit_amount: '500000000', product: product.id },
+            },
+          ],
+          payment_method_types: ['faircoin'],
+          connected_account: seller.id,
+        },
+        { 'Idempotency-Key': 'rk-session' },
+      );
+      expect(session.status).toBe(201);
+    });
+
+    test('proof of possession binds the key to THIS account', async () => {
+      const { priv, pub } = newKey();
+      const forOther = await proofOf(priv, 'keyless_someone_else', pub);
+      refused(
+        await register('keyless_c', { public_key: pub, proof: forOther }),
+        400,
+        'receive_key_proof_invalid',
+      );
+      const stranger = newKey();
+      refused(
+        await register('keyless_c', {
+          public_key: pub,
+          proof: await proofOf(stranger.priv, 'keyless_c', pub),
+        }),
+        400,
+        'receive_key_proof_invalid',
+      );
+      expect((await status('keyless_c')).json.status).toBe('missing');
+    });
+
+    test('never replaces a registered key, names it for the second device, and one key is one account', async () => {
+      const first = newKey();
+      const second = newKey();
+      await register('keyless_d', {
+        public_key: first.pub,
+        proof: await proofOf(first.priv, 'keyless_d', first.pub),
+      });
+      const other = await register('keyless_d', {
+        public_key: second.pub,
+        proof: await proofOf(second.priv, 'keyless_d', second.pub),
+      });
+      refused(other, 409, 'receive_key_exists');
+      // The second device reads the registered key and adopts it.
+      const registered = await call(
+        'mention',
+        'GET',
+        '/v1/faircoin_wallets/receive_key',
+        undefined,
+        {
+          'x-test-acting-for': 'keyless_d',
+        },
+      );
+      expect(registered.json.public_key).toBe(first.pub);
+      refused(
+        await register('keyless_e', {
+          public_key: first.pub,
+          proof: await proofOf(first.priv, 'keyless_e', first.pub),
+        }),
+        409,
+        'receive_key_in_use',
+      );
+      expect((await status('keyless_d')).json).toMatchObject({ source: 'registered' });
+    });
+
+    test('an account with an identity key keeps it: nothing registers beside it', async () => {
+      const { priv, pub } = newKey();
+      refused(
+        await register('creator-1', {
+          public_key: pub,
+          proof: await proofOf(priv, 'creator-1', pub),
+        }),
+        409,
+        'identity_wallet_exists',
+      );
+      expect((await status('creator-1')).json).toMatchObject({
+        status: 'ready',
+        source: 'identity',
+      });
+    });
+
+    test('only a scope, and only for the account it acts for', async () => {
+      const { priv, pub } = newKey();
+      const body = { public_key: pub, proof: await proofOf(priv, 'keyless_f', pub) };
+      // No verified acting-for: there is no "own account" to register.
+      expect((await register(undefined, body)).status).toBe(403);
+      // Not a first-party scope: the merchant's own credential, and a third party.
+      refused(await register('keyless_f', body, 'oxy'), 403, 'app_scope_forbidden');
+      expect((await status('keyless_f', 'thirdParty')).status).toBe(403);
     });
   });
 

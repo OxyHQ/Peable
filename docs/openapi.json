@@ -81,6 +81,9 @@
       "name": "Events"
     },
     {
+      "name": "FairCoin wallets"
+    },
+    {
       "name": "Files"
     },
     {
@@ -16643,6 +16646,295 @@
                 },
                 "x-peable-event": {
                   "$ref": "#/components/schemas/Event"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error envelope; the HTTP status and `error.type` identify the failure.",
+            "headers": {
+              "Request-Id": {
+                "description": "Identifies this request to Peable support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Peable-Version": {
+                "description": "The date of the wire this answer is spelled in.",
+                "schema": {
+                  "type": "string",
+                  "example": "2026-11-03"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/faircoin_wallets/{oxyUserId}": {
+      "get": {
+        "operationId": "retrieveFaircoinWallet",
+        "tags": [
+          "FairCoin wallets"
+        ],
+        "summary": "Whether an Oxy account can be paid in FairCoin",
+        "description": "Reads the account's Peable wallet as a payment would: its Oxy identity key, else a dedicated key its owner registered. Only its public state; no key is returned.",
+        "security": [
+          {
+            "oxyServiceToken": []
+          }
+        ],
+        "x-peable-scope": "payments:read",
+        "x-peable-sdk": "faircoinWallets.retrieve",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "oxyUserId",
+            "required": true,
+            "description": "The Oxy account.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Peable-Version",
+            "description": "The wire date the caller was written against. Only `2026-11-03` exists.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "2026-11-03"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Request-Id": {
+                "description": "Identifies this request to Peable support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Peable-Version": {
+                "description": "The date of the wire this answer is spelled in.",
+                "schema": {
+                  "type": "string",
+                  "example": "2026-11-03"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FaircoinWallet"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error envelope; the HTTP status and `error.type` identify the failure.",
+            "headers": {
+              "Request-Id": {
+                "description": "Identifies this request to Peable support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Peable-Version": {
+                "description": "The date of the wire this answer is spelled in.",
+                "schema": {
+                  "type": "string",
+                  "example": "2026-11-03"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/faircoin_wallets/receive_key": {
+      "post": {
+        "operationId": "registerFaircoinReceiveKey",
+        "tags": [
+          "FairCoin wallets"
+        ],
+        "summary": "Register the acting account's own wallet key",
+        "description": "For the Oxy account the request acts for (and no other), registers the PUBLIC key of a wallet its owner generated on their own device, proven by a signature. Write-once: the same key again answers 200, another is 409 `receive_key_exists` and names the registered one; an account with an Oxy identity key is 409 `identity_wallet_exists`.",
+        "security": [
+          {
+            "oxyServiceToken": []
+          }
+        ],
+        "x-peable-scope": "payments:write",
+        "x-peable-sdk": "faircoinWallets.registerReceiveKey",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "description": "Makes a retry safe: the same key with the same request answers the stored response for 24 hours (ADR 0014 D3). The SDK sends one on every POST.",
+            "schema": {
+              "type": "string",
+              "maxLength": 255
+            }
+          },
+          {
+            "in": "header",
+            "name": "Peable-Version",
+            "description": "The wire date the caller was written against. Only `2026-11-03` exists.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "2026-11-03"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "public_key": {
+                    "type": "string",
+                    "pattern": "^0[23][0-9a-f]{64}$",
+                    "description": "The compressed secp256k1 public key of a wallet generated on the holder’s own device."
+                  },
+                  "proof": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{128}$",
+                    "description": "Compact ECDSA signature by that key over sha256 of `peable:receive-key:v1:<oxy_user_id>:<public_key>`: proof the registrant holds the private key, bound to this account."
+                  }
+                },
+                "required": [
+                  "public_key",
+                  "proof"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "headers": {
+              "Request-Id": {
+                "description": "Identifies this request to Peable support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Peable-Version": {
+                "description": "The date of the wire this answer is spelled in.",
+                "schema": {
+                  "type": "string",
+                  "example": "2026-11-03"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FaircoinReceiveKey"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error envelope; the HTTP status and `error.type` identify the failure.",
+            "headers": {
+              "Request-Id": {
+                "description": "Identifies this request to Peable support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Peable-Version": {
+                "description": "The date of the wire this answer is spelled in.",
+                "schema": {
+                  "type": "string",
+                  "example": "2026-11-03"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "retrieveFaircoinReceiveKey",
+        "tags": [
+          "FairCoin wallets"
+        ],
+        "summary": "Read the acting account's registered wallet key",
+        "description": "The public key the account the request acts for registered, or 404.",
+        "security": [
+          {
+            "oxyServiceToken": []
+          }
+        ],
+        "x-peable-scope": "payments:read",
+        "x-peable-sdk": "faircoinWallets.retrieveReceiveKey",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Peable-Version",
+            "description": "The wire date the caller was written against. Only `2026-11-03` exists.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "2026-11-03"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Request-Id": {
+                "description": "Identifies this request to Peable support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Peable-Version": {
+                "description": "The date of the wire this answer is spelled in.",
+                "schema": {
+                  "type": "string",
+                  "example": "2026-11-03"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FaircoinReceiveKey"
                 }
               }
             }
@@ -71837,7 +72129,7 @@
               },
               "code": {
                 "type": "string",
-                "description": "The machine-readable reason (one of 137 documented at https://oxy.so/developers/docs/peable/errors/, or a card network's decline code on a `card_error`)."
+                "description": "The machine-readable reason (one of 142 documented at https://oxy.so/developers/docs/peable/errors/, or a card network's decline code on a `card_error`)."
               },
               "decline_code": {
                 "type": "string",
@@ -72384,6 +72676,82 @@
           "expires_at"
         ],
         "additionalProperties": false
+      },
+      "FaircoinReceiveKey": {
+        "type": "object",
+        "properties": {
+          "object": {
+            "type": "string",
+            "const": "faircoin_receive_key"
+          },
+          "oxy_user_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The Oxy account."
+          },
+          "public_key": {
+            "type": "string",
+            "description": "The registered compressed secp256k1 public key, lowercase hex."
+          }
+        },
+        "required": [
+          "object",
+          "oxy_user_id",
+          "public_key"
+        ],
+        "additionalProperties": false
+      },
+      "FaircoinWallet": {
+        "type": "object",
+        "properties": {
+          "object": {
+            "type": "string",
+            "const": "faircoin_wallet"
+          },
+          "oxy_user_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The Oxy account."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "missing"
+            ],
+            "description": "`ready`: the account has a Peable wallet and can be paid. `missing`: it has none yet, and only its owner can make one."
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "identity",
+                  "registered"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`identity`: the account's own Oxy identity key. `registered`: a dedicated key its owner registered. `null` while `missing`."
+          }
+        },
+        "required": [
+          "object",
+          "oxy_user_id",
+          "status",
+          "source"
+        ],
+        "additionalProperties": false,
+        "examples": [
+          {
+            "object": "faircoin_wallet",
+            "oxy_user_id": "usr_123",
+            "status": "ready",
+            "source": "identity"
+          }
+        ]
       },
       "FeeRefund": {
         "type": "object",

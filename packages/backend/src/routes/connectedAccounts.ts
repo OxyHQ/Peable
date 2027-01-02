@@ -45,6 +45,7 @@ import { ProviderError } from '../services/providers/provider';
 import { toConnectedAccountDTO } from '../lib/serializeSettlement';
 import {
   requireAuthenticatedInAppScope,
+  requireScopedServiceApp,
   sendAppScopeForbidden,
   sendError,
   sendProviderError,
@@ -58,6 +59,15 @@ import { idempotent } from '../lib/idempotency';
 import { toUnix } from '../lib/time';
 import { answerList, parseQuery, type QuerySurface, surfaceQuery } from '../lib/list';
 import { resolveScopedMerchant } from './paymentIntents';
+import { registerFaircoinReceiveKeyParams } from '@peable.to/contracts';
+import { IdentityDocumentUnavailableError } from '../services/socialReceive';
+import {
+  faircoinWalletStatusOf,
+  ReceiveKeyRefusedError,
+  registerReceiveKey,
+  registeredReceiveKeyOf,
+} from '../services/accounts/receiveKey';
+import type { OxyAuthRequest } from '@oxy.so/core/server';
 
 /**
  * Request schemas: the contract's (`@peable.to/contracts`
@@ -362,6 +372,52 @@ export async function createConnectedAccountLinkCore(
   }
 }
 
+/**
+ * A first-party app scope's FairCoin wallet routes (ADR 0002, amended 2027-01-02). Only a scoped caller reaches
+ * them, and only for the Oxy account its request ACTS FOR (`serviceActingAs`, verified live with Oxy): a scope
+ * registers and reads the wallet of the person it is serving, never another's.
+ */
+function requireAppScope(req: Request, res: Response): boolean {
+  const caller = requireScopedServiceApp(req, res);
+  if (!caller) return false;
+  if (caller.appScope === undefined) {
+    sendAppScopeForbidden(
+      res,
+      'FairCoin wallets are read and registered by a first-party app for its own people',
+    );
+    return false;
+  }
+  return true;
+}
+
+function actingAccountOf(req: Request, res: Response): string | null {
+  if (!requireAppScope(req, res)) return null;
+  const userId = (req as OxyAuthRequest).serviceActingAs?.userId;
+  if (!userId) {
+    sendError(
+      res,
+      403,
+      'permission_error',
+      'this needs the request to act for an Oxy account (X-Oxy-User-Id, verified by Oxy)',
+      'parameter_invalid',
+    );
+    return null;
+  }
+  return userId;
+}
+
+function sendWalletRefusal(res: Response, error: unknown): boolean {
+  if (error instanceof ReceiveKeyRefusedError) {
+    sendError(res, error.status, 'invalid_request_error', error.message, error.code);
+    return true;
+  }
+  if (error instanceof IdentityDocumentUnavailableError) {
+    sendError(res, 503, 'api_error', 'the account’s identity could not be read; try again');
+    return true;
+  }
+  return false;
+}
+
 type SellerCore = (
   req: Request,
   res: Response,
@@ -389,6 +445,69 @@ export function createConnectedAccountsRouter(deps: { requireMerchant: RequestHa
       if (!resolved) return;
       await core(req, res, resolved.merchant, resolved.scope);
     });
+
+  // A scope's wallet routes: the wallet is the acting account's, never a merchant object.
+  router.get(
+    '/v1/faircoin_wallets/receive_key',
+    ...read,
+    wrap(async (req, res) => {
+      const account = actingAccountOf(req, res);
+      if (!account) return;
+      const publicKey = await registeredReceiveKeyOf(account);
+      if (publicKey === null) {
+        sendError(res, 404, 'invalid_request_error', 'no wallet key registered for this account');
+        return;
+      }
+      res
+        .status(200)
+        .json({ object: 'faircoin_receive_key', oxy_user_id: account, public_key: publicKey });
+    }),
+  );
+  router.post(
+    '/v1/faircoin_wallets/receive_key',
+    ...write,
+    wrap(async (req, res) => {
+      const account = actingAccountOf(req, res);
+      if (!account) return;
+      const parsed = registerFaircoinReceiveKeyParams.safeParse(req.body);
+      if (!parsed.success) {
+        sendValidationError(res, parsed.error);
+        return;
+      }
+      try {
+        const { publicKey, created } = await registerReceiveKey({
+          oxyUserId: account,
+          publicKey: parsed.data.public_key,
+          proof: parsed.data.proof,
+        });
+        res
+          .status(created ? 201 : 200)
+          .json({ object: 'faircoin_receive_key', oxy_user_id: account, public_key: publicKey });
+      } catch (error) {
+        if (sendWalletRefusal(res, error)) return;
+        throw error;
+      }
+    }),
+  );
+  router.get(
+    '/v1/faircoin_wallets/:oxyUserId',
+    ...read,
+    wrap(async (req, res) => {
+      if (!requireAppScope(req, res)) return;
+      const oxyUserId = String(req.params.oxyUserId ?? '');
+      if (!oxyUserId || oxyUserId.length > 128) {
+        sendError(res, 404, 'invalid_request_error', 'no such account');
+        return;
+      }
+      try {
+        const wallet = await faircoinWalletStatusOf(oxyUserId);
+        res.status(200).json({ object: 'faircoin_wallet', oxy_user_id: oxyUserId, ...wallet });
+      } catch (error) {
+        if (sendWalletRefusal(res, error)) return;
+        throw error;
+      }
+    }),
+  );
 
   router.post('/v1/connected_accounts', ...write, api(createConnectedAccountCore));
   router.get(
