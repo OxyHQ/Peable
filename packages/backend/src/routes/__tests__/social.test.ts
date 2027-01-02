@@ -6,7 +6,10 @@ import type { RequestHandler } from 'express';
 import { eq } from 'drizzle-orm';
 import type { OxyAuthRequest } from '@oxy.so/core/server';
 import type { User } from '@oxy.so/core';
-import type { NetworkType } from '@fairco.in/core';
+import { deriveSocialReceiveAddress, getNetwork, type NetworkType } from '@fairco.in/core';
+import { etc, getPublicKey } from '@noble/secp256k1';
+import { getDb } from '../../db/postgres';
+import { insertReceiveKey } from '../../db/social/receiveKey';
 import { config } from '../../config';
 import { oxy as realOxy } from '../../oxy';
 import { overrideOxy } from '../../__tests__/helpers/oxyOverrides';
@@ -15,7 +18,7 @@ import {
   SOCIAL_SOURCE_APP_MAX_LENGTH,
   SOCIAL_SOURCE_REF_MAX_LENGTH,
 } from '@peable.to/shared-types';
-import { socialReceiveCursors, socialSendAttributions } from '../../db/schema';
+import { accountReceiveKeys, socialReceiveCursors, socialSendAttributions } from '../../db/schema';
 import { must } from '../../__tests__/helpers/must';
 import { useAddressUsageReader } from '../../services/faircoin/addressPool';
 import {
@@ -902,6 +905,36 @@ describe('GET /v1/social/me/receive_addresses (ADR 0021 D9)', () => {
     const sender = await getReceiveAddresses('network=testnet', 'user_ra_1');
     expect(sender.body.addresses).toEqual([]);
     expect(sender.body.sync_cursor).toBe(0);
+  });
+
+  test('works for an email account with no identity key: it lists what was handed out under its registered wallet key', async () => {
+    // The dedicated wallet its own device made (ADR 0002, amended): a key the DID does not publish.
+    const registered = getPublicKey(etc.randomBytes(32), true);
+    const registeredHex = etc.bytesToHex(registered);
+    await insertReceiveKey(getDb(), 'user_keylessbob', registeredHex);
+    try {
+      const handed: string[] = [];
+      for (const sender of ['user_kl_1', 'user_kl_2']) {
+        const answer = await postNextAddress('keylessbob', { network: 'testnet' }, sender);
+        expect(answer.status).toBe(200);
+        handed.push(must(answer.body.address));
+      }
+      // The keyless account itself reads its watch set: no identity key needed to ask.
+      const { status, body } = await getReceiveAddresses('network=testnet', 'user_keylessbob');
+      expect(status).toBe(200);
+      expect(body.addresses?.map((a) => a.address)).toEqual(handed);
+      for (const row of must(body.addresses)) {
+        expect(row.identity_public_key).toBe(registeredHex);
+        // Every address is the one that key derives for its index: what the Peable app re-derives and spends.
+        expect(
+          deriveSocialReceiveAddress(registered, row.derivation_index, getNetwork('testnet')),
+        ).toBe(row.address);
+      }
+    } finally {
+      await getDb()
+        .delete(accountReceiveKeys)
+        .where(eq(accountReceiveKeys.oxyUserId, 'user_keylessbob'));
+    }
   });
 
   test('pages by the sync cursor and misses nothing handed out after it', async () => {

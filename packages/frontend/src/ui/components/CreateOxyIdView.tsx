@@ -8,12 +8,14 @@
 
 import { useCallback, useState } from 'react';
 import { View, Text, Linking } from 'react-native';
+import { useRouter } from 'expo-router';
 import { Button } from './Button';
 import { oxyServices } from '../../services/oxy-services';
 import { hasIdentityAuthMethod, resolveKeylessAction } from '../../wallet/keyless';
 import { t } from '../../i18n';
 
 export function CreateOxyIdView() {
+  const router = useRouter();
   const [opening, setOpening] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -59,6 +61,19 @@ export function CreateOxyIdView() {
           size="lg"
           loading={opening}
           disabled={opening}
+        />
+      </View>
+      {/*
+       * An account that signs in by email and was paid tips in a wallet its device made has no Oxy ID to open a
+       * wallet with, yet owns funds: this is the one screen it reaches on a phone, so the way to its tip wallet
+       * is here (`app/receive-wallet.tsx`), which needs no Oxy ID.
+       */}
+      <View className="w-full mt-3">
+        <Button
+          title={t('onboarding.tipWallet')}
+          onPress={() => router.push('/receive-wallet')}
+          variant="secondary"
+          size="lg"
         />
       </View>
       {notice ? (

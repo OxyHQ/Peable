@@ -466,6 +466,7 @@ const translations: Record<TranslatedLanguage, Record<string, string>> = {
     'settings.exportKey': 'Export Encrypted Key',
     // ---------- Receive wallet (tips made on a device) ----------
     'settings.receiveWallet': 'Tip wallet (recovery phrase)',
+    'onboarding.tipWallet': 'Open my tip wallet (recovery phrase)',
     'receiveWallet.title': 'Tip wallet',
     'receiveWallet.description':
       'If Mention made a wallet for you on a device to receive tips, enter its recovery phrase to see what you received and send it. The phrase and every signature stay on this device.',
@@ -1445,6 +1446,7 @@ const translations: Record<TranslatedLanguage, Record<string, string>> = {
     'settings.exportKey': 'Exportar Clave Cifrada',
     // ---------- Receive wallet (tips made on a device) ----------
     'settings.receiveWallet': 'Monedero de propinas (frase de recuperación)',
+    'onboarding.tipWallet': 'Abrir mi monedero de propinas (frase de recuperación)',
     'receiveWallet.title': 'Monedero de propinas',
     'receiveWallet.description':
       'Si Mention creó un monedero para ti en un dispositivo para recibir propinas, introduce su frase de recuperación para ver lo que recibiste y enviarlo. La frase y cada firma se quedan en este dispositivo.',
