@@ -854,7 +854,13 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('app scopes on the Oxy merchant (ADR 00
       expect(made.json).toMatchObject({
         external_ref: 'mention:creator-1',
         rails: ['faircoin'],
-        faircoin: { network: 'testnet', status: 'pending', oxy_user_id: 'creator-1' },
+        // A first-party app's own people need no confirmation: active at once, never registered.
+        faircoin: {
+          network: 'testnet',
+          status: 'active',
+          oxy_user_id: 'creator-1',
+          registered_at: null,
+        },
       });
       // The same ref answers the same seller.
       const again = await call(
@@ -916,7 +922,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('app scopes on the Oxy merchant (ADR 00
           (await call('mention', method, path, body, { 'Idempotency-Key': `k-${path}` })).status,
         ).toBe(404);
       }
-      // Its own seller gets an onboarding link, minted for the seller's own Oxy session.
+      // Its own seller is active already: there is nothing to confirm, so no onboarding link.
       const link = await call(
         'mention',
         'POST',
@@ -928,8 +934,7 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('app scopes on the Oxy merchant (ADR 00
         },
         { 'Idempotency-Key': 'link-1' },
       );
-      expect(link.status).toBe(201);
-      expect(link.json.url).toEqual(expect.any(String));
+      expect(link.status).toBe(409);
     });
 
     test("a prefix is a name, not an owner: a seller the merchant named `mention:…` is not the app's", async () => {
@@ -937,6 +942,8 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('app scopes on the Oxy merchant (ADR 00
       const legacy = (await open('oxy', 'mention:legacy')).json;
       const mine = (await open('mention', 'mention:creator-1')).json;
       expect(legacy.external_ref).toBe('mention:legacy');
+      // The merchant's own sellers still confirm from their own session.
+      expect(legacy.faircoin.status).toBe('pending');
 
       expect(ids(await ok('mention', 'GET', '/v1/connected_accounts'))).toEqual([mine.id]);
       for (const path of [
@@ -1003,8 +1010,21 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('app scopes on the Oxy merchant (ADR 00
       const other = await session(theirs.id);
       refused(other, 400, 'resource_missing');
       expect(other.json.error.param).toBe('connected_account');
-      // Its own seller passes the scope; the seller has not confirmed their wallet yet.
-      refused(await session(mine.id), 400, 'account_not_ready');
+      // Its own seller passes the scope with no confirmation, and is paid in FairCoin only.
+      const created = await session(mine.id);
+      expect([created.status, created.json.connected_account]).toEqual([201, mine.id]);
+      expect(created.json.payment_method_types).toEqual(['faircoin']);
+      // An account that has published no identity key has no Peable wallet: Peable never creates one,
+      // so the order is refused rather than opened for nobody to pay.
+      const keyless = (
+        await open('mention', 'mention:keyless', {
+          faircoin: { network: 'testnet', oxy_user_id: 'keyless_1' },
+        })
+      ).json;
+      expect(keyless.faircoin.status).toBe('active');
+      const noWallet = await session(keyless.id);
+      refused(noWallet, 409, 'faircoin_wallet_missing');
+      expect(noWallet.json.error.param).toBe('connected_account');
       // Never a card, and never a session that leaves the payment methods open.
       refused(
         await session(mine.id, { payment_method_types: ['card', 'faircoin'] }),

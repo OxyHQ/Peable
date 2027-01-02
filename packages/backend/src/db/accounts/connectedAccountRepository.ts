@@ -95,8 +95,17 @@ export function hasCardHalf(row: ConnectedAccountRow): row is CardConnectedAccou
 /** Where a seller's FairCoin half stands — `null` when the platform never opened one. */
 export type FaircoinHalfStatus = 'pending' | 'active';
 
+/**
+ * A marketplace seller is `active` once they CONFIRMED it from their own Oxy session (ADR 0012 D3). A seller
+ * of a first-party APP SCOPE (`app` set from the verified scope, ADR 0027 D2a) needs no confirmation: the
+ * app names an Oxy account of its own people (a Mention creator), the address derives from that account's
+ * own PUBLIC identity key, and the payer's coins can only ever reach that account's own wallet. The app's
+ * own preference (Mention's "Accept tips") decides whether it takes a payment for them at all; Peable
+ * decides whether the wallet exists (`assertAppSellerWallet`).
+ */
 export function faircoinStatusOf(row: ConnectedAccountRow): FaircoinHalfStatus | null {
   if (row.network === null) return null;
+  if (row.app !== null) return 'active';
   return row.faircoinRegisteredAt === null ? 'pending' : 'active';
 }
 

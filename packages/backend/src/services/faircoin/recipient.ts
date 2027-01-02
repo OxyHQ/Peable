@@ -87,6 +87,20 @@ async function hasIdentityKey(accountId: string): Promise<boolean> {
 }
 
 /**
+ * Refuse a payment to an Oxy account that has no Peable wallet yet, before an order is opened for it. Asked
+ * for a first-party app's sellers, whose FairCoin half needs no confirmation (`faircoinStatusOf`): the wallet
+ * is the ONLY thing between them and a payment, and Peable can never create one for them (the private key
+ * lives on the holder's devices), so an account that has none is named, not silently given an order nobody
+ * can pay.
+ *
+ * @throws {FaircoinWalletMissingError} the account has published no identity key.
+ * @throws {IdentityDocumentUnavailableError} Oxy could not be asked.
+ */
+export async function assertRecipientWallet(recipientAccountId: string): Promise<void> {
+  if (!(await hasIdentityKey(recipientAccountId))) throw new FaircoinWalletMissingError();
+}
+
+/**
  * Decide, before the payment's transaction, how the next address in the
  * recipient's Peable wallet will be reserved: the gates (network, wallet) and
  * the recipient's PUBLIC identity key, read fresh (an HTTP call, so outside the

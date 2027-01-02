@@ -77,6 +77,24 @@ creates the wallet in Peable and confirms again.
 - **`return_url` proves nothing.** Wait for the event (step 3) or read the
   account.
 
+### A first-party app's own people need no confirmation
+
+An Oxy app that sells in its own app scope (Mention's creator tips) opens a
+seller for one of its own people with step 1 alone: `oxy_user_id` is the
+person's Oxy account, and the connected account is `active` at once, with
+`registered_at: null`. Nobody is sent to a link (`account_links` answers 409: there is
+nothing to onboard). It is safe because the app still names only an Oxy
+**account**: the address derives from that account's own public identity key, so
+the coins can only reach that person's own wallet, and there is no key to
+supply. The app's own setting for the person (Mention's "Accept tips")
+decides whether it takes a payment for them.
+
+Peable cannot create the wallet — the private key lives on the person's
+devices — so an order for an account that has published no identity key is
+refused `409 faircoin_wallet_missing` on `connected_account` when the session
+is created, and nothing is held or created for them. The same call works as
+soon as they have created their Oxy ID (Commons).
+
 ## 3. Learn that the seller is ready
 
 ```ts
