@@ -29,7 +29,10 @@ import type { AddressInfo } from 'node:net';
 import { etc, getPublicKey, signAsync } from '@noble/secp256k1';
 import { getDb } from '../../db/postgres';
 import { insertReceiveKey } from '../../db/social/receiveKey';
-import { IdentityDocumentUnavailableError, useIdentityKeyResolver } from '../../services/socialReceive';
+import {
+  IdentityDocumentUnavailableError,
+  useIdentityKeyResolver,
+} from '../../services/socialReceive';
 import type { Server } from 'node:http';
 import express from 'express';
 import type { RequestHandler } from 'express';
