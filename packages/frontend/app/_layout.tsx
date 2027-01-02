@@ -411,6 +411,10 @@ function AppContent({ ready }: { ready: boolean }) {
         <Stack.Screen name="pockets" options={{ headerShown: false, presentation: 'modal' }} />
         <Stack.Screen name="contacts" options={{ headerShown: false, presentation: 'modal' }} />
         <Stack.Screen name="export-key" options={{ headerShown: false, presentation: 'modal' }} />
+        <Stack.Screen
+          name="receive-wallet"
+          options={{ headerShown: false, presentation: 'modal' }}
+        />
         <Stack.Screen name="coin-control" options={{ headerShown: false, presentation: 'modal' }} />
         <Stack.Screen name="peers" options={{ headerShown: false, presentation: 'modal' }} />
         <Stack.Screen name="chain" options={{ headerShown: false, presentation: 'modal' }} />

@@ -32,6 +32,22 @@ received under it are spendable only with its private key. Peable never holds, d
 private key, a seed or a phrase, and the account's sign-in methods are not touched. The holder
 spends with `deriveSocialReceiveSpendingKey(privateKey, index)` from `@fairco.in/core`.
 
+**Spending it, in the Peable app (Settings → Tip wallet, `app/receive-wallet.tsx`).** The holder enters the wallet's
+recovery phrase, a standard BIP39 phrase whose receive key is the private key at `m/9001'/0'/0'` of its seed
+(`src/receive-key-wallet/derive.ts`, pinned by test vectors that Mention's own suite repeats). The key exists only
+in memory while the screen is open; the phrase is never stored, sent or logged. The account's addresses come from
+the gateway's watch set (`GET /v1/social/me/receive_addresses`: every address handed out "under every key the
+account has had", so it keeps working after the account later gets an Oxy identity key), and each address is used
+only when THIS key derives it for that index; balances come from the Explorer; a payment is built, each input is
+signed on the device with the child key of the address it spends (after re-deriving that address), change returns to
+the wallet's own index-0 address, and only the signed transaction is relayed through the Explorer. The same screen
+works on the web and on devices.
+
+**An account Oxy cannot answer for never falls back.** The receive key stands in only when Oxy answers that the
+DID has no `#key-1`. A DID that cannot be read (Oxy down, or the account deleted: 404) is
+`IdentityDocumentUnavailableError`, exactly as before: nothing is resolved, nothing is paid, and the registered key
+is not consulted. A registered key is never deleted, including when the account later links an identity key.
+
 ## Context
 
 Paying `@alice` needs an address, and there is no registration step for an

@@ -27,6 +27,9 @@ import {
 import { createHash } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { etc, getPublicKey, signAsync } from '@noble/secp256k1';
+import { getDb } from '../../db/postgres';
+import { insertReceiveKey } from '../../db/social/receiveKey';
+import { IdentityDocumentUnavailableError, useIdentityKeyResolver } from '../../services/socialReceive';
 import type { Server } from 'node:http';
 import express from 'express';
 import type { RequestHandler } from 'express';
@@ -1192,6 +1195,56 @@ describe.skipIf(!POSTGRES_TESTS_ENABLED)('app scopes on the Oxy merchant (ADR 00
         status: 'ready',
         source: 'identity',
       });
+    });
+
+    test('an account Oxy cannot answer for (deleted, or Oxy down) never falls back to its registered key', async () => {
+      const { pub } = newKey();
+      // A key registered while the account lived; the account is gone from Oxy now.
+      await insertReceiveKey(getDb(), 'gone_user', pub);
+      const previous = useIdentityKeyResolver(async () => {
+        throw new IdentityDocumentUnavailableError('gone_user', 404);
+      });
+      try {
+        // Not "missing" and not "ready": Peable cannot tell, so nothing is paid and nothing is guessed.
+        expect((await status('gone_user')).status).toBe(503);
+        const product = await ok('mention', 'POST', '/v1/products', { name: 'Mention tip' });
+        const seller = (
+          await open('mention', 'mention:gone_user', {
+            faircoin: { network: 'testnet', oxy_user_id: 'gone_user' },
+          })
+        ).json;
+        const session = await call(
+          'mention',
+          'POST',
+          '/v1/checkout_sessions',
+          {
+            mode: 'payment',
+            ui_mode: 'embedded',
+            line_items: [
+              {
+                quantity: 1,
+                price_data: { currency: 'FAIR', unit_amount: '500000000', product: product.id },
+              },
+            ],
+            payment_method_types: ['faircoin'],
+            connected_account: seller.id,
+          },
+          { 'Idempotency-Key': 'gone-session' },
+        );
+        expect(session.status).toBe(503);
+        // Registering for it is refused the same way.
+        const fresh = newKey();
+        expect(
+          (
+            await register('gone_user_2', {
+              public_key: fresh.pub,
+              proof: await proofOf(fresh.priv, 'gone_user_2', fresh.pub),
+            })
+          ).status,
+        ).toBe(503);
+      } finally {
+        useIdentityKeyResolver(previous);
+      }
     });
 
     test('only a scope, and only for the account it acts for', async () => {

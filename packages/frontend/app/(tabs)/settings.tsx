@@ -486,6 +486,10 @@ export default function SettingsScreen() {
     router.push('/export-key');
   }, [router]);
 
+  const handleReceiveWallet = useCallback(() => {
+    router.push('/receive-wallet');
+  }, [router]);
+
   const handleNotifications = useCallback(() => {
     router.push('/notifications-settings');
   }, [router]);
@@ -717,6 +721,11 @@ export default function SettingsScreen() {
                 title={t('settings.exportKey')}
                 icon={<RowIcon name="shield-key" />}
                 onPress={handleExportKey}
+              />
+              <SettingsListItem
+                title={t('settings.receiveWallet')}
+                icon={<RowIcon name="wallet" />}
+                onPress={handleReceiveWallet}
               />
               <SettingsListItem
                 title={t('settings.notifications')}
