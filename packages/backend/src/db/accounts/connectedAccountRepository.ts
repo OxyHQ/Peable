@@ -388,15 +388,17 @@ export async function findMerchantAccount(
 }
 
 /**
- * Whether this merchant collects for sellers.
+ * Whether this merchant collects CARD payments for sellers: it has a seller with a card half
+ * (`provider` set at the card provider) opened or still onboarding. That is what separates a
+ * first-party card marketplace (Mercaria), whose every charge must name its seller, from a merchant
+ * that only sells its own goods. The merchant's own account is not a seller.
  *
- * Any `role = 'seller'` row counts, card or FairCoin, ready or not. That is
- * what separates a first-party marketplace (Mercaria) from a merchant that
- * only sells its own goods. The merchant's own account is not a seller. The
- * Oxy merchant hosts sellers and still sells its own goods, so charge routing
- * does not ask this of it (`decideChargeRouting`).
+ * A FairCoin-only seller (a Mention creator's tip wallet, a Peable FAIR payee) has no card half and
+ * can never take a card charge, so it does not make the merchant's own card sales ambiguous: counting
+ * it made every Oxy card charge that named no seller (Oxy One, Mention Plus) fail with 409 "Select
+ * the seller" as soon as one tip wallet existed.
  */
-export async function merchantHasSeller(
+export async function merchantHasCardSeller(
   db: DatabaseOrTransaction,
   merchantId: string,
 ): Promise<boolean> {
@@ -404,7 +406,11 @@ export async function merchantHasSeller(
     .select({ id: connectedAccounts.id })
     .from(connectedAccounts)
     .where(
-      and(eq(connectedAccounts.merchantId, merchantId), IS_SELLER, isNull(connectedAccounts.app)),
+      and(
+        eq(connectedAccounts.merchantId, merchantId),
+        IS_SELLER,
+        isNotNull(connectedAccounts.provider),
+      ),
     )
     .limit(1);
   return row !== undefined;
